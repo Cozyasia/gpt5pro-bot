@@ -48,3 +48,28 @@ def comet_eleven_submit(client, api_key, voice_id, text):
     if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
         raise ValueError("Missing task ID; do not resubmit automatically")
     return task_id
+
+
+def comet_eleven_status(client, api_key, task_id):
+    """Poll once; never submit a replacement task on failure."""
+    if not api_key or not task_id or len(task_id) > 128:
+        raise ValueError("Invalid task credentials")
+    response = client.get(
+        "https://api.cometapi.com/runwayml/v1/tasks/" + quote(task_id, safe=""),
+        headers={"Authorization": "Bearer " + api_key, "X-Runway-Version": "2024-11-06"},
+    )
+    response.raise_for_status()
+    payload = response.json()
+    status = payload.get("status")
+    if status in ("PENDING", "RUNNING", "THROTTLED"):
+        return None
+    if status != "SUCCEEDED":
+        raise RuntimeError("Speech task failed or returned unknown status")
+    output = payload.get("output")
+    if not isinstance(output, list) or not output or not isinstance(output[0], str):
+        raise ValueError("Missing speech output")
+    from urllib.parse import urlsplit
+    url = urlsplit(output[0])
+    if url.scheme != "https" or not url.hostname or url.username or url.password:
+        raise ValueError("Invalid speech output URL")
+    return output[0]
