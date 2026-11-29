@@ -11573,7 +11573,7 @@ async def _start_vocal_clip(
                             scene_path = base_path
                             await update.effective_message.reply_text(f"♻️ Сцена {idx}/{scene_count}: Seedance-видеоряд уже готов, продолжаю с lip-sync.")
                         else:
-                            await update.effective_message.reply_text(f"🎬 Сцена {idx}/{scene_count}: Seedance 2.5 создаёт вертикальный видеоряд…")
+                            await update.effective_message.reply_text(f"🎬 Сцена {idx}/{scene_count}: Seedance 2.5 создаёт видеоряд {aspect}…")
                             scene_prompt = _scene_role_prompt(idx)
                             scene_prompt += (
                                 " IDENTITY LOCK: match the Character Identity Pack person, not a lookalike. "
@@ -11650,7 +11650,9 @@ async def _start_vocal_clip(
                                 refs["face_front"], refs["face_3q"], refs["body_full"], None,
                                 next_prompt, continuity_frame=last_frame,
                             )
-                            continuation_bytes = reanchored or last_frame
+                            if not reanchored:
+                                raise RuntimeError(f"Не удалось восстановить идентичность исполнителя перед сценой {idx + 1}.")
+                            continuation_bytes = reanchored
                             continuation_url = _provider_input_url_from_bytes(
                                 continuation_bytes, f"music_video_continuation_{idx:02d}.jpg"
                             )
