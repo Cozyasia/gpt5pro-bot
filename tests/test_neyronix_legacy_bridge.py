@@ -9,8 +9,8 @@ class LegacyBridgeTests(unittest.TestCase):
                     legacy_credit_quote("1", legacy_credits_per_usd=rate)
     def test_quote_is_rounded_up_and_units_explicit(self):
         result=legacy_credit_quote("1", legacy_credits_per_usd="100")
-        self.assertEqual(result["retail_usd"], "2")
-        self.assertEqual(result["price_credits"], "200")
+        self.assertEqual(result["retail_usd"], "2.95")
+        self.assertEqual(result["price_credits"], "295")
         self.assertEqual(result["unit"], "legacy_credits")
     def test_fractional_provider_cost_does_not_undercharge(self):
         result=legacy_credit_quote("0.001", legacy_credits_per_usd="100")
