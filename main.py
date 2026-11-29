@@ -3885,7 +3885,6 @@ def engines_kb():
         [InlineKeyboardButton("🗣 Deepgram STT", callback_data="engine:deepgram")],
         [InlineKeyboardButton("🌐 Tavily поиск", callback_data="engine:tavily")],
         [InlineKeyboardButton("🎥 Runway видео", callback_data="engine:runway")],
-        [InlineKeyboardButton("🎞 Sora 2 · без людей", callback_data="engine:sora")],
         [InlineKeyboardButton("🎬 Kling видео", callback_data="engine:kling")],
         [InlineKeyboardButton("🎨 Midjourney изображения", callback_data="engine:midjourney")],
         [InlineKeyboardButton("🎵 Suno музыка", callback_data="engine:suno")],
@@ -4879,7 +4878,6 @@ def _textvideo_menu_text() -> str:
 def _textvideo_action_kb(prefix: str = "act") -> InlineKeyboardMarkup:
     base = "act:fun" if prefix == "act" else "fun"
     rows = [
-        [InlineKeyboardButton(f"🎞 Sora 2 · без людей · {_video_price_credits('sora', 5)} кр.", callback_data=f"{base}:tv_engine_sora")],
         [InlineKeyboardButton(f"🎬 Kling · {_video_price_credits('kling', 5)} кр.", callback_data=f"{base}:tv_engine_kling")],
         [InlineKeyboardButton(f"🇷🇺 Veo 3.1 Fast · 8 сек · {_video_price_credits('veo', 8)} кр.", callback_data=f"{base}:tv_engine_veo")],
     ]
@@ -5465,6 +5463,9 @@ async def _handle_textvideo_engine_choice(update: Update, context: ContextTypes.
     _clear_transient_flows(context)
     _set_mode_clean(q.from_user.id, "Развлечения", "textvideo")
     engine = (engine or TEXT_VIDEO_DEFAULT_ENGINE or "kling").strip().lower()
+    if engine == "sora":
+        await q.answer("Sora 2 отключена. Выберите другой движок.", show_alert=True)
+        return
     if engine == "runway" and not TEXT_VIDEO_ALLOW_RUNWAY:
         engine = "kling"
     if engine not in ("sora", "kling", "runway", "veo", "seedance"):
@@ -7174,7 +7175,6 @@ def _pricing_catalog_text() -> str:
         f"• AI-селфи — {_retail_credits(AI_SELFIE_UNIT_COST_USD)} кр.",
         "",
         "🎬 Видео",
-        f"• Sora 2 без людей, 5 сек — {_video_price_credits('sora', 5)} кр.; 10 сек — {_video_price_credits('sora', 10)} кр.",
         f"• Kling, 5 сек — {_video_price_credits('kling', 5)} кр.; 10 сек — {_video_price_credits('kling', 10)} кр.",
         f"• Runway Gen-4.5, 5 сек — {_video_price_credits('runway', 5)} кр.; 10 сек — {_video_price_credits('runway', 10)} кр.",
         "",
@@ -8969,7 +8969,6 @@ def photo_revival_engines_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("✨ Оживить через Runway", callback_data="pedit:revive_runway")],
         [InlineKeyboardButton("✨ Оживить через Kling", callback_data="pedit:revive_kling")],
-        [InlineKeyboardButton("✨ Sora 2 без людей", callback_data="pedit:revive_sora")],
         [InlineKeyboardButton("⬅️ Назад к сценарию", callback_data="pedit:revive_menu")],
     ])
 
@@ -8986,7 +8985,6 @@ def photo_quick_actions_kb():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("✨ Оживить через Runway", callback_data="pedit:revive_runway")],
         [InlineKeyboardButton("✨ Оживить через Kling", callback_data="pedit:revive_kling")],
-        [InlineKeyboardButton("✨ Sora 2 без людей", callback_data="pedit:revive_sora")],
         [InlineKeyboardButton("🗣 Говорящий аватар", callback_data="pedit:avatar")],
         [InlineKeyboardButton("🎤 AI-видеоклип / песня", callback_data="pedit:photoclip")],
         [InlineKeyboardButton("🤳 AI-селфи со звездой", callback_data="pedit:aiselfie")],
@@ -17272,6 +17270,9 @@ async def _run_luma_animate_photo(update: Update, context: ContextTypes.DEFAULT_
 
 async def _run_comet_i2v(update: Update, context: ContextTypes.DEFAULT_TYPE, engine: str, img_bytes: bytes, prompt: str, duration_s: int, aspect: str):
     engine = (engine or "").lower()
+    if engine == "sora":
+        await update.effective_message.reply_text("Sora 2 отключена. Выберите Kling или Seedance.")
+        return False
 
     # Для Kling/Runway/Sora не отправляем огромные скриншоты как есть: нормализуем JPEG и
     # мягко убираем чёрные поля, если это безопасно.
@@ -17986,6 +17987,9 @@ def _generated_video_duration_seconds_sync(video_bytes: bytes) -> float:
 async def _run_comet_text_video(update: Update, context: ContextTypes.DEFAULT_TYPE, engine: str, prompt: str, duration_s: int, aspect: str) -> bool:
     """Text-to-video through CometAPI: Sora 2, Kling, or Runway."""
     engine = (engine or "").lower().strip(); prompt = (prompt or "").strip()
+    if engine == "sora":
+        await update.effective_message.reply_text("Sora 2 отключена. Выберите Kling, Seedance или Veo.")
+        return False
     if not prompt:
         await update.effective_message.reply_text("❌ Пустой запрос для видео.")
         return False
@@ -19320,13 +19324,11 @@ async def on_text(
 
         people_present = _prompt_likely_has_people(prompt)
         buttons = []
-        if not people_present:
-            buttons.append([InlineKeyboardButton(f"🎞 Sora 2 · без людей · {_video_price_credits('sora', duration)} кр.", callback_data=f"choose:sora:{aid}")])
         buttons.append([InlineKeyboardButton(f"🎬 Kling · {_video_price_credits('kling', duration)} кр.", callback_data=f"choose:kling:{aid}")])
         if TEXT_VIDEO_ALLOW_RUNWAY:
             buttons.append([InlineKeyboardButton(f"🎥 Runway · {_video_price_credits('runway', duration)} кр.", callback_data=f"choose:runway:{aid}")])
         kb = InlineKeyboardMarkup(buttons)
-        sora_note = "В запросе обнаружен человек — Sora 2 скрыта." if people_present else "Sora 2 доступна только для сцен без людей."
+        sora_note = "Sora 2 снята с эксплуатации."
         await update.effective_message.reply_text(
             f"Что использовать?\nДлительность: {duration} c • Аспект: {aspect}\nЗапрос: «{prompt}»\n\n{sora_note}\nСтоимость уже включает маржу бота и будет списана только после успешного результата.",
             reply_markup=kb,
