@@ -30,6 +30,8 @@ def _begin(con):
     if 'charge_user' not in {row[1] for row in con.execute('PRAGMA table_info(translation_attempts)')}:
         con.execute('ALTER TABLE translation_attempts ADD COLUMN charge_user INTEGER NOT NULL DEFAULT 1')
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS translation_provider_task_unique ON translation_attempts(provider_task_id) WHERE provider_task_id != ''")
+    con.execute('CREATE TABLE IF NOT EXISTS translation_provider_tasks (task_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, user_id INTEGER NOT NULL)')
+    con.execute("INSERT OR IGNORE INTO translation_provider_tasks(task_id,request_id,user_id) SELECT provider_task_id,request_id,user_id FROM translation_attempts WHERE provider_task_id != ''")
 
 
 def _get(con, request_id, user_id):
@@ -92,12 +94,13 @@ def record_provider_task(path, request_id, user_id, task_id):
     con=_connect(path)
     try:
         _begin(con); row=_get(con,request_id,user_id)
-        if row[2] not in ('provider_started','unknown','submitted') or (row[3] and row[3] != task_id):
+        if row[2] not in ('provider_started','unknown','submitted'):
             raise ValueError('invalid provider task transition')
-        prior = con.execute('SELECT request_id FROM translation_attempts WHERE provider_task_id=?', (task_id,)).fetchone()
+        prior = con.execute('SELECT request_id FROM translation_provider_tasks WHERE task_id=?', (task_id,)).fetchone()
         if prior and prior[0] != request_id:
             raise ValueError('provider task already linked')
-        con.execute("UPDATE translation_attempts SET state='submitted',provider_task_id=?,updated_ts=? WHERE request_id=?", (task_id,int(time.time()),request_id))
+        con.execute('INSERT OR IGNORE INTO translation_provider_tasks(task_id,request_id,user_id) VALUES(?,?,?)', (task_id,request_id,int(user_id)))
+        con.execute("UPDATE translation_attempts SET state='submitted',provider_task_id=CASE WHEN provider_task_id='' THEN ? ELSE provider_task_id END,updated_ts=? WHERE request_id=?", (task_id,int(time.time()),request_id))
         con.commit()
     except BaseException:
         con.rollback(); raise
@@ -184,3 +187,4 @@ async def execute(path, request_id, user_id, *, provider_cost, retail_cost, cred
         settle(path, request_id, user_id, 'unknown')
         return 'unknown'
     return 'delivered'
+
