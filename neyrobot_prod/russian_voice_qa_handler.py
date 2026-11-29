@@ -3,10 +3,15 @@ import os
 from pathlib import Path
 import httpx
 from .russian_voice_preview import prepare_russian_preview
+from .comet_voice_preview import prepare_comet_preview
 
 _lock = asyncio.Lock()
 
 def _prepare(provider, voice, budget):
+    if provider == "comet":
+        with httpx.Client(timeout=30, follow_redirects=False) as client:
+            path = prepare_comet_preview(Path("/data/voice_studio/previews"), client, os.getenv("COMET_API_KEY", ""), voice, confirm=bool(budget))
+            return {voice: path} if path else {}
     key = os.getenv("ELEVENLABS_API_KEY" if provider == "elevenlabs" else "YANDEX_SPEECHKIT_API_KEY", "")
     with httpx.Client(timeout=60, follow_redirects=False) as client:
         return prepare_russian_preview(Path("/data/voice_studio/previews"), client,
@@ -22,7 +27,7 @@ async def run_russian_voice_qa(update, context, owner_id):
         await msg.reply_text("Тест отключён.")
         return
     args = context.args
-    if len(args) != 3 or args[0] not in ("elevenlabs", "yandex") or args[2] not in ("listen", "confirm") or not args[1].isascii() or not args[1].replace("-", "").replace("_", "").isalnum() or len(args[1]) > 80:
+    if len(args) != 3 or args[0] not in ("elevenlabs", "yandex", "comet") or args[2] not in ("listen", "confirm") or not args[1].isascii() or not args[1].replace("-", "").replace("_", "").isalnum() or len(args[1]) > 80:
         await msg.reply_text("Формат: /russian_voice_test yandex alena listen или confirm. Для ElevenLabs укажите ID голоса.")
         return
     if _lock.locked():
