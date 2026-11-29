@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 from pathlib import Path
 import httpx
@@ -6,6 +7,7 @@ from .russian_voice_preview import prepare_russian_preview
 from .comet_voice_preview import prepare_comet_preview
 
 _lock = asyncio.Lock()
+logger = logging.getLogger(__name__)
 
 def _prepare(provider, voice, budget):
     if provider == "comet":
@@ -34,6 +36,7 @@ async def run_russian_voice_qa(update, context, owner_id):
         await msg.reply_text("Тест уже выполняется.")
         return
     async with _lock:
+        await msg.reply_text("Запрос принят. Проверяю кеш и состояние генерации.")
         try:
             previews = await asyncio.to_thread(_prepare, args[0], args[1], int(args[2] == "confirm"))
             if not previews:
@@ -42,5 +45,9 @@ async def run_russian_voice_qa(update, context, owner_id):
             for voice, path in previews.items():
                 with path.open("rb") as audio:
                     await msg.reply_audio(audio=audio, caption=f"{args[0]} · {voice}", title=voice, performer=args[0], filename=f"{voice}.mp3")
-        except Exception:
-            await msg.reply_text("Ошибка подготовки или доставки. Проверьте настройку провайдера. Автоповтора нет.")
+        except Exception as exc:
+            detail = type(exc).__name__
+            if isinstance(exc, httpx.HTTPStatusError):
+                detail += f" HTTP {exc.response.status_code}"
+            logger.warning("Voice QA failed: provider=%s voice=%s error=%s", args[0], args[1], detail)
+            await msg.reply_text(f"Ошибка {args[0]}: {detail}. Автоповтора нет.")
