@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -35,6 +36,7 @@ def prepare_comet_preview(directory, client, key, voice_id, *, confirm=False):
         if url:
             host = urlsplit(url).hostname or ""
             if not (host == "runwayml.com" or host.endswith(".runwayml.com") or host.endswith(".runwayml.cloud")):
+                logging.getLogger(__name__).warning("Comet output CDN hostname: %r", host)
                 raise ValueError("Unverified output host; task receipt retained")
             data = bytearray()
             with client.stream("GET", url, follow_redirects=False) as response:
