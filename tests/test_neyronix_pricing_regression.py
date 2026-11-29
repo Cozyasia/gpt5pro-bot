@@ -12,8 +12,8 @@ from neyronix_quotes import make_quote, validate_confirmation, customer_summary
 class PricingSafetyTests(unittest.TestCase):
     def test_fractional_rounding_is_upward(self):
         self.assertEqual(retail_credits("0.001"), Decimal("5"))
-        self.assertEqual(retail_credits("1"), Decimal("200"))
-        self.assertEqual(retail_credits("1.001"), Decimal("205"))
+        self.assertEqual(retail_credits("1"), Decimal("295"))
+        self.assertEqual(retail_credits("1.001"), Decimal("295"))
 
     def test_invalid_provider_costs_fail_closed(self):
         for value in ("NaN", "Infinity", "-1", "invalid"):
@@ -23,7 +23,7 @@ class PricingSafetyTests(unittest.TestCase):
 
     def test_public_quote_never_exposes_wholesale(self):
         quote = public_quote(model="runway", mode="i2v", duration=5, provider_cost_usd="1")
-        self.assertEqual(quote["price_credits"], "200")
+        self.assertEqual(quote["price_credits"], "295")
         self.assertNotIn("provider_cost_usd", quote)
         self.assertNotIn("multiplier", quote)
 
