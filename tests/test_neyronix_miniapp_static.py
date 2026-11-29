@@ -29,3 +29,10 @@ def test_mobile_layout_keeps_compact_banner_cards_and_bottom_nav():
     assert "@media(max-width:390px)" in HTML
     assert ".bottom-nav" in HTML
     assert "safe-area-inset-bottom" in HTML
+
+
+def test_billing_routes_delegate_to_bot():
+    assert "'studio_plans','Открыть тарифы'" in HTML
+    assert "'studio_balance','Открыть баланс'" in HTML
+    assert "encodeURIComponent(payload)" in HTML
+    assert "https://t.me/" in HTML
