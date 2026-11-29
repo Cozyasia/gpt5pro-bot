@@ -30,3 +30,21 @@ def yandex_speech(client, api_key, voice_id, text, folder_id=None):
         "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",
         headers={"Authorization": "Api-Key " + api_key}, data=data,
     ))
+
+
+def comet_eleven_submit(client, api_key, voice_id, text):
+    """Submit exactly one billable task; caller must explicitly authorize it."""
+    if not api_key or not voice_id or not text or len(text) > 1000:
+        raise ValueError("Missing credentials, voice or valid text")
+    response = client.post(
+        "https://api.cometapi.com/runwayml/v1/text_to_speech",
+        headers={"Authorization": "Bearer " + api_key, "X-Runway-Version": "2024-11-06"},
+        json={"model": "eleven_v4", "promptText": text,
+              "voice": {"type": "runway-preset", "presetId": voice_id},
+              "languageCode": "ru"},
+    )
+    response.raise_for_status()
+    task_id = response.json().get("id")
+    if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
+        raise ValueError("Missing task ID; do not resubmit automatically")
+    return task_id
