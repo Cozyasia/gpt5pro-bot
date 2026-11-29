@@ -15,7 +15,7 @@ async def run_voice_quality(update, context, owner_id):
     if not owner_id or not update.effective_user or update.effective_user.id != owner_id:
         await msg.reply_text("Тест доступен только владельцу.")
         return
-    if os.getenv("NEYRONIX_VOICE_QA_ENABLED") != "1":
+    if os.getenv("NEYRONIX_VOICE_QA_ENABLED", "1") != "1":
         await msg.reply_text("Закрытый тест озвучки отключён.")
         return
     if context.args != ["confirm"]:
