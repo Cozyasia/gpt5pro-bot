@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from neyrobot_prod import translation_telegram_flow as flow
 
 class AccessTests(unittest.TestCase):
@@ -44,8 +44,25 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
     'COMET_API_KEY':'x','_retail_usd':lambda cost:.5,'_retail_credits':lambda cost:50,
     'is_unlimited':lambda uid,name:self.enabled,'is_promo_daily5_user':lambda uid,name:False,
     '_wallet_available_get':lambda uid:10,'DB_PATH':'unused',
-    '_provider_input_url_from_bytes':lambda *args:'https://example.org'}
+    '_provider_input_url_from_bytes':lambda *args:'https://example.org','log':Mock()}
   self.rates={v:'0.01' for v in flow.PRICE_KEYS.values()}
+ async def test_failed_transcription_logs_only_stage_and_error_type(self):
+  from unittest.mock import Mock
+  async def stt(*args,**kwargs): raise RuntimeError('secret transcript or provider token')
+  logger=Mock()
+  self.g.update(_extract_video_audio_sync=lambda video:b'audio',_stt_transcribe_bytes=stt,log=logger)
+  async def run(**kw):
+   with self.assertRaises(RuntimeError): await kw['transcribe_and_dub'](b'video',5,'English')
+   return SimpleNamespace(state='unknown')
+  with patch.dict(os.environ,self.rates),patch.object(flow,'run_short_translation',run):
+   await flow.prepare(self.update,self.ctx,b'video',self.g)
+   token=next(iter(self.ctx.application.bot_data['_translation_quotes']))
+   self.update.callback_query=Query(self.msg,'vtr:yes:'+token,self.user)
+   await flow.callback(self.update,self.ctx,self.g)
+  log_text=str(logger.warning.call_args)
+  self.assertIn('transcription',log_text)
+  self.assertIn('RuntimeError',log_text)
+  self.assertNotIn('secret transcript',log_text)
  async def test_quote_unlimited_then_duplicate_confirmation_runs_once(self):
   calls=[]
   async def run(**kw):calls.append(kw); return SimpleNamespace(state='delivered')

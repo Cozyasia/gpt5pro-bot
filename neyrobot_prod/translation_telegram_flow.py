@@ -182,18 +182,28 @@ async def _execute_confirmed(q, context, g, item):
     await q.message.reply_text('🌍 Принято. Перевожу речь, создаю озвучку и синхронизирую губы. Это может занять несколько минут.')
 
     async def dub(video, duration, language):
-        source_audio = await asyncio.to_thread(g['_extract_video_audio_sync'], video)
-        transcript = await g['_stt_transcribe_bytes']('source.mp3', source_audio, max_attempts=1)
-        if not transcript: raise RuntimeError('empty transcript')
-        translated = await g['ask_openai_text'](
-            f'Translate this spoken-video transcript into {language}. Preserve meaning, names, tone and paragraph breaks. Return only the translated narration, with no notes:\n\n' + transcript, max_attempts=1)
-        if not translated or translated.startswith('⚠️ Сейчас не получилось получить ответ от модели.'):
-            raise RuntimeError('translation model did not return a translation')
-        parts = g['_split_tts_text'](translated, g['TTS_MAX_CHARS'])
-        speech = [await asyncio.to_thread(g['_tts_bytes_sync'], part, 'mp3', g['_avatar_tts_voice_get'](context), max_attempts=1) for part in parts]
-        if not speech or any(not v for v in speech): raise RuntimeError('empty speech')
-        audio = await asyncio.to_thread(g['_concat_audio_mp3_sync'], speech)
-        return await asyncio.to_thread(g['_mux_translated_audio_sync'], video, audio, duration)
+        stage = 'extract_audio'
+        try:
+            source_audio = await asyncio.to_thread(g['_extract_video_audio_sync'], video)
+            stage = 'transcription'
+            transcript = await g['_stt_transcribe_bytes']('source.mp3', source_audio, max_attempts=1)
+            if not transcript: raise RuntimeError('empty transcript')
+            stage = 'translation'
+            translated = await g['ask_openai_text'](
+                f'Translate this spoken-video transcript into {language}. Preserve meaning, names, tone and paragraph breaks. Return only the translated narration, with no notes:\n\n' + transcript, max_attempts=1)
+            if not translated or translated.startswith('⚠️ Сейчас не получилось получить ответ от модели.'):
+                raise RuntimeError('translation model did not return a translation')
+            stage = 'speech'
+            parts = g['_split_tts_text'](translated, g['TTS_MAX_CHARS'])
+            speech = [await asyncio.to_thread(g['_tts_bytes_sync'], part, 'mp3', g['_avatar_tts_voice_get'](context), max_attempts=1) for part in parts]
+            if not speech or any(not v for v in speech): raise RuntimeError('empty speech')
+            stage = 'audio_assembly'
+            audio = await asyncio.to_thread(g['_concat_audio_mp3_sync'], speech)
+            stage = 'video_mux'
+            return await asyncio.to_thread(g['_mux_translated_audio_sync'], video, audio, duration)
+        except Exception as exc:
+            g['log'].warning('TRANSLATION_STAGE_FAILURE stage=%s error_type=%s', stage, type(exc).__name__)
+            raise
 
     async def kling(video_url, audio_url, *, duration_ms, on_provider_state):
         return await g['_run_kling_lipsync_result_bytes'](video_url, audio_url, duration_ms=duration_ms, on_provider_state=on_provider_state, retry_identify_unknown=False)
