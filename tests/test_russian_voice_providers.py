@@ -33,3 +33,32 @@ def test_invalid_audio(provider):
     with pytest.raises(ValueError):
         provider(client, "test-key", "voice", "Привет")
     client.post.assert_called_once()
+
+
+from neyrobot_prod.russian_voice_providers import comet_eleven_submit, comet_eleven_status
+
+def test_comet_submit():
+    client = Mock()
+    client.post.return_value.json.return_value = {"id": "task-1"}
+    assert comet_eleven_submit(client, "key", "voice", "Привет") == "task-1"
+    assert client.post.call_args.kwargs["json"]["languageCode"] == "ru"
+    client.post.assert_called_once()
+
+@pytest.mark.parametrize("status", ["PENDING", "RUNNING", "THROTTLED"])
+def test_comet_pending(status):
+    client = Mock()
+    client.get.return_value.json.return_value = {"status": status}
+    assert comet_eleven_status(client, "key", "task-1") is None
+    client.post.assert_not_called()
+
+def test_comet_success():
+    client = Mock()
+    client.get.return_value.json.return_value = {"status": "SUCCEEDED", "output": ["https://example.com/audio.mp3"]}
+    assert comet_eleven_status(client, "key", "task-1") == "https://example.com/audio.mp3"
+
+def test_comet_failed():
+    client = Mock()
+    client.get.return_value.json.return_value = {"status": "FAILED"}
+    with pytest.raises(RuntimeError):
+        comet_eleven_status(client, "key", "task-1")
+    client.post.assert_not_called()
