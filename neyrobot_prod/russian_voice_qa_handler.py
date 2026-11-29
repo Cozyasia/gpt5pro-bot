@@ -28,7 +28,7 @@ async def run_russian_voice_qa(update, context, owner_id):
         return
     args = context.args
     if len(args) != 3 or args[0] not in ("elevenlabs", "yandex", "comet") or args[2] not in ("listen", "confirm") or not args[1].isascii() or not args[1].replace("-", "").replace("_", "").isalnum() or len(args[1]) > 80:
-        await msg.reply_text("Формат: /russian_voice_test yandex alena listen или confirm. Для ElevenLabs укажите ID голоса.")
+        await msg.reply_text("Формат: /russian_voice_test yandex alena listen или confirm. Для ElevenLabs и Comet укажите ID голоса: /russian_voice_test comet ID confirm.")
         return
     if _lock.locked():
         await msg.reply_text("Тест уже выполняется.")
@@ -41,6 +41,6 @@ async def run_russian_voice_qa(update, context, owner_id):
                 return
             for voice, path in previews.items():
                 with path.open("rb") as audio:
-                    await msg.reply_audio(audio=audio, caption=f"{args[0]} · {voice}")
+                    await msg.reply_audio(audio=audio, caption=f"{args[0]} · {voice}", title=voice, performer=args[0], filename=f"{voice}.mp3")
         except Exception:
             await msg.reply_text("Ошибка подготовки или доставки. Проверьте настройку провайдера. Автоповтора нет.")
