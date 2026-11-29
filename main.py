@@ -21604,7 +21604,7 @@ async def _run_video_faceswap(update: Update, context: ContextTypes.DEFAULT_TYPE
         await update.effective_message.reply_text("❌ Не настроен провайдер замены лица для видео.")
         return False
     source_crop = _faceswap_crop_source_face(source_face, (_detect_faces_for_choice(source_face) or [None])[0])
-    frame_cost = max(1, int(round(duration * VIDEO_FACESWAP_FPS))) * FACESWAP_FAST_COST_USD
+    frame_cost = max(1, int(__import__('math').ceil(duration * VIDEO_FACESWAP_FPS))) * FACESWAP_FAST_COST_USD
 
     async def _go():
         await update.effective_message.reply_text(
@@ -21619,7 +21619,8 @@ async def _run_video_faceswap(update: Update, context: ContextTypes.DEFAULT_TYPE
                 os.makedirs(result_dir, exist_ok=True)
                 with open(source_path, "wb") as fh:
                     fh.write(target_video)
-                extract = subprocess.run(
+                extract = await asyncio.to_thread(
+                    subprocess.run,
                     [_ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error", "-i", source_path,
                      "-t", f"{duration:.3f}", "-vf", f"fps={VIDEO_FACESWAP_FPS}",
                      os.path.join(frame_dir, "frame_%04d.jpg")],
@@ -21649,11 +21650,12 @@ async def _run_video_faceswap(update: Update, context: ContextTypes.DEFAULT_TYPE
                     with open(os.path.join(result_dir, f"frame_{index:04d}.jpg"), "wb") as fh:
                         fh.write(swapped)
                 output = os.path.join(td, "video_faceswap.mp4")
-                assemble = subprocess.run(
+                assemble = await asyncio.to_thread(
+                    subprocess.run,
                     [_ffmpeg_exe(), "-y", "-hide_banner", "-loglevel", "error", "-framerate", str(VIDEO_FACESWAP_FPS),
                      "-i", os.path.join(result_dir, "frame_%04d.jpg"), "-i", source_path,
                      "-map", "0:v:0", "-map", "1:a?", "-t", f"{duration:.3f}", "-r", "24",
-                     "-c:v", "libx264", "-preset", FFMPEG_MUX_REENCODE_PRESET, "-crf", str(FFMPEG_MUX_CRF),
+                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", FFMPEG_MUX_REENCODE_PRESET, "-crf", str(FFMPEG_MUX_CRF),
                      "-c:a", "aac", "-movflags", "+faststart", output],
                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=240,
                 )
