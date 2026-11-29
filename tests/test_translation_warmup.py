@@ -38,6 +38,24 @@ class WarmupTests(unittest.TestCase):
         check_multiple_provider_tasks_are_recorded_without_changing_prior_task()
 
 class WarmupMediaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_two_tasks_delivery_charges_one_confirmed_quote(self):
+        with tempfile.TemporaryDirectory() as td:
+            db = str(Path(td) / 'wallet.db')
+            with sqlite3.connect(db) as con:
+                con.executescript('CREATE TABLE wallet(user_id INTEGER PRIMARY KEY,usd REAL); INSERT INTO wallet VALUES(1,10); CREATE TABLE credit_ledger(tx_id TEXT PRIMARY KEY,user_id INTEGER,feature TEXT,engine TEXT,provider_cost_usd REAL,retail_usd REAL,credits REAL,status TEXT,metadata_json TEXT,created_ts INTEGER,updated_ts INTEGER);')
+            async def render(on_task):
+                on_task('first')
+                on_task('second')
+                return b'video'
+            async def deliver(video):
+                return video == b'video'
+            args = dict(provider_cost=1,retail_cost=2,credits=20,render=render,deliver=deliver)
+            self.assertEqual(await ledger.execute(db,'request',1,**args),'delivered')
+            self.assertEqual(await ledger.execute(db,'request',1,**args),'already_started')
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute('SELECT usd FROM wallet').fetchone()[0],8)
+                self.assertEqual(con.execute('SELECT count(*) FROM translation_provider_tasks').fetchone()[0],2)
+
     async def test_two_segments_preserve_timeline_with_short_provider_results(self):
         import subprocess
         from neyrobot_prod.translation_segments import sync_translated_video
