@@ -40,4 +40,4 @@ async def run_voice_studio(update, context, owner_id):
         await msg.reply_text(f"Готовых образцов: {len(previews)} из 13.")
         for voice, path in previews.items():
             with path.open("rb") as audio:
-                await msg.reply_audio(audio=audio, caption=voice.title())
+                await msg.reply_audio(audio=audio, caption=voice.title(), title=voice.title(), performer="OpenAI", filename=f"{voice}.mp3")
