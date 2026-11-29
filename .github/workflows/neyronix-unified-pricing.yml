@@ -5,6 +5,7 @@ on:
     paths:
       - 'neyronix_pricing.py'
       - 'main.py'
+      - 'tests/test_neyronix_credit_scale_safety.py'
       - 'neyronix_margin_monitor.py'
       - 'neyronix_subscription_economics.py'
       - 'tests/test_neyronix_margin_monitor.py'
