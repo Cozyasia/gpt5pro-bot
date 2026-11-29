@@ -21603,8 +21603,9 @@ async def _run_video_faceswap(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not providers:
         await update.effective_message.reply_text("❌ Не настроен провайдер замены лица для видео.")
         return False
-    source_crop = _faceswap_crop_source_face(source_face, (_detect_faces_for_choice(source_face) or [None])[0])
-    frame_cost = max(1, int(__import__('math').ceil(duration * VIDEO_FACESWAP_FPS))) * FACESWAP_FAST_COST_USD
+    faces = await asyncio.to_thread(_detect_faces_for_choice, source_face)
+    source_crop = await asyncio.to_thread(_faceswap_crop_source_face, source_face, (faces or [None])[0])
+    frame_cost = max(1, math.ceil(duration * VIDEO_FACESWAP_FPS)) * FACESWAP_FAST_COST_USD
 
     async def _go():
         await update.effective_message.reply_text(
@@ -21631,6 +21632,8 @@ async def _run_video_faceswap(update: Update, context: ContextTypes.DEFAULT_TYPE
                 )
                 if extract.returncode != 0 or not frames:
                     raise RuntimeError("Не удалось извлечь кадры из MP4.")
+                if len(frames) > math.ceil(duration * VIDEO_FACESWAP_FPS):
+                    raise RuntimeError("Количество кадров превышает расчётную стоимость. Генерация не запущена.")
                 for index, frame_path in enumerate(frames, 1):
                     with open(frame_path, "rb") as fh:
                         frame = fh.read()
