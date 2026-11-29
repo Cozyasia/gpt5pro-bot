@@ -1,6 +1,8 @@
 """Plan bounded lip-sync segments on a shared video/audio timeline."""
 import math
 
+WARMUP_SECONDS = 0.5
+
 
 def plan_segments(duration: float) -> list[tuple[float, float]]:
     """Partition 2–180 seconds into contiguous segments of 2–10 seconds.
@@ -11,7 +13,7 @@ def plan_segments(duration: float) -> list[tuple[float, float]]:
     duration = float(duration)
     if not math.isfinite(duration) or not 2 <= duration <= 180:
         raise ValueError("Video duration must be between 2 and 180 seconds")
-    count = math.ceil(duration / 10)
+    count = math.ceil(duration / (10 - WARMUP_SECONDS))
     boundaries = [duration * index / count for index in range(count)] + [duration]
     return list(zip(boundaries, boundaries[1:]))
 
@@ -60,10 +62,10 @@ def _split_one(source, directory, index, start, end):
     video = directory / f'input_{index:03}.mp4'
     audio = directory / f'audio_{index:03}.mp3'
     duration = end - start
-    common = ['-ss', f'{start:.6f}', '-i', str(source), '-t', f'{duration:.6f}']
-    _ffmpeg(*common, '-map', '0:v:0', '-an', '-c:v', 'libx264', '-threads', '1',
+    common = ['-ss', f'{start:.6f}', '-t', f'{duration:.6f}', '-i', str(source)]
+    _ffmpeg(*common, '-map', '0:v:0', '-an', '-vf', f'tpad=start_mode=clone:start_duration={WARMUP_SECONDS}', '-c:v', 'libx264', '-threads', '1',
             '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(video))
-    _ffmpeg(*common, '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '128k', str(audio))
+    _ffmpeg(*common, '-map', '0:a:0', '-vn', '-af', f'adelay={int(WARMUP_SECONDS * 1000)}:all=1', '-c:a', 'libmp3lame', '-b:a', '128k', str(audio))
     return video.read_bytes(), audio.read_bytes()
 
 
@@ -145,15 +147,21 @@ async def sync_translated_video(video: bytes, duration: float, sync_segment) -> 
             )
             # Encoders may round the final frame down, making the actual clip
             # shorter than the requested segment despite MP3 encoder padding.
-            available_ms = math.floor(min(end-start, video_length, audio_length, 10.0) * 1000)
+            available_ms = math.floor(min(end-start+WARMUP_SECONDS, video_length, audio_length, 10.0) * 1000)
             duration_ms = available_ms - 10 if available_ms >= 2010 else available_ms
             if duration_ms < 2000:
                 raise RuntimeError(f'Lip-sync segment {index+1} is shorter than 2 seconds')
             result = await sync_segment(segment, audio, duration_ms)
             if not isinstance(result, (bytes, bytearray)) or len(result) < 1024:
                 raise RuntimeError(f'Lip-sync segment {index+1} is invalid')
+            raw_path = directory / f'provider_{index:03}.mp4'
+            raw_path.write_bytes(result)
+            await asyncio.to_thread(_validate_video, raw_path, end-start+WARMUP_SECONDS)
             path = directory / f'part_{index:03}.mp4'
-            path.write_bytes(result)
+            await asyncio.to_thread(_ffmpeg, '-ss', str(WARMUP_SECONDS), '-i', str(raw_path),
+                                    '-map', '0:v:0', '-an', '-vf', 'tpad=stop_mode=clone:stop_duration=0.3',
+                                    '-t', f'{end-start:.6f}', '-c:v', 'libx264', '-threads', '1',
+                                    '-preset', 'veryfast', '-pix_fmt', 'yuv420p', str(path))
             await asyncio.to_thread(_validate_video, path, end-start)
             outputs.append(path)
         result = await asyncio.to_thread(_assemble, source, directory, outputs, duration)
@@ -171,3 +179,4 @@ async def kling_sync_segment(video: bytes, audio: bytes, duration_ms: int, publi
     if not all(str(url).startswith('https://') for url in (video_url, audio_url)):
         raise RuntimeError('Provider media URLs are unavailable')
     return await provider(video_url, audio_url, duration_ms=duration_ms)
+
