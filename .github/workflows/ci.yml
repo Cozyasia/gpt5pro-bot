@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest
       - name: Compile all Python modules
         run: python -m compileall -q .
       - name: Install FFmpeg for media integration tests
@@ -32,4 +32,4 @@ jobs:
           PROD_HARDENING_ENABLED: "0"
           NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
           NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest tests -q
