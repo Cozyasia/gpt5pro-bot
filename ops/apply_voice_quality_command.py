@@ -1,0 +1,16 @@
+from pathlib import Path
+
+path = Path("/app/main.py")
+source = path.read_text(encoding="utf-8")
+anchor = '    app.add_handler(CommandHandler("video_translation_sync_test", cmd_owner_translation_sync_test), group=-4)'
+if source.count(anchor) != 1:
+    raise RuntimeError("Voice QA registration anchor missing or ambiguous")
+replacement = anchor + '''
+    from neyrobot_prod.voice_quality_handler import run_voice_quality
+    async def cmd_voice_quality_test(update, context):
+        await run_voice_quality(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_quality_test", cmd_voice_quality_test), group=-4)
+'''
+updated = source.replace(anchor, replacement, 1)
+compile(updated, str(path), "exec")
+path.write_text(updated, encoding="utf-8")
