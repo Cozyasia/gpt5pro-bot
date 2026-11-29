@@ -19,5 +19,8 @@ class VoiceHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_disabled(self):
         await self.check_gate(123, "0", ["confirm"], "отключён")
 
+    async def test_default_requires_confirmation(self):
+        await self.check_gate(123, "1", [], "/voice_quality_test confirm")
+
     async def test_confirmation_required(self):
         await self.check_gate(123, "1", [], "/voice_quality_test confirm")
