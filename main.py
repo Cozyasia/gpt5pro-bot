@@ -10480,8 +10480,9 @@ def _normalize_vocal_clip_vertical_file_sync(
     video_path: str,
     target_duration_s: int,
     output_path: str,
+    aspect_ratio: str = "9:16",
 ) -> str | None:
-    """Create a 9:16 vocal master without cropping the singer out of frame.
+    """Create a requested-aspect vocal master without cropping the singer out of frame.
 
     Providers occasionally ignore an aspect request.  The foreground therefore
     uses ``decrease`` (never centre-crop the face); a blurred duplicate only
@@ -10491,7 +10492,11 @@ def _normalize_vocal_clip_vertical_file_sync(
     if not video_path or not os.path.isfile(video_path):
         return None
     ffmpeg = _ffmpeg_exe()
-    width, height = 720, 1280
+    dimensions = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (720, 720),
+                  "4:5": (720, 900), "3:4": (720, 960), "4:3": (960, 720)}
+    if aspect_ratio not in dimensions:
+        return None
+    width, height = dimensions[aspect_ratio]
     graph = (
         f"[0:v]split=2[bg][fg];"
         f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,"
@@ -11690,9 +11695,10 @@ async def _start_vocal_clip(
                         joined_path,
                         target_duration,
                         vertical_path,
+                        _music_video_aspect(prompt),
                     )
                     if not joined_path:
-                        raise RuntimeError("Не удалось безопасно привести вокальный клип к вертикальному формату 9:16.")
+                        raise RuntimeError("Не удалось безопасно привести вокальный клип к выбранному формату.")
                     audio_path = os.path.join(finalize_td.name, "suno.mp3")
                     with open(audio_path, "wb") as fh:
                         fh.write(safe_audio)
