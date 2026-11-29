@@ -15,7 +15,7 @@ MAIN = Path(__file__).resolve().parents[1] / "main.py"
 
 def load_video_pipeline():
     tree = ast.parse(MAIN.read_text(encoding="utf-8"))
-    names = {"_concat_video_segments_sync", "_mux_video_audio_sync", "_ffmpeg_exe"}
+    names = {"_concat_video_segments_sync", "_mux_video_audio_sync", "_ffmpeg_exe", "_normalize_vocal_clip_vertical_file_sync"}
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
     code = compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(MAIN), "exec")
     env = {
@@ -83,6 +83,29 @@ class VocalClipAssemblyTests(unittest.TestCase):
             self.assertEqual({"video", "audio"}, {s["codec_type"] for s in info["streams"]})
             self.assertAlmostEqual(10, float(info["format"]["duration"]), delta=0.5)
             self.assertLess(len(result), 45 * 1024 * 1024)
+
+    def test_requested_aspect_preserved_by_vocal_normalizer(self):
+        env = load_video_pipeline()
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.mp4"
+            subprocess.run([
+                shutil.which("ffmpeg"), "-y", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=s=320x180:r=12",
+                "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source),
+            ], check=True, capture_output=True)
+            normalize = env["_normalize_vocal_clip_vertical_file_sync"]
+            for aspect, expected in (("9:16", "720,1280"), ("16:9", "1280,720"),
+                                     ("1:1", "720,720"), ("4:5", "720,900"),
+                                     ("3:4", "720,960"), ("4:3", "960,720")):
+                with self.subTest(aspect=aspect):
+                    output = str(Path(td) / (aspect.replace(":", "_") + ".mp4"))
+                    self.assertEqual(output, normalize(str(source), 1, output, aspect))
+                    dimensions = subprocess.check_output([
+                        shutil.which("ffprobe"), "-v", "error", "-select_streams", "v:0",
+                        "-show_entries", "stream=width,height", "-of", "csv=p=0", output,
+                    ], text=True).strip()
+                    self.assertEqual(expected, dimensions)
+            self.assertIsNone(normalize(str(source), 1, str(Path(td) / "invalid.mp4"), "2:7"))
 
     def test_partial_lipsync_replaces_only_selected_interval_and_keeps_duration(self):
         env = load_lipsync_splicer()
