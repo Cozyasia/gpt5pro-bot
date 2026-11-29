@@ -7165,7 +7165,7 @@ def _pricing_catalog_text() -> str:
     lines = [
         "💰 Цены платных генераций",
         "Все цены уже включают сервисную маржу и округлены до 5 кредитов.",
-        "1 кредит = 1 ₽; списание — только после успешного результата.",
+        "Стоимость кредита зависит от пакета; списание — только после успешного результата.",
         "",
         "🖼 Изображения",
         f"• OpenAI Images, 1024×1024 medium — {_retail_credits(IMG_COST_USD)} кр.",
@@ -7178,10 +7178,13 @@ def _pricing_catalog_text() -> str:
         f"• Kling, 5 сек — {_video_price_credits('kling', 5)} кр.; 10 сек — {_video_price_credits('kling', 10)} кр.",
         f"• Runway Gen-4.5, 5 сек — {_video_price_credits('runway', 5)} кр.; 10 сек — {_video_price_credits('runway', 10)} кр.",
         "",
+        f"• Seedance 2.5, 4 сек — {_video_price_credits('seedance', 4)} кр.; 8 сек — {_video_price_credits('seedance', 8)} кр.",
+        f"• Veo Fast, 8 сек — {_video_price_credits('veo', 8)} кр.",
+        "",
         "🎵 Продакшн-функции",
         f"• Suno музыка — {_retail_credits(SUNO_COST_USD)} кр.",
         f"• Говорящий аватар — {_retail_credits(AVATAR_UNIT_COST_USD)} кр.",
-        f"• Фото → видеоклип с музыкой — {_retail_credits(PHOTO_CLIP_UNIT_COST_USD)} кр.",
+        "• Фото → видеоклип с музыкой — по длительности и числу сцен; цена до запуска.",
         f"• Клип с вокалом / selective lip-sync — от {_retail_credits(VOCAL_CLIP_UNIT_COST_USD)} кр. (по числу сцен)",
         "",
         "🎭 Бизнес и фото",
@@ -7213,7 +7216,7 @@ async def cmd_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"• Всего: {credits} кр.\n"
         f"• Доступно: {available} кр.\n"
         + (f"• Зарезервировано активными задачами: {reserved} кр.\n" if reserved else "")
-        + "\n1 кредит = 1 ₽. Цена каждой платной генерации уже включает маржу сервиса; списание происходит только после успешного результата.\n\n"
+        + "\nСтоимость кредита зависит от пакета. Цена каждой платной генерации уже включает маржу сервиса; списание происходит только после успешного результата.\n\n"
         "Актуальный прайс: /prices\n\n"
         "Лимиты сегодня:\n"
         f"• Текст: {row['text_count']} / {lim['text_per_day']}\n"
@@ -7442,7 +7445,7 @@ def _plan_card_text(key: str) -> str:
 def _plans_overview_text(user_id: int) -> str:
     parts = [
         "⭐ Подписка и тарифы",
-        "Все тарифы открывают доступ к AI-функциям NEYRONIX. 1 кредит = 1 ₽. Цены генераций уже включают маржу сервиса; кредиты окончательно списываются только после успешной выдачи результата. Чем выше тариф — тем больше кредитов, выше GPT-лимиты и быстрее очередь.",
+        "Все тарифы открывают доступ к AI-функциям NEYRONIX. Стоимость кредита зависит от пакета. Цены генераций уже включают маржу сервиса; кредиты окончательно списываются только после успешной выдачи результата. Чем выше тариф — тем больше кредитов, выше GPT-лимиты и быстрее очередь.",
         _sub_info_text(user_id),
         "— — —",
         _plan_card_text("start"),
@@ -12319,7 +12322,7 @@ async def _start_photo_music_clip(
 
     await _try_pay_then_do(
         update, context, update.effective_user.id,
-        "runway", PHOTO_CLIP_UNIT_COST_USD, _go,
+        "runway", max(PHOTO_CLIP_UNIT_COST_USD, SUNO_COST_USD + sum(_video_provider_cost_usd("kling", sec) for sec in ([int(round(scene.duration_s)) for scene in scene_plan.scenes] if scene_plan is not None else [min(PHOTO_CLIP_SCENE_SECONDS, target_duration)] * len(_music_video_scene_prompts(user_prompt, target_duration))))), _go,
         remember_kind="kling_photo_music_clip_v62_background",
         remember_payload={"prompt": user_prompt, "duration": target_duration, "aspect": aspect},
     )
@@ -18452,7 +18455,7 @@ async def _send_topup_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ])
     await update.effective_message.reply_text(
         "🪙 Кредиты используются для тяжёлых функций: видео, музыка, AI-фото, FaceSwap, говорящий аватар и премиум-рендеры.\n"
-        "1 кредит = 1 ₽. Выберите пакет:",
+        "Стоимость кредита зависит от пакета. Выберите пакет:",
         reply_markup=kb,
     )
 
