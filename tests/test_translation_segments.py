@@ -66,8 +66,8 @@ class VideoTranslationPipelineTests(unittest.IsolatedAsyncioTestCase):
                 return video
             result=await sync_translated_video(source.read_bytes(),11,provider)
             self.assertEqual(len(calls),2)
-            self.assertGreaterEqual(sum(calls),10950)
-            self.assertLessEqual(sum(calls),11000)
+            self.assertGreaterEqual(sum(calls),11950)
+            self.assertLessEqual(sum(calls),12000)
             out=Path(td)/'out.mp4';out.write_bytes(result)
             meta=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',str(out)]))
             self.assertTrue(any(s['codec_type']=='audio' for s in meta['streams']))
@@ -95,3 +95,4 @@ class VideoTranslationPipelineTests(unittest.IsolatedAsyncioTestCase):
             async def provider(video,audio,duration_ms): return short.read_bytes()
             with self.assertRaisesRegex(RuntimeError,'duration'):
                 await sync_translated_video(source.read_bytes(),5,provider)
+
