@@ -50,7 +50,24 @@ def test_multiscene_uses_previous_last_frame_for_continuity():
     assert "reanchored = await synth_fn(" in block
     assert 'refs["face_front"], refs["face_3q"], refs["body_full"], None' in block
     assert "continuity_frame=last_frame" in block
-    assert "continuation_bytes = reanchored or last_frame" in block
+    assert "continuation_bytes = reanchored or last_frame" not in block
+    tree = ast.parse(block)
+    guards = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.UnaryOp)
+        and isinstance(node.test.op, ast.Not)
+        and isinstance(node.test.operand, ast.Name)
+        and node.test.operand.id == "reanchored"
+    ]
+    assert len(guards) == 1
+    guard = guards[0]
+    assert isinstance(guard.body[0], ast.Raise)
+    assert isinstance(guard.body[0].exc, ast.Call)
+    assert isinstance(guard.body[0].exc.func, ast.Name)
+    assert guard.body[0].exc.func.id == "RuntimeError"
+    assert "continuation_bytes = reanchored" in block
+    assert block.index("if not reanchored:") < block.index("continuation_bytes = reanchored")
     assert "continuation_url = _provider_input_url_from_bytes(" in block
     assert "reference_bytes=continuation_bytes" in block
 
