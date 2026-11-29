@@ -5,6 +5,8 @@ on:
     paths:
       - 'neyronix_pricing.py'
       - 'main.py'
+      - 'ops/reconcile_provider_margin.py'
+      - 'tests/test_neyronix_provider_reconciliation.py'
       - 'tests/test_neyronix_commercial_reconciliation.py'
       - 'web/studio_menu.html'
       - 'tests/test_neyronix_miniapp_static.py'
@@ -44,3 +46,5 @@ jobs:
       - run: python -m pytest tests/test_neyronix_miniapp_static.py -q
 
       - run: python -m unittest discover -s tests -p 'test_neyronix_commercial_reconciliation.py' -v
+
+      - run: python -m unittest discover -s tests -p 'test_neyronix_provider_reconciliation.py' -v
