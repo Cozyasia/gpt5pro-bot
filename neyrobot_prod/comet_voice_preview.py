@@ -17,13 +17,15 @@ def prepare_comet_preview(directory, client, key, voice_id, *, confirm=False):
     receipt = root / (stem + ".task.json")
     if audio.is_file() and 0 < audio.stat().st_size <= MAX_BYTES:
         return audio
-    if not confirm:
+    if not confirm and not receipt.exists():
         return None
     if receipt.exists():
         task = json.loads(receipt.read_text())["id"]
         if not task:
             raise RuntimeError("Previous submission uncertain; manual reconciliation required")
     else:
+        if not key:
+            raise ValueError("Missing Comet API key")
         with receipt.open("x") as handle:
             json.dump({"id": None}, handle)
         task = comet_eleven_submit(client, key, voice_id, SAMPLE)
