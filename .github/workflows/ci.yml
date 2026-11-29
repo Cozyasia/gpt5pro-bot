@@ -37,7 +37,7 @@ jobs:
       - name: Run isolated startup and catalog contracts
         if: always()
         env:
-          PROD_HARDENING_ENABLED: "0"
+          PROD_HARDENING_ENABLED: "1"
           NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
           NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
         run: |
