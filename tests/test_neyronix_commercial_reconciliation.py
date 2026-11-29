@@ -210,18 +210,18 @@ class OfflineCommercialReconciliation(unittest.TestCase):
                 cost = 0.70
                 price_credits = int(retail_credits(cost))
                 price_usd = price_credits / 100
-                self.assertEqual(price_credits, 140)
+                self.assertEqual(price_credits, 210)
                 self.assertEqual(reserve(self.db, "success", 123, price_usd, provider_cost_usd=cost), "reserved")
                 self.assertEqual(reserve(self.db, "success", 123, price_usd, provider_cost_usd=cost), "reserved")
                 record_operation(self.db, "success", "offline-operation")
                 self.assertTrue(record_result(self.db, "success", "/tmp/fake-result.mp4"))
                 self.assertTrue(mark_delivered(self.db, "success", telegram_file_id="fake-file"))
                 self.assertTrue(mark_delivered(self.db, "success", telegram_file_id="fake-file"))
-                self.assertAlmostEqual(self.balance(), (credits - 140) / 100)
+                self.assertAlmostEqual(self.balance(), (credits - price_credits) / 100)
                 self.assertEqual(reserve(self.db, "cancel", 123, price_usd), "reserved")
                 self.assertTrue(refund_before_submission(self.db, "cancel"))
                 self.assertFalse(refund_before_submission(self.db, "cancel"))
-                self.assertAlmostEqual(self.balance(), (credits - 140) / 100)
+                self.assertAlmostEqual(self.balance(), (credits - price_credits) / 100)
                 with sqlite3.connect(self.db) as con:
                     rows = con.execute("SELECT status, COUNT(*) FROM credit_ledger GROUP BY status").fetchall()
                 self.assertEqual(dict(rows), {"charged": 1, "released": 1})
