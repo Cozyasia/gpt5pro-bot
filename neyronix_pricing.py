@@ -6,7 +6,12 @@ Enable wallet migration only after balances and top-up conversion are audited.
 from decimal import Decimal, ROUND_CEILING
 
 CREDITS_PER_USD = Decimal("100")
-RETAIL_MULTIPLIER = Decimal("2.00")
+RETAIL_MULTIPLIER = Decimal("2.00")  # legacy minimum, never overrides margin floor
+TARGET_MARGIN = Decimal("0.60")
+MIN_MARGIN = Decimal("0.45")
+COST_STRESS = Decimal("0.15")
+PAYMENT_RESERVE = Decimal("0.05")
+SETTLEMENT_RUB_PER_USD = Decimal("100")
 CREDIT_QUANTUM = Decimal("5")
 CREDIT_PACKAGES = (("small", 1000, 990), ("mid", 3000, 2790), ("big", 7000, 6290))
 
@@ -21,7 +26,12 @@ def retail_credits(provider_cost_usd, *, multiplier=RETAIL_MULTIPLIER):
         raise ValueError("Invalid retail multiplier")
     if cost == 0:
         return Decimal("0.0")
-    raw = cost * rate * CREDITS_PER_USD
+    # Price against the cheapest paid credit, not its nominal RUB value.
+    net_credit_rub = min(Decimal(rub) / Decimal(credits)
+                         for _, credits, rub in CREDIT_PACKAGES) * (1 - PAYMENT_RESERVE)
+    baseline = cost * SETTLEMENT_RUB_PER_USD / (net_credit_rub * (1 - TARGET_MARGIN))
+    stressed = cost * (1 + COST_STRESS) * SETTLEMENT_RUB_PER_USD / (net_credit_rub * (1 - MIN_MARGIN))
+    raw = max(cost * rate * CREDITS_PER_USD, baseline, stressed)
     return (raw / CREDIT_QUANTUM).to_integral_value(rounding=ROUND_CEILING) * CREDIT_QUANTUM
 
 
