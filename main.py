@@ -677,7 +677,7 @@ MUSIC_VIDEO_FINALIZE_CONCURRENCY = max(1, min(2, int(os.environ.get("MUSIC_VIDEO
 # service multiplier. Canonical mode protects the commercial margin from stale ENV.
 SORA_COST_PER_SECOND_USD = _pricing_cost("SORA_COST_PER_SECOND_USD", 0.10)
 SORA_PRO_COST_PER_SECOND_USD = _pricing_cost("SORA_PRO_COST_PER_SECOND_USD", 0.30)
-KLING_5S_COST_USD = _pricing_cost("KLING_5S_COST_USD", 0.23)
+KLING_5S_COST_USD = max(0.399, _pricing_cost("KLING_5S_COST_USD", 0.399))
 RUNWAY_COST_PER_SECOND_USD = _pricing_cost("RUNWAY_COST_PER_SECOND_USD", 0.12)
 HERO_REPLACE_COST_PER_SECOND_USD = _pricing_cost(
     "HERO_REPLACE_COST_PER_SECOND_USD", RUNWAY_COST_PER_SECOND_USD
@@ -703,7 +703,7 @@ TEXT_VIDEO_DEFAULT_ENGINE = os.environ.get("TEXT_VIDEO_DEFAULT_ENGINE", "kling")
 VEO_FAST_MODEL = os.environ.get("VEO_FAST_MODEL", "veo3.1-fast")
 VEO_FAST_COST_PER_SECOND_USD = _env_float("VEO_FAST_COST_PER_SECOND_USD", 0.096)
 # Published Comet price for kling-advanced-lip-syn, one request per scene.
-VEO_24S_KLING_LIPSYNC_COST_USD = _pricing_cost("VEO_24S_KLING_LIPSYNC_COST_USD", 0.056)
+VEO_24S_KLING_LIPSYNC_COST_USD = max(0.07315, _pricing_cost("VEO_24S_KLING_LIPSYNC_COST_USD", 0.07315))
 # The vocal-clip flow uses the same documented advanced lip-sync endpoint.  Keep
 # its estimate separate so a future provider change cannot silently affect Veo.
 VOCAL_CLIP_KLING_LIPSYNC_COST_USD = _pricing_cost(
@@ -717,7 +717,7 @@ SEEDANCE_ENABLED = os.environ.get("SEEDANCE_ENABLED", "1").strip().lower() not i
 SEEDANCE_MODEL = os.environ.get("SEEDANCE_MODEL", "seedance-2-5-260628").strip() or "seedance-2-5-260628"
 SEEDANCE_MODEL_FALLBACKS = [item.strip() for item in os.environ.get("SEEDANCE_MODEL_FALLBACKS", "seedance-2-5,seedance-2-5-260628").split(",") if item.strip()]
 SEEDANCE_CREATE_PATH = os.environ.get("SEEDANCE_CREATE_PATH", "/v1/videos").strip() or "/v1/videos"
-SEEDANCE_COST_PER_SECOND_USD = _pricing_cost("SEEDANCE_COST_PER_SECOND_USD", 0.10)
+SEEDANCE_COST_PER_SECOND_USD = max(0.2079, _pricing_cost("SEEDANCE_COST_PER_SECOND_USD", 0.2079))
 
 _photo_clip_background_jobs: set[str] = set()
 _vocal_clip_background_jobs: set[str] = set()
@@ -2148,13 +2148,13 @@ if _NEYRONIX_NEW_CREDITS_REQUESTED and not _NEYRONIX_WALLET_MIGRATION_VERIFIED:
     log.error("NEYRONIX USD credits requested without verified wallet migration; keeping legacy pricing")
 
 def _retail_credits(provider_cost_usd: float) -> int:
+    from neyronix_pricing import retail_credits
+    floor = int(retail_credits(provider_cost_usd))
     if NEYRONIX_USD_CREDITS_ENABLED:
-        from neyronix_pricing import retail_credits
-        # Retail quotes use the canonical five-credit quantum.
-        return float(retail_credits(provider_cost_usd))
+        return floor
     base_rub = max(0.0, float(provider_cost_usd or 0.0)) * max(1e-9, USD_RUB) * GENERATION_PRICE_MULTIPLIER
     credits = base_rub / max(1e-9, CREDIT_RUB_VALUE) + GENERATION_FIXED_OVERHEAD_CREDITS
-    return max(GENERATION_PRICE_ROUND_TO, _round_credit_amount(credits)) if provider_cost_usd > 0 else 0
+    return max(floor, GENERATION_PRICE_ROUND_TO, _round_credit_amount(credits)) if provider_cost_usd > 0 else 0
 
 def _retail_usd(provider_cost_usd: float) -> float:
     if NEYRONIX_USD_CREDITS_ENABLED:
