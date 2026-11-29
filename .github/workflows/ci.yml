@@ -2,7 +2,7 @@ name: Production CI
 
 on:
   push:
-    branches: [main, "prod/**"]
+    branches: [main, "prod/**", work/margin-guard-20261129]
   pull_request:
     branches: [main]
 
@@ -30,4 +30,6 @@ jobs:
       - name: Run production core tests
         env:
           PROD_HARDENING_ENABLED: "0"
+          NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
+          NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
         run: python -m unittest discover -s tests -v
