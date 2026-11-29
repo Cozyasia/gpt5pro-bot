@@ -76,6 +76,21 @@ class VerificationFallbackTests(unittest.TestCase):
 
 
 class ProviderDelegationTests(unittest.TestCase):
+    def test_one_attempt_request_delegates_once_without_router_retries(self):
+        calls = []
+        async def original_text(*args, max_attempts=3):
+            calls.append(max_attempts)
+            return 'translation'
+        async def original_vision(*args): return 'vision'
+        async def no_router(*args, **kwargs):
+            raise AssertionError('one-attempt request must use single-attempt route')
+        module = SimpleNamespace(ask_openai_text=original_text, ask_openai_vision=original_vision, log=None)
+        with patch.dict(os.environ, {'TEXT_PROVIDER':'openai'}, clear=False), patch.object(router, '_responses_call', no_router):
+            router.patch_runtime(module)
+            result = asyncio.run(module.ask_openai_text('hello', max_attempts=1))
+        self.assertEqual(result, 'translation')
+        self.assertEqual(calls, [1])
+
     def test_comet_provider_keeps_the_configured_runtime_text_route(self):
         calls = []
 
@@ -108,3 +123,4 @@ class ProviderDelegationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

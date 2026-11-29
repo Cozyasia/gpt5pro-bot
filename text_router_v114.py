@@ -375,7 +375,11 @@ def patch_runtime(mod: Any) -> bool:
         user_id: int | None = None,
         chat_id: int | None = None,
         extra_system: str = "",
+        *,
+        max_attempts: int | None = None,
     ) -> str:
+        if max_attempts is not None:
+            return await original_text(user_text, web_ctx, user_id, chat_id, extra_system, max_attempts=max_attempts)
         configured_provider = os.environ.get("TEXT_PROVIDER", "").strip().lower()
         if configured_provider and configured_provider not in {"openai", "official"}:
             return await original_text(user_text, web_ctx, user_id, chat_id, extra_system)
@@ -512,3 +516,4 @@ __all__ = [
     "patch_runtime",
     "install_async",
 ]
+
