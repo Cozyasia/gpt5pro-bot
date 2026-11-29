@@ -33,3 +33,9 @@ jobs:
           NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
           NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
         run: python -m pytest tests -q
+      - name: Diagnose isolated legacy and catalog contracts
+        if: always()
+        run: |
+          for test in tests/test_neyronix_store_catalog_parity.py tests/test_v250_hyperswap_identity.py tests/test_v251_v2_identity_detail.py; do
+            python -m pytest "$test" -q || true
+          done
