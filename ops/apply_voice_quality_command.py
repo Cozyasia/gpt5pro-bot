@@ -10,6 +10,10 @@ replacement = anchor + '''
     async def cmd_voice_quality_test(update, context):
         await run_voice_quality(update, context, OWNER_ID)
     app.add_handler(CommandHandler("voice_quality_test", cmd_voice_quality_test), group=-4)
+    from neyrobot_prod.voice_studio_handler import run_voice_studio
+    async def cmd_voice_studio_test(update, context):
+        await run_voice_studio(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_studio_test", cmd_voice_studio_test), group=-4)
 '''
 updated = source.replace(anchor, replacement, 1)
 compile(updated, str(path), "exec")
