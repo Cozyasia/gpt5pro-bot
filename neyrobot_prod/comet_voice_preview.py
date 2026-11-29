@@ -35,7 +35,7 @@ def prepare_comet_preview(directory, client, key, voice_id, *, confirm=False):
         url = comet_eleven_status(client, key, task)
         if url:
             host = urlsplit(url).hostname or ""
-            if not (host == "runwayml.com" or host.endswith(".runwayml.com") or host.endswith(".runwayml.cloud")):
+            if not (host in ("runwayml.com", "dnznrvs05pmza.cloudfront.net") or host.endswith(".runwayml.com") or host.endswith(".runwayml.cloud")):
                 logging.getLogger(__name__).warning("Comet output CDN hostname: %r", host)
                 raise ValueError("Unverified output host; task receipt retained")
             data = bytearray()
