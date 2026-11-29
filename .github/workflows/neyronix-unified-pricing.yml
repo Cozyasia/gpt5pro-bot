@@ -1,9 +1,14 @@
 name: NEYRONIX unified pricing regression
 on:
   push:
-    branches: [work/neyronix-migration-20261028]
+    branches: [work/neyronix-migration-20261028, work/margin-guard-20261129]
     paths:
       - 'neyronix_pricing.py'
+      - 'main.py'
+      - 'neyronix_margin_monitor.py'
+      - 'neyronix_subscription_economics.py'
+      - 'tests/test_neyronix_margin_monitor.py'
+      - 'tests/test_neyronix_quotes.py'
       - 'neyronix_quotes.py'
       - 'neyrobot_prod/credit_store_v201.py'
       - 'tests/test_neyronix_pricing.py'
@@ -22,3 +27,7 @@ jobs:
           python-version: '3.11'
       - run: pip install httpx
       - run: python -m unittest discover -s tests -p 'test_neyronix_pricing*.py' -v
+
+      - run: python -m unittest discover -s tests -p 'test_neyronix_quotes.py' -v
+      - run: python -m unittest discover -s tests -p 'test_neyronix_margin_monitor.py' -v
+      - run: python -m py_compile main.py
