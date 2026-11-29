@@ -31,9 +31,9 @@ class CreditScaleSafetyTests(unittest.TestCase):
     def test_purchase_packages_and_retail_deduction(self):
         for credits, expected_usd in ((1000, 10), (3000, 30), (7000, 70)):
             self.assertEqual(self.wallet["_credits_to_usd"](credits), expected_usd)
-        self.assertEqual(self.wallet["_retail_credits"](0.70), 140)
-        self.assertEqual(self.wallet["_retail_usd"](0.70), 1.4)
-        self.assertEqual(self.wallet["_usd_to_credits"](30 - 1.4), 2860)
+        self.assertEqual(self.wallet["_retail_credits"](0.70), 210)
+        self.assertEqual(self.wallet["_retail_usd"](0.70), 2.1)
+        self.assertEqual(self.wallet["_usd_to_credits"](30 - 2.1), 2790)
 
     def test_legacy_conversion_unchanged(self):
         self.wallet["NEYRONIX_USD_CREDITS_ENABLED"] = False
@@ -44,7 +44,7 @@ class CreditScaleSafetyTests(unittest.TestCase):
     def test_package_scale_and_pricing_scale(self):
         self.assertEqual(CREDITS_PER_USD, Decimal("100"))
         self.assertEqual(credits_from_usd("10"), Decimal("1000"))
-        self.assertEqual(retail_credits("0.70"), Decimal("140"))
+        self.assertEqual(retail_credits("0.70"), Decimal("210"))
 
     def test_new_wallet_scale_must_not_be_enabled_with_old_divisor(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
