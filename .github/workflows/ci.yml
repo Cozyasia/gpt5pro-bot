@@ -32,10 +32,17 @@ jobs:
           PROD_HARDENING_ENABLED: "0"
           NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
           NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
-        run: python -m pytest tests -q
-      - name: Diagnose isolated legacy and catalog contracts
-        if: always()
         run: |
+          python -m pytest tests -q --ignore=tests/test_neyronix_store_catalog_parity.py --ignore=tests/test_v250_hyperswap_identity.py --ignore=tests/test_v251_v2_identity_detail.py
+      - name: Run isolated startup and catalog contracts
+        if: always()
+        env:
+          PROD_HARDENING_ENABLED: "0"
+          NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
+          NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
+        run: |
+          status=0
           for test in tests/test_neyronix_store_catalog_parity.py tests/test_v250_hyperswap_identity.py tests/test_v251_v2_identity_detail.py; do
-            python -m pytest "$test" -q || true
+            python -m pytest "$test" -q || status=1
           done
+          exit "$status"
