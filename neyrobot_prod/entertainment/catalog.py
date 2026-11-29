@@ -87,6 +87,7 @@ _MENUS: dict[str, MenuSpec] = {
         rows=(
             (_button("✨ Фото оживает", "fun:revive"),),
             (_button("🗣 Фото говорит", "fun:avatar"),),
+            (_button("🎭 Замена лица и персонажа", "ent:menu:replacement"),),
             (_button("🎬 Замена героя в видео", "fun:hero_replace"),),
             (_button("🎭 Быстрая замена лица", "fun:video_faceswap"),),
             (_button("💃 Фото танцует", "fun:photo_dance"),),
@@ -116,6 +117,22 @@ _MENUS: dict[str, MenuSpec] = {
             (_button("➕ Продолжить видео", "fun:continue_video"),),
             (_button("🧠 Выбрать модель", "fun:textvideo"),),
             (_button("⬅️ Назад", "ent:back:root"),),
+        ),
+    ),
+    "replacement": MenuSpec(
+        menu_id="replacement",
+        title="🎭 Замена лица и персонажа",
+        intro=(
+            "Face Swap — меняет лицо покадрово, сохраняя тело и одежду; "
+            "возможны мерцание и рывки. Runway Aleph — редактирует персонажа целиком "
+            "по трём референсам; возможны изменения сцены и внешности. "
+            "Стоимость зависит от длительности и сценария. "
+            "Другие технологии пока не доступны для заказа."
+        ),
+        rows=(
+            (_button("🎭 Face Swap — только лицо", "fun:video_faceswap"),),
+            (_button("🎬 Runway Aleph — персонаж", "fun:hero_replace"),),
+            (_button("⬅️ Назад", "ent:back:trends"),),
         ),
     ),
     "photo": MenuSpec(
