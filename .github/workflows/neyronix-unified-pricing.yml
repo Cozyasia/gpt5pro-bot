@@ -31,3 +31,8 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_neyronix_quotes.py' -v
       - run: python -m unittest discover -s tests -p 'test_neyronix_margin_monitor.py' -v
       - run: python -m py_compile main.py
+      - run: python -m unittest discover -s tests -p 'test_neyronix_credit_catalog_resolver.py' -v
+      - run: python -m unittest discover -s tests -p 'test_neyronix_credit_scale_safety.py' -v
+      - run: python -m unittest discover -s tests -p 'test_neyronix_billing_transactions.py' -v
+      - run: python -m unittest discover -s tests -p 'test_neyronix_wallet_credit_smoke.py' -v
+      - run: python -m unittest discover -s tests -p 'test_translation_credit_ledger.py' -v
