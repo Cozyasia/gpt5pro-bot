@@ -49,5 +49,11 @@ async def run_russian_voice_qa(update, context, owner_id):
             detail = type(exc).__name__
             if isinstance(exc, httpx.HTTPStatusError):
                 detail += f" HTTP {exc.response.status_code}"
+            if isinstance(exc, ValueError):
+                safe_reasons = ("Unverified output host; task receipt retained", "Audio too large", "Expected MP3", "Missing Comet API key")
+                if str(exc) in safe_reasons:
+                    detail += ": " + str(exc)
+                else:
+                    detail += ": invalid provider response or receipt"
             logger.warning("Voice QA failed: provider=%s voice=%s error=%s", args[0], args[1], detail)
             await msg.reply_text(f"Ошибка {args[0]}: {detail}. Автоповтора нет.")
