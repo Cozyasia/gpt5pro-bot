@@ -21608,7 +21608,7 @@ async def _run_video_faceswap(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     async def _go():
         await update.effective_message.reply_text(
-            "🎭 Обрабатываю короткое видео покадрово. Сохраняю оригинальные движение, одежду, фон и звук; это может занять несколько минут."
+            "🎭 Классический Face Swap: покадровая замена лица. Оригинальный звук сохраняется; возможны мерцание лица и менее плавные движения. Обработка займёт несколько минут."
         )
         try:
             with tempfile.TemporaryDirectory(prefix="neyro_video_faceswap_") as td:
