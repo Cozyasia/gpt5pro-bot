@@ -270,7 +270,7 @@ class EntertainmentCatalogTests(unittest.TestCase):
         self.assertEqual(len(menus), len({menu.menu_id for menu in menus}))
         self.assertEqual(
             {menu.menu_id for menu in menus},
-            {"root", "production", "trends", "video", "photo"},
+            {"root", "production", "trends", "video", "photo", "replacement"},
         )
 
         all_labels = []
@@ -293,6 +293,15 @@ class EntertainmentCatalogTests(unittest.TestCase):
             1,
             sum("Видео по тексту или голосу" in label for label in all_labels),
         )
+
+    def test_replacement_selector_preserves_existing_workflows(self):
+        self.assertIn("ent:menu:replacement", self._callbacks("trends"))
+        self.assertEqual(self._callbacks("replacement"), [
+            "fun:video_faceswap", "fun:hero_replace", "ent:back:trends",
+        ])
+        self.assertEqual(classify_callback("ent:menu:replacement").target, "replacement")
+        self.assertEqual(classify_callback("ent:back:trends").kind, "back")
+        self.assertIn("мерцание", get_menu("replacement").intro)
 
     def test_unknown_menu_is_rejected(self):
         with self.assertRaises(KeyError):
