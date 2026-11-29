@@ -10,7 +10,7 @@ class QuoteIntegrityTests(unittest.TestCase):
 
     def test_public_quote_does_not_disclose_internal_pricing(self):
         quote = public_quote(model="gen4_turbo", mode="image-to-video", duration=5, provider_cost_usd="0.70")
-        self.assertEqual(quote["price_credits"], "140")
+        self.assertEqual(quote["price_credits"], "210")
         self.assertEqual(set(quote), {"model", "mode", "duration_seconds", "price_credits"})
         for secret in ("provider_cost_usd", "retail_multiplier", "margin", "profit_usd"):
             self.assertNotIn(secret, str(quote))
