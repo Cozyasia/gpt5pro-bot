@@ -5,6 +5,8 @@ on:
     paths:
       - 'neyronix_pricing.py'
       - 'main.py'
+      - 'web/studio_menu.html'
+      - 'tests/test_neyronix_miniapp_static.py'
       - 'tests/test_neyronix_credit_scale_safety.py'
       - 'neyronix_margin_monitor.py'
       - 'neyronix_subscription_economics.py'
@@ -26,7 +28,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install httpx
+      - run: pip install httpx pytest
       - run: python -m unittest discover -s tests -p 'test_neyronix_pricing*.py' -v
 
       - run: python -m unittest discover -s tests -p 'test_neyronix_quotes.py' -v
@@ -37,3 +39,5 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_neyronix_billing_transactions.py' -v
       - run: python -m unittest discover -s tests -p 'test_neyronix_wallet_credit_smoke.py' -v
       - run: python -m unittest discover -s tests -p 'test_translation_credit_ledger.py' -v
+
+      - run: python -m pytest tests/test_neyronix_miniapp_static.py -q
