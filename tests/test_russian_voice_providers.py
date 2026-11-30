@@ -62,3 +62,12 @@ def test_comet_failed():
     with pytest.raises(RuntimeError):
         comet_eleven_status(client, "key", "task-1")
     client.post.assert_not_called()
+
+
+@pytest.mark.parametrize("cost,want", [("0.0123", "0.0123"), (0, "0"), ("NaN", None), (-1, None), (True, None)])
+def test_comet_retains_only_explicit_finite_usd_charge(cost, want):
+    client = Mock()
+    client.get.return_value.json.return_value = {"status": "SUCCEEDED", "output": ["https://example.com/audio.mp3"], "cost_usd": cost}
+    metadata = {}
+    comet_eleven_status(client, "key", "task-1", metadata=metadata)
+    assert metadata.get("provider_cost_usd") == want

@@ -29,3 +29,16 @@ def test_untrusted_output(tmp_path):
         with pytest.raises(ValueError):
             prepare_comet_preview(tmp_path, client, "key", "voice", confirm=True)
     client.stream.assert_not_called()
+
+
+@pytest.mark.parametrize("url", [
+    "http://dnznrvs05pmza.cloudfront.net/a.mp3",
+    "https://dnznrvs05pmza.cloudfront.net:8443/a.mp3",
+    "https://user:password@dnznrvs05pmza.cloudfront.net/a.mp3",
+])
+def test_allowlisted_hostname_does_not_bypass_secure_url_validation(tmp_path, url):
+    client = Mock()
+    with patch("neyrobot_prod.comet_voice_preview.comet_eleven_submit", return_value="task"), patch("neyrobot_prod.comet_voice_preview.comet_eleven_status", return_value=url):
+        with pytest.raises(ValueError):
+            prepare_comet_preview(tmp_path, client, "key", "Maya", confirm=True)
+    client.stream.assert_not_called()

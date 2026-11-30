@@ -1,5 +1,6 @@
 """Russian speech adapters; no automatic retries or wallet mutations."""
 from urllib.parse import quote
+from decimal import Decimal, InvalidOperation
 
 def _audio(response):
     response.raise_for_status()
@@ -50,7 +51,7 @@ def comet_eleven_submit(client, api_key, voice_id, text):
     return task_id
 
 
-def comet_eleven_status(client, api_key, task_id):
+def comet_eleven_status(client, api_key, task_id, *, metadata=None):
     """Poll once; never submit a replacement task on failure."""
     if not api_key or not task_id or len(task_id) > 128:
         raise ValueError("Invalid task credentials")
@@ -60,6 +61,17 @@ def comet_eleven_status(client, api_key, task_id):
     )
     response.raise_for_status()
     payload = response.json()
+    if metadata is not None and isinstance(payload, dict):
+        # Never infer a USD charge from credits, quota or a marketing price.
+        usage = payload.get("usage")
+        value = payload.get("cost_usd", usage.get("cost_usd") if isinstance(usage, dict) else None)
+        if value is not None and not isinstance(value, bool):
+            try:
+                amount = Decimal(str(value))
+                if amount.is_finite() and 0 <= amount <= Decimal("1000000"):
+                    metadata["provider_cost_usd"] = str(amount)
+            except InvalidOperation:
+                pass
     status = payload.get("status")
     if status in ("PENDING", "RUNNING", "THROTTLED"):
         return None

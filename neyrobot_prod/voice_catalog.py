@@ -25,6 +25,18 @@ COMET_VOICES = (
     Voice("comet", "eleven_v4", "Bernard", "Bernard", approved=True, gender="male"),
     Voice("comet", "eleven_v4", "Ella", "Ella", gender="female"),
 )
+# Documented preset IDs; grouping is provisional until Russian listening QA.
+# Only explicit owner approvals above authorize publication.
+CATALOG_VOICES = COMET_VOICES[:3] + tuple(
+    Voice("comet", "eleven_v4", name, name, gender=gender)
+    for gender, names in (
+        ("male", ("Mark", "Clint", "Chad", "Elias", "Elliot", "Martin", "Noah", "Vincent")),
+        ("female", ("Serene", "Mabel", "Leslie", "Eleanor", "Sandra", "Kylie", "Lara", "Marlene", "Miriam")),
+    )
+    for name in names
+)
+RESERVE_VOICES = (COMET_VOICES[3],)
+COMET_VOICES = CATALOG_VOICES + RESERVE_VOICES
 ALL_VOICES = OPENAI_VOICES + COMET_VOICES
 
 STYLES = {

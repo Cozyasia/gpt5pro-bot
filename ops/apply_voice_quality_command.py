@@ -18,6 +18,11 @@ replacement = anchor + '''
     async def cmd_russian_voice_test(update, context):
         await run_russian_voice_qa(update, context, OWNER_ID)
     app.add_handler(CommandHandler("russian_voice_test", cmd_russian_voice_test), group=-4)
+    from neyrobot_prod.voice_catalog_handler import run_catalog_command, install_startup
+    async def cmd_voice_catalog_test(update, context):
+        await run_catalog_command(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_catalog_test", cmd_voice_catalog_test), group=-4)
+    install_startup(app, OWNER_ID)
 '''
 updated = source.replace(anchor, replacement, 1)
 compile(updated, str(path), "exec")
