@@ -100,8 +100,13 @@ async def prepare(update, context, video, g):
             (g['KLING_API_KEY'] or g['COMET_API_KEY'])):
         await update.effective_message.reply_text('⚠️ Перевод с синхронизацией сейчас недоступен. Попробуйте позже.')
         return
+    rates = _rates()
+    if lang == 'ru' and _restricted_test_mode():
+        # Separate estimate for Eleven; never silently reuse the OpenAI rate.
+        config = _test_file_config() or {}
+        rates['speech'] = os.getenv('TRANSLATION_ELEVEN_TTS_USD') or config.get('eleven_tts_usd')
     try:
-        quote = make_quote(duration, pricing=_rates(), retail_quote=lambda cost: (g['_retail_usd'](cost), g['_retail_credits'](cost)))
+        quote = make_quote(duration, pricing=rates, retail_quote=lambda cost: (g['_retail_usd'](cost), g['_retail_credits'](cost)))
     except (TypeError, ValueError, OverflowError):
         await update.effective_message.reply_text('⚠️ Стоимость пока недоступна. Генерация не запущена.')
         return
