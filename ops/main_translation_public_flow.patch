@@ -99,7 +99,7 @@
  
      if action == "video_translation":
 +        from neyrobot_prod.translation_telegram_flow import enabled_for_user, open_menu
-+        if enabled_for_user(q.from_user.id):
++        if enabled_for_user(q.from_user.id, OWNER_ID):
 +            await open_menu(update, context, globals())
 +            return
          await q.answer("Перевод и озвучка")
@@ -133,7 +133,7 @@
  
 +    async def _translation_callback(update, context):
 +        from neyrobot_prod.translation_telegram_flow import callback, enabled_for_user
-+        if not update.effective_user or not enabled_for_user(update.effective_user.id):
++        if not update.effective_user or not enabled_for_user(update.effective_user.id, OWNER_ID):
 +            await update.callback_query.answer('Доступ к тесту отключён.', show_alert=True)
 +            return
 +        await callback(update, context, globals())
