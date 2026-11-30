@@ -73,7 +73,8 @@ async def studio_callback(update, context, owner_id):
         elif action=="play":
             await q.answer()
             with sample_path(voice).open("rb") as audio:
-                await q.message.reply_audio(audio=audio, title=voice.label, performer="NEYRONIX · Eleven v4")
+                await q.message.reply_audio(audio=audio, title=voice.label, performer="NEYRONIX · Eleven v4",
+                    reply_markup=InlineKeyboardMarkup([[button("✅ Выбрать " + voice.label, "choose:"+voice.voice_id)]]))
         else:
             preferences(uid, action, voice.voice_id)
             await q.answer("Сохранено")
