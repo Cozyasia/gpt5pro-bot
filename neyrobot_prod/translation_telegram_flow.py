@@ -106,6 +106,16 @@ async def prepare(update, context, video, g):
         await update.effective_message.reply_text('⚠️ Стоимость пока недоступна. Генерация не запущена.')
         return
     user = update.effective_user
+    voice_id = None
+    # Closed rollout: use Eleven only for the existing restricted test cohort.
+    if lang == 'ru' and _restricted_test_mode():
+        from .voice_public_ui import available, preferences
+        voices = {v.voice_id for v in available()}
+        selected, _ = preferences(user.id)
+        voice_id = selected or 'James'
+        if voice_id not in voices or not g['COMET_API_KEY']:
+            await update.effective_message.reply_text('Выберите доступный голос в /voice_studio. Генерация не запущена.')
+            return
     unlimited = bool(g['is_unlimited'](user.id, user.username or ''))
     if _restricted_test_mode() and not unlimited:
         await update.effective_message.reply_text('⚠️ Тест доступен только для безлимитного аккаунта. Кредиты не списаны.')
@@ -128,12 +138,13 @@ async def prepare(update, context, video, g):
     pending[token] = {'user_id': user.id, 'chat_id': update.effective_chat.id,
                       'request_id': f'translation:{update.effective_chat.id}:{update.effective_message.message_id}',
                       'video': video, 'duration': duration, 'language': lang, 'quote': quote,
-                      'unlimited': unlimited, 'expires': now + 900, 'update': update}
+                      'voice_id': voice_id, 'unlimited': unlimited, 'expires': now + 900, 'update': update}
     asyncio.get_running_loop().call_later(900, pending.pop, token, None)
     price = '0 кр. по вашему безлимиту' if unlimited else f'{quote.credits:g} кр.'
     await update.effective_message.reply_text(
         f'🎬 Видео: {duration:.1f} сек. Язык: {LANGUAGES[lang][0]}.\n'
         f'Перевод, новая озвучка и Kling Lip Sync. Стоимость: {price}.\n'
+        + (f'Голос: {voice_id} · Eleven v4.\n' if voice_id else '') +
         'Подтвердите запуск. Списание — после подтверждённой отправки результата. '
         'Предложение действует 15 минут.',
         reply_markup=_keyboard(g, [[('✅ Запустить', 'vtr:yes:' + token), ('Отмена', 'vtr:no:' + token)]]))
@@ -194,8 +205,18 @@ async def _execute_confirmed(q, context, g, item):
             if not translated or translated.startswith('⚠️ Сейчас не получилось получить ответ от модели.'):
                 raise RuntimeError('translation model did not return a translation')
             stage = 'speech'
-            parts = g['_split_tts_text'](translated, g['TTS_MAX_CHARS'])
-            speech = [await asyncio.to_thread(g['_tts_bytes_sync'], part, 'mp3', g['_avatar_tts_voice_get'](context), max_attempts=1) for part in parts]
+            if item.get('voice_id'):
+                import httpx
+                from .translation_eleven import narrate
+                def synthesize():
+                    with httpx.Client(timeout=30, follow_redirects=False) as client:
+                        return narrate(client, g['COMET_API_KEY'], item['request_id'],
+                                       item['voice_id'], translated,
+                                       Path(g['DB_PATH']).parent / 'translation_narration')
+                speech = [await asyncio.to_thread(synthesize)]
+            else:
+                parts = g['_split_tts_text'](translated, g['TTS_MAX_CHARS'])
+                speech = [await asyncio.to_thread(g['_tts_bytes_sync'], part, 'mp3', g['_avatar_tts_voice_get'](context), max_attempts=1) for part in parts]
             if not speech or any(not v for v in speech): raise RuntimeError('empty speech')
             stage = 'audio_assembly'
             audio = await asyncio.to_thread(g['_concat_audio_mp3_sync'], speech)
