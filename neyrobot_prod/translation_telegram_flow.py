@@ -104,7 +104,12 @@ async def prepare(update, context, video, g):
     if lang == 'ru' and _restricted_test_mode():
         # Separate estimate for Eleven; never silently reuse the OpenAI rate.
         config = _test_file_config() or {}
-        rates['speech'] = os.getenv('TRANSLATION_ELEVEN_TTS_USD') or config.get('eleven_tts_usd')
+        from .voice_catalog_qa import REQUEST_RESERVE_USD
+        # Owner-only operational estimate, not a verified provider tariff.
+        # Public rollout must require independently verified pricing.
+        rates['speech'] = (os.getenv('TRANSLATION_ELEVEN_TTS_USD')
+                           or config.get('eleven_tts_usd')
+                           or str(REQUEST_RESERVE_USD))
     try:
         quote = make_quote(duration, pricing=rates, retail_quote=lambda cost: (g['_retail_usd'](cost), g['_retail_credits'](cost)))
     except (TypeError, ValueError, OverflowError):
