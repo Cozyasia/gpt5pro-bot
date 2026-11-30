@@ -12,6 +12,8 @@ class AccessTests(unittest.TestCase):
  def test_restricted_test_access_and_global_switch(self):
   with patch.dict(os.environ, {}, clear=True):
    self.assertFalse(flow.enabled_for_user(12))
+   self.assertTrue(flow.enabled_for_user(12, 12))
+   self.assertFalse(flow.enabled_for_user(13, 12))
   with patch.dict(os.environ, {'TRANSLATION_QUOTED_TEST_USER_IDS':'12, 17'}, clear=True):
    self.assertTrue(flow.enabled_for_user(12))
    self.assertFalse(flow.enabled_for_user(13))
@@ -21,8 +23,8 @@ class AccessTests(unittest.TestCase):
  def test_rendered_integration_checks_access_at_entry_and_callback(self):
   from test_seedance_aspect_selection import patched_source
   source=patched_source(include_owner=True)
-  self.assertIn('enabled_for_user(q.from_user.id)', source)
-  self.assertIn('enabled_for_user(update.effective_user.id)', source)
+  self.assertIn('enabled_for_user(q.from_user.id, OWNER_ID)', source)
+  self.assertIn('enabled_for_user(update.effective_user.id, OWNER_ID)', source)
 
 class Message:
  def __init__(self): self.message_id=47; self.sent=[]
