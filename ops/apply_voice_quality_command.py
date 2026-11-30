@@ -23,6 +23,14 @@ replacement = anchor + '''
         await run_catalog_command(update, context, OWNER_ID)
     app.add_handler(CommandHandler("voice_catalog_test", cmd_voice_catalog_test), group=-4)
     install_startup(app, OWNER_ID)
+    from telegram.ext import CallbackQueryHandler
+    from neyrobot_prod.voice_public_ui import open_studio, studio_callback
+    async def cmd_voice_studio_ui(update, context):
+        await open_studio(update, context, OWNER_ID)
+    async def cb_voice_studio_ui(update, context):
+        await studio_callback(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_studio", cmd_voice_studio_ui), group=-5)
+    app.add_handler(CallbackQueryHandler(cb_voice_studio_ui, pattern=r"^vstudio:"), group=-5)
 '''
 updated = source.replace(anchor, replacement, 1)
 compile(updated, str(path), "exec")
