@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import httpx
+from telegram.error import RetryAfter
 
 from .voice_catalog_qa import build_bundle, prepare_catalog
 from .voice_preview_io import write_json
@@ -35,7 +36,16 @@ async def deliver_catalog(bot, owner_id, root, report, *, redeliver=False):
         state[identity] = "started"
         write_json(journal, state)
         try:
-            message = await send()
+            try:
+                message = await send()
+            except RetryAfter as exc:
+                delay = exc.retry_after
+                seconds = delay.total_seconds() if hasattr(delay, "total_seconds") else float(delay)
+                if not 0 <= seconds <= 59:
+                    raise
+                # Telegram explicitly rejected this call, so no delivery is ambiguous.
+                await asyncio.sleep(seconds + 0.5)
+                message = await send()
         except Exception as exc:
             state[identity] = "uncertain"
             logger.warning("VOICE_CATALOG_DELIVERY item=%s state=uncertain error=%s", identity, type(exc).__name__)
@@ -43,6 +53,7 @@ async def deliver_catalog(bot, owner_id, root, report, *, redeliver=False):
             state[identity] = {"state": "sent", "message_id": getattr(message, "message_id", None)}
             logger.info("VOICE_CATALOG_DELIVERY item=%s state=sent", identity)
         write_json(journal, state)
+        await asyncio.sleep(1.05)  # Keep the owner pack below Telegram's private-chat burst rate.
 
     for gender, label in (("male", "Мужские"), ("female", "Женские")):
         await send_once("heading:" + gender, lambda label=label: bot.send_message(

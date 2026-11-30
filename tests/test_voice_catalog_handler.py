@@ -42,3 +42,18 @@ def test_delivery_claim_survives_uncertain_telegram_response(tmp_path):
         asyncio.run(handler.deliver_catalog(bot, 1, tmp_path, report, redeliver=False))
     assert bot.send_audio.await_count == 1
     assert bot.send_document.await_count == 1
+
+
+def test_definite_telegram_rate_limit_is_retried_without_recreating_audio(tmp_path):
+    from telegram.error import RetryAfter
+    handler = module()
+    delivered = SimpleNamespace(message_id=12)
+    report = {"run_id": "rate", "ready": 1, "voices": [{"voice_id": "Maya", "gender": "female", "state": "ready", "sample_file": "sample.mp3", "duration_seconds": 1}], "requests_reserved": 0, "reserved_estimate_usd": "0.00"}
+    (tmp_path / "sample.mp3").write_bytes(b"ID3sample")
+    (tmp_path / "pack.zip").write_bytes(b"zip")
+    bot = SimpleNamespace(send_message=AsyncMock(return_value=delivered), send_audio=AsyncMock(side_effect=[RetryAfter(1), delivered]), send_document=AsyncMock(return_value=delivered))
+    with patch.object(handler, "build_bundle", return_value=tmp_path / "pack.zip"), patch.object(handler.asyncio, "sleep", new_callable=AsyncMock):
+        state = asyncio.run(handler.deliver_catalog(bot, 1, tmp_path, report))
+    assert state["audio:Maya"]["state"] == "sent"
+    assert bot.send_audio.await_count == 2
+    assert bot.send_document.await_count == 1
