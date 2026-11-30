@@ -8,7 +8,7 @@ def test_candidates_are_unique_and_russian_first():
     assert len(STYLES) == 5
 
 def test_publication_requires_approval():
-    assert {v.voice_id for v in published_voices()} == {"Maya", "James", "Bernard"}
+    assert {v.voice_id for v in published_voices()} == {"Maya", "James", "Bernard", "Mark", "Clint", "Chad", "Elias", "Elliot", "Martin", "Noah", "Vincent", "Mabel", "Leslie", "Eleanor", "Sandra", "Kylie", "Lara", "Marlene", "Miriam"}
     assert published_voices(OPENAI_VOICES) == ()
     approved = replace(OPENAI_VOICES[0], approved=True)
     assert published_voices((approved, OPENAI_VOICES[1])) == (approved,)
