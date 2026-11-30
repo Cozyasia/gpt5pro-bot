@@ -11,12 +11,21 @@ class Voice:
     label: str
     language: str = "ru"
     approved: bool = False
+    gender: str = "unspecified"
 
 OPENAI_VOICES = tuple(
     Voice("openai", "gpt-4o-mini-tts", name, name.title())
     for name in ("alloy", "ash", "ballad", "coral", "echo", "fable", "nova",
                  "onyx", "sage", "shimmer", "verse", "marin", "cedar")
 )
+
+COMET_VOICES = (
+    Voice("comet", "eleven_v4", "Maya", "Maya", approved=True, gender="female"),
+    Voice("comet", "eleven_v4", "James", "James", approved=True, gender="male"),
+    Voice("comet", "eleven_v4", "Bernard", "Bernard", approved=True, gender="male"),
+    Voice("comet", "eleven_v4", "Ella", "Ella", gender="female"),
+)
+ALL_VOICES = OPENAI_VOICES + COMET_VOICES
 
 STYLES = {
     "natural": "Естественная разговорная речь, правильные русские ударения и паузы.",
@@ -31,5 +40,5 @@ def preview_key(voice: Voice, text: str, instructions: str) -> str:
                text, instructions, "mp3", 1]
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode()).hexdigest()
 
-def published_voices(voices=OPENAI_VOICES):
+def published_voices(voices=ALL_VOICES):
     return tuple(voice for voice in voices if voice.approved)
