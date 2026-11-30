@@ -52,7 +52,9 @@ def _restricted_test_mode():
             and bool(os.getenv('TRANSLATION_QUOTED_TEST_USER_IDS', '').strip() or _test_file_config()))
 
 
-def enabled_for_user(user_id):
+def enabled_for_user(user_id, owner_id=None):
+    if owner_id and user_id == owner_id:
+        return True
     if os.getenv('TRANSLATION_QUOTED_FLOW_ENABLED', '').strip().lower() in ('1', 'true', 'yes', 'on'):
         return True
     configured = os.getenv('TRANSLATION_QUOTED_TEST_USER_IDS', '').strip()
@@ -100,8 +102,9 @@ async def prepare(update, context, video, g):
             (g['KLING_API_KEY'] or g['COMET_API_KEY'])):
         await update.effective_message.reply_text('⚠️ Перевод с синхронизацией сейчас недоступен. Попробуйте позже.')
         return
+    user_is_owner = update.effective_user.id == g.get('OWNER_ID')
     rates = _rates()
-    if lang == 'ru' and _restricted_test_mode():
+    if lang == 'ru' and (_restricted_test_mode() or user_is_owner):
         # Separate estimate for Eleven; never silently reuse the OpenAI rate.
         config = _test_file_config() or {}
         from .voice_catalog_qa import REQUEST_RESERVE_USD
@@ -127,7 +130,7 @@ async def prepare(update, context, video, g):
             await update.effective_message.reply_text('Выберите доступный голос в /voice_studio. Генерация не запущена.')
             return
     unlimited = bool(g['is_unlimited'](user.id, user.username or ''))
-    if _restricted_test_mode() and not unlimited:
+    if (_restricted_test_mode() or user_is_owner) and not unlimited:
         await update.effective_message.reply_text('⚠️ Тест доступен только для безлимитного аккаунта. Кредиты не списаны.')
         return
     if g['is_promo_daily5_user'](user.id, user.username or ''):
