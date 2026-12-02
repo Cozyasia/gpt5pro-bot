@@ -257,7 +257,11 @@ async def _execute_confirmed(q, context, g, item):
                     'already_started': 'Этот запрос уже запущен или обработан. Повторно не запускаю и не списываю.',
                     'unknown': '⚠️ Статус результата уточняется. Повторно не запускайте запрос; обратитесь в поддержку.',
                     'failed': 'Не удалось выполнить запрос. Кредиты не списаны.'}
-        await q.message.reply_text(messages.get(result.state, '⚠️ Статус уточняется.'))
+        if result.state == 'delivered':
+            g['_clear_transient_flows'](context)
+            await q.message.reply_text(messages[result.state], reply_markup=g['main_kb'])
+        else:
+            await q.message.reply_text(messages.get(result.state, '⚠️ Статус уточняется.'))
     except ValueError:
         await q.message.reply_text('⚠️ Не удалось подтвердить условия или баланс. Генерация не запущена.')
     except Exception:
