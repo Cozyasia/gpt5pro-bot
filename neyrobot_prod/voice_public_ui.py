@@ -40,7 +40,7 @@ def menu(user, group=None, index=0, root=ROOT):
         return ("🎙 NEYRONIX Voice Studio · Русский\nВыбранный голос: " + (selected or "не выбран"),
                 InlineKeyboardMarkup([[button("👨 Мужские · " + str(sum(v.gender=="male" for v in voices)), "male:0"),
                 button("👩 Женские · " + str(sum(v.gender=="female" for v in voices)), "female:0")],
-                [button("⭐ Избранное", "favorites:0")]]))
+                [button("⭐ Избранное", "favorites:0")], [button("🏠 Главное меню", "exit")]]))
     items = [v for v in voices if (v.voice_id in favorites if group=="favorites" else v.gender==group)]
     if not items:
         return "Нет доступных голосов.", InlineKeyboardMarkup([[button("Назад", "home")]])
@@ -59,13 +59,18 @@ async def open_studio(update, context, owner_id):
     await update.effective_message.reply_text(text, reply_markup=keyboard)
     raise ApplicationHandlerStop
 
-async def studio_callback(update, context, owner_id):
+async def studio_callback(update, context, owner_id, exit_menu=None):
     q = update.callback_query
     if update.effective_chat.type != "private" or update.effective_user.id != owner_id:
         await q.answer("Тест доступен владельцу.")
         raise ApplicationHandlerStop
     uid = update.effective_user.id
     action, _, value = q.data.removeprefix("vstudio:").partition(":")
+    if action == "exit":
+        await q.answer()
+        if exit_menu is not None:
+            await exit_menu(update, context)
+        raise ApplicationHandlerStop
     if action in ("play","choose","favorite","remove"):
         voice = next((v for v in available() if v.voice_id==value), None)
         if voice is None:
@@ -79,7 +84,10 @@ async def studio_callback(update, context, owner_id):
             preferences(uid, action, voice.voice_id)
             await q.answer("Сохранено")
             text, keyboard = menu(uid)
-            await q.edit_message_text(text, reply_markup=keyboard)
+            if getattr(q.message, "audio", None):
+                await q.message.reply_text(text, reply_markup=keyboard)
+            else:
+                await q.edit_message_text(text, reply_markup=keyboard)
     else:
         await q.answer()
         text, keyboard = menu(uid, action, int(value) if value.isdigit() else 0)
