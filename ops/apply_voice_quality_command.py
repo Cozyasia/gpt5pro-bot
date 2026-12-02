@@ -27,8 +27,11 @@ replacement = anchor + '''
     from neyrobot_prod.voice_public_ui import open_studio, studio_callback
     async def cmd_voice_studio_ui(update, context):
         await open_studio(update, context, OWNER_ID)
+    async def cmd_voice_exit_menu(update, context):
+        _clear_transient_flows(context)
+        await update.effective_message.reply_text("🏠 Главное меню", reply_markup=main_kb)
     async def cb_voice_studio_ui(update, context):
-        await studio_callback(update, context, OWNER_ID)
+        await studio_callback(update, context, OWNER_ID, cmd_voice_exit_menu)
     app.add_handler(CommandHandler("voice_studio", cmd_voice_studio_ui), group=-5)
     app.add_handler(VoiceStudioCallbackHandler(cb_voice_studio_ui, pattern=r"^vstudio:"), group=-5)
 '''
