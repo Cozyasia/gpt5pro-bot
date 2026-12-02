@@ -388,10 +388,13 @@ async def _show_video_engine_menu(message: Any) -> None:
 
 
 async def _delegate_to_legacy_avatar(update: Any, context: Any) -> None:
-    handler = getattr(_runtime(), "on_mode_cb", None)
+    handler = getattr(_runtime(), "_handle_avatar_upload_choice", None)
+    query = update.callback_query
+    await query.answer()
     if not callable(handler):
-        raise RuntimeError("Старый режим Kling Avatar недоступен: обработчик не найден")
-    await handler(update, context)
+        await query.message.reply_text("Kling Avatar временно недоступен.")
+        return
+    await handler(update, context, query, prefix="fun")
 
 
 async def _delegate_to_legacy_text_engine(update: Any, context: Any, engine: str) -> None:
