@@ -9700,13 +9700,44 @@ async def _start_talking_avatar(
     audio_mime: str = "",
     avatar_prompt_override: str = "",
 ):
+    # Closed owner trial only; existing uploaded audio and public routes stay unchanged.
+    voice_id = None
+    cost = AVATAR_UNIT_COST_USD
+    if (update.effective_user.id == OWNER_ID and
+            is_unlimited(update.effective_user.id, update.effective_user.username or "") and
+            script_text and not audio_bytes and not audio_file_url):
+        from neyrobot_prod.voice_public_ui import available, preferences
+        from neyrobot_prod.voice_catalog_qa import REQUEST_RESERVE_USD
+        selected, _ = preferences(update.effective_user.id)
+        voice_id = selected or "James"
+        if (voice_id not in {v.voice_id for v in available()} or not COMET_API_KEY
+                or len(script_text.strip()) > 1000):
+            await update.effective_message.reply_text("Выберите доступный голос в /voice_studio. Текст — до 1000 символов.")
+            return
+        cost = float(cost) + float(REQUEST_RESERVE_USD)
+
     async def _go():
-        ok = await _run_kling_avatar(update, context, img_bytes, script_text, audio_bytes, audio_filename, audio_file_url, audio_mime, avatar_prompt_override)
+        speech = audio_bytes
+        filename = audio_filename
+        mime = audio_mime
+        if voice_id:
+            import httpx
+            from pathlib import Path
+            from neyrobot_prod.translation_eleven import narrate
+            request_id = f"avatar:{update.effective_chat.id}:{update.effective_message.message_id}"
+            def synthesize():
+                with httpx.Client(timeout=30, follow_redirects=False) as client:
+                    return narrate(client, COMET_API_KEY, request_id, voice_id,
+                                   script_text.strip(), Path(DB_PATH).parent / "avatar_narration")
+            await update.effective_message.reply_text(f"🎙 Озвучка: {voice_id} · Eleven v4.")
+            speech = await asyncio.to_thread(synthesize)
+            filename, mime = "avatar_speech.mp3", "audio/mpeg"
+        ok = await _run_kling_avatar(update, context, img_bytes, script_text, speech, filename, audio_file_url, mime, avatar_prompt_override)
         return bool(ok)
 
     await _try_pay_then_do(
         update, context, update.effective_user.id,
-        "runway", AVATAR_UNIT_COST_USD, _go,
+        "runway", cost, _go,
         remember_kind="kling_talking_avatar",
         remember_payload={"script": (script_text or "")[:500], "audio_filename": audio_filename},
     )
