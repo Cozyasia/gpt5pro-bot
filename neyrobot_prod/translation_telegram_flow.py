@@ -104,7 +104,8 @@ async def prepare(update, context, video, g):
         return
     user_is_owner = update.effective_user.id == g.get('OWNER_ID')
     rates = _rates()
-    if lang == 'ru' and (_restricted_test_mode() or user_is_owner):
+    use_eleven = lang == 'ru' and (_restricted_test_mode() or user_is_owner)
+    if use_eleven:
         # Separate estimate for Eleven; never silently reuse the OpenAI rate.
         config = _test_file_config() or {}
         from .voice_catalog_qa import REQUEST_RESERVE_USD
@@ -121,7 +122,7 @@ async def prepare(update, context, video, g):
     user = update.effective_user
     voice_id = None
     # Closed rollout: use Eleven only for the existing restricted test cohort.
-    if lang == 'ru' and _restricted_test_mode():
+    if use_eleven:
         from .voice_public_ui import available, preferences
         voices = {v.voice_id for v in available()}
         selected, _ = preferences(user.id)
