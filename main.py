@@ -904,7 +904,7 @@ def _telegram_menu_url() -> str:
     landing remains available at the root URL for an immediate rollback.
     """
     mode = (os.environ.get("NEYRONIX_MODE") or "").strip().lower()
-    variant = (os.environ.get("NEYRONIX_WEBAPP_VARIANT") or "studio").strip().lower()
+    variant = (os.environ.get("NEYRONIX_WEBAPP_VARIANT") or "legacy").strip().lower()
     path = (os.environ.get("NEYRONIX_WEBAPP_PATH") or "studio_menu.html").strip().strip("/")
     base = (WEBAPP_URL or "").strip().rstrip("/")
     if mode in ("1", "true", "yes", "on") and variant in {"studio", "preview"} and base and path:
