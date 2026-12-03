@@ -84,7 +84,7 @@ from runway_official import (
 )
 from telegram import (
     Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, KeyboardButton, WebAppInfo, InputFile,
-    LabeledPrice, InlineKeyboardMarkup, InlineKeyboardButton, MenuButtonWebApp
+    LabeledPrice, InlineKeyboardMarkup, InlineKeyboardButton, MenuButtonCommands, MenuButtonWebApp
 )
 from telegram.ext import (
     Application, ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters,
@@ -902,6 +902,7 @@ TARIFF_URL = _make_tariff_url("subscribe")
 AUTO_SET_BOT_PROFILE = os.environ.get("AUTO_SET_BOT_PROFILE", "1").strip().lower() not in ("0", "false", "no", "off")
 AUTO_SET_BOT_MENU = os.environ.get("AUTO_SET_BOT_MENU", "1").strip().lower() not in ("0", "false", "no", "off")
 BOT_MENU_TEXT = os.environ.get("BOT_MENU_TEXT", "NEYRONIX").strip()[:64] or "NEYRONIX"
+TELEGRAM_MENU_MODE = os.environ.get("TELEGRAM_MENU_MODE", "commands").strip().lower() or "commands"
 BOT_PUBLIC_NAME = os.environ.get("BOT_PUBLIC_NAME", "NEYRONIX").strip()[:64]
 BOT_SHORT_DESCRIPTION = os.environ.get(
     "BOT_SHORT_DESCRIPTION",
@@ -6148,6 +6149,20 @@ def main_keyboard():
 
 main_kb = main_keyboard()
 
+def _browser_platform_markup() -> InlineKeyboardMarkup | None:
+    """Return a normal URL button for the public web platform.
+
+    This deliberately uses url= instead of Telegram's web_app=:
+    the Telegram bot keeps its native workflow, while this button opens the
+    public NEYRONIX web experience in a browser context.
+    """
+    url = (WEBAPP_URL or "").strip()
+    if not url:
+        return None
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🌐 Открыть платформу в браузере", url=url)]
+    ])
+
 # ───────── /start ─────────
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if await _handle_payment_start_payload(update, context):
@@ -6695,6 +6710,19 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             start_caption,
             reply_markup=main_kb,
             disable_web_page_preview=True,
+        )
+
+    browser_markup = _browser_platform_markup()
+    if browser_markup is not None:
+        await update.effective_message.reply_text(
+            "🌐 *NEYRONIX в браузере*\n\n"
+            "В Telegram остаются быстрые режимы: учёба, работа, развлечения, "
+            "медицина, документы, изображения, видео, музыка и голос.\n\n"
+            "В web-платформе доступны рабочее пространство, проекты, история "
+            "задач и баланс — откройте её отдельной кнопкой ниже.",
+            reply_markup=browser_markup,
+            parse_mode="Markdown",
+            disable_web_page_preview=False,
         )
 
 async def cmd_engines(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -22264,13 +22292,19 @@ async def _post_init_bot_profile(app):
 
     if AUTO_SET_BOT_MENU:
         try:
-            await app.bot.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(
+            if TELEGRAM_MENU_MODE == "webapp":
+                menu_button = MenuButtonWebApp(
                     text=BOT_MENU_TEXT,
                     web_app=WebAppInfo(url=TARIFF_URL),
                 )
-            )
-            log.info("Telegram menu button updated: %s -> %s", BOT_MENU_TEXT, TARIFF_URL)
+                menu_target = TARIFF_URL
+            else:
+                # The native Telegram workflow is primary. The web platform is
+                # exposed by the explicit browser URL button in /start.
+                menu_button = MenuButtonCommands()
+                menu_target = "Telegram commands"
+            await app.bot.set_chat_menu_button(menu_button=menu_button)
+            log.info("Telegram menu button updated: %s -> %s", TELEGRAM_MENU_MODE, menu_target)
         except Exception as e:
             log.warning("Telegram menu button update skipped: %s", e)
 
