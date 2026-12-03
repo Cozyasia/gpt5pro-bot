@@ -141,7 +141,7 @@ index b4cd0e5..b0df2cb 100644
 +            snapshot = await configure_shell(
 +                app.bot,
 +                expected_username=(BOT_USERNAME or "neyronixbot"),
-+                menu_url=(WEBAPP_URL or "https://neyro-studio-ui.onrender.com/"),
++                menu_url=_telegram_menu_url(),
 +                menu_mode="webapp",
 +            )
 +            log.info(
