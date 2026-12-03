@@ -6,6 +6,7 @@ provider keys and raw Telegram responses must never be logged by callers.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
@@ -97,9 +98,10 @@ async def configure_shell(
     *,
     expected_username: str = DEFAULT_BOT_USERNAME,
     menu_url: str | None = None,
+    menu_mode: str | None = None,
 ) -> dict:
     """Verify token identity, configure public shell, and return safe evidence."""
-    from telegram import BotCommand, MenuButtonWebApp, WebAppInfo
+    from telegram import BotCommand, MenuButtonCommands, MenuButtonWebApp, WebAppInfo
 
     expected = (expected_username or DEFAULT_BOT_USERNAME).strip().lstrip("@").lower()
     me = await bot.get_me()
@@ -109,7 +111,15 @@ async def configure_shell(
             f"Telegram token identity mismatch: expected @{expected}, received @{actual or 'unknown'}"
         )
 
-    safe_menu_url = resolve_menu_url(menu_url)
+    requested_menu_mode = (
+        menu_mode
+        or os.environ.get("TELEGRAM_MENU_MODE", "commands")
+        or "commands"
+    ).strip().lower()
+    if requested_menu_mode not in {"commands", "webapp"}:
+        requested_menu_mode = "commands"
+    native_commands_menu = requested_menu_mode == "commands"
+    safe_menu_url = resolve_menu_url(menu_url) if not native_commands_menu else ""
     commands = public_commands()
     desired_commands = [
         BotCommand(command=name, description=description)
@@ -142,30 +152,47 @@ async def configure_shell(
         await bot.set_my_commands(desired_commands)
 
     menu = await bot.get_chat_menu_button()
-    current_menu_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
-    current_menu_text = getattr(menu, "text", "") or ""
-    if current_menu_url != safe_menu_url or current_menu_text != MENU_BUTTON_TEXT:
-        await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(
-                text=MENU_BUTTON_TEXT,
-                web_app=WebAppInfo(url=safe_menu_url),
+    if native_commands_menu:
+        if not isinstance(menu, MenuButtonCommands):
+            await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+            # Telegram's default menu is eventually consistent across Bot API
+            # replicas. Re-read briefly, but keep the final check fail-closed.
+            for delay_s in (0.0, 0.25, 0.5, 1.0, 2.0):
+                if delay_s:
+                    await asyncio.sleep(delay_s)
+                menu = await bot.get_chat_menu_button()
+                if isinstance(menu, MenuButtonCommands):
+                    break
+        if not isinstance(menu, MenuButtonCommands):
+            raise RuntimeError("Telegram returned an unexpected native commands menu")
+    else:
+        current_menu_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
+        current_menu_text = getattr(menu, "text", "") or ""
+        if current_menu_url != safe_menu_url or current_menu_text != MENU_BUTTON_TEXT:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text=MENU_BUTTON_TEXT,
+                    web_app=WebAppInfo(url=safe_menu_url),
+                )
             )
-        )
-        # Telegram's default menu is eventually consistent across Bot API
-        # replicas. Re-read briefly, but keep the final check fail-closed.
-        for delay_s in (0.0, 0.25, 0.5, 1.0, 2.0):
-            if delay_s:
-                await asyncio.sleep(delay_s)
-            menu = await bot.get_chat_menu_button()
-            observed_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
-            observed_text = getattr(menu, "text", "") or ""
-            if observed_url == safe_menu_url and observed_text == MENU_BUTTON_TEXT:
-                break
+            # Telegram's default menu is eventually consistent across Bot API
+            # replicas. Re-read briefly, but keep the final check fail-closed.
+            for delay_s in (0.0, 0.25, 0.5, 1.0, 2.0):
+                if delay_s:
+                    await asyncio.sleep(delay_s)
+                menu = await bot.get_chat_menu_button()
+                observed_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
+                observed_text = getattr(menu, "text", "") or ""
+                if observed_url == safe_menu_url and observed_text == MENU_BUTTON_TEXT:
+                    break
+        observed_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
+        if observed_url != safe_menu_url:
+            raise RuntimeError("Telegram returned an unexpected Mini App menu URL")
 
     webhook = await bot.get_webhook_info()
-    actual_menu_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
-    if actual_menu_url != safe_menu_url:
-        raise RuntimeError("Telegram returned an unexpected Mini App menu URL")
+    actual_menu_url = "" if native_commands_menu else (
+        getattr(getattr(menu, "web_app", None), "url", "") or ""
+    )
 
     last_error = getattr(webhook, "last_error_message", None)
     return {
