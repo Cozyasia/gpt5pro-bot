@@ -2,6 +2,7 @@ import os
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.db import Database
@@ -44,6 +45,17 @@ def create_app(
     if not session_secret or len(session_secret.strip()) < 32:
         raise ValueError("session secret must be at least 32 characters")
     app = FastAPI(title="NEYRONIX API", version=version)
+    configured_origins = os.getenv("WEB_ORIGINS", os.getenv("WEB_ORIGIN", ""))
+    allowed_origins = [origin.strip() for origin in configured_origins.split(",") if origin.strip()]
+    if not allowed_origins:
+        allowed_origins = ["http://localhost:5173", "http://localhost:33877"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.db = db
     app.state.bot_token = bot_token
     app.state.token_secret = session_secret
