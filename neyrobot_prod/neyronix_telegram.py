@@ -113,7 +113,7 @@ async def configure_shell(
 
     requested_menu_mode = (
         menu_mode
-        or os.environ.get("TELEGRAM_MENU_MODE", "commands")
+        or os.environ.get("TELEGRAM_MENU_MODE", "webapp")
         or "commands"
     ).strip().lower()
     if requested_menu_mode not in {"commands", "webapp"}:
