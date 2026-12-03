@@ -897,6 +897,20 @@ def _make_tariff_url(src: str = "subscribe") -> str:
     return base
 TARIFF_URL = _make_tariff_url("subscribe")
 
+def _telegram_menu_url() -> str:
+    """Resolve the Telegram menu entry without changing the public landing URL.
+
+    NEYRONIX staging can preview the isolated WebApp catalog while the legacy
+    landing remains available at the root URL for an immediate rollback.
+    """
+    mode = (os.environ.get("NEYRONIX_MODE") or "").strip().lower()
+    variant = (os.environ.get("NEYRONIX_WEBAPP_VARIANT") or "studio").strip().lower()
+    path = (os.environ.get("NEYRONIX_WEBAPP_PATH") or "studio_menu.html").strip().strip("/")
+    base = (WEBAPP_URL or "").strip().rstrip("/")
+    if mode in ("1", "true", "yes", "on") and variant in {"studio", "preview"} and base and path:
+        return f"{base}/{path}"
+    return TARIFF_URL
+
 
 # ── Telegram profile / pre-start description ──
 AUTO_SET_BOT_PROFILE = os.environ.get("AUTO_SET_BOT_PROFILE", "1").strip().lower() not in ("0", "false", "no", "off")
@@ -911,6 +925,18 @@ BOT_DESCRIPTION = os.environ.get(
     "BOT_DESCRIPTION",
     'NEYRONIX — мультимодельная AI-студия в Telegram. GPT-чат, PDF/DOCX, фото и скриншоты, анализ документов, озвучка и распознавание речи, генерация изображений, логотипы, Midjourney-стиль, удаление/замена фона, замена лица, оживление фото, говорящий аватар, клип с вокалом для 1 человека, видео по тексту/голосу, Reels/Shorts, мини-фильмы, Sora 2, Kling, Runway, Suno-музыка. Выберите режим или просто напишите задачу.'
 ).strip()[:512]
+
+# NEYRONIX uses a separate pre-start description: it explains the platform
+# and cross-device workflow, while /start is reserved for concrete modes.
+NEYRONIX_PRE_START_DESCRIPTION = (
+    "NEYRONIX — единая AI-платформа в Telegram и браузере.\n\n"
+    "Создавайте рабочие проекты, сохраняйте историю, файлы и результаты, "
+    "возвращайтесь к своим чатам и продолжайте работу с любого устройства.\n\n"
+    "После запуска выберите направление или просто отправьте задачу. "
+    "Для полного рабочего пространства откройте WebApp."
+).strip()[:512]
+if (os.environ.get("NEYRONIX_MODE") or "").strip().lower() in ("1", "true", "yes", "on"):
+    BOT_DESCRIPTION = NEYRONIX_PRE_START_DESCRIPTION
 
 # ── OpenAI clients ──
 from openai import OpenAI
@@ -22263,13 +22289,14 @@ async def _post_init_bot_profile(app):
 
     if AUTO_SET_BOT_MENU:
         try:
+            menu_url = _telegram_menu_url()
             await app.bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
                     text=BOT_MENU_TEXT,
-                    web_app=WebAppInfo(url=TARIFF_URL),
+                    web_app=WebAppInfo(url=menu_url),
                 )
             )
-            log.info("Telegram menu button updated: %s -> %s", BOT_MENU_TEXT, TARIFF_URL)
+            log.info("Telegram menu button updated: %s -> %s", BOT_MENU_TEXT, menu_url)
         except Exception as e:
             log.warning("Telegram menu button update skipped: %s", e)
 
