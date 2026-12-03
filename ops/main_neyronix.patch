@@ -142,6 +142,7 @@ index b4cd0e5..b0df2cb 100644
 +                app.bot,
 +                expected_username=(BOT_USERNAME or "neyronixbot"),
 +                menu_url=(WEBAPP_URL or "https://neyro-studio-ui.onrender.com/"),
++                menu_mode="webapp",
 +            )
 +            log.info(
 +                "NEYRONIX_TELEGRAM_STATUS %s",
