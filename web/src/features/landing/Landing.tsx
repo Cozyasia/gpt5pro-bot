@@ -1,6 +1,8 @@
 import { TopBar } from '../../components/TopBar';
 
 export function Landing() {
+  const platformUrl = `${window.location.origin}/`;
+
   return (
     <main>
       <TopBar />
@@ -12,8 +14,22 @@ export function Landing() {
             Создавайте тексты, изображения и рабочие материалы в одном проекте, а затем продолжайте в Telegram или web.
           </p>
           <div className="hero-actions">
-            <a className="button primary" href="/app">Начать в web</a>
-            <a className="button ghost" href="https://t.me/neyronixbot">Открыть Telegram</a>
+            <a
+              className="button primary"
+              href={platformUrl}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(event) => {
+                const webApp = window.Telegram?.WebApp;
+                if (webApp?.openLink) {
+                  event.preventDefault();
+                  webApp.openLink(platformUrl, { try_instant_view: false });
+                }
+              }}
+            >
+              Открыть платформу в веб-браузере
+            </a>
+            <a className="button ghost" href="/app">Начать в web</a>
           </div>
         </div>
         <div className="hero-orb" aria-label="NEYRONIX AI">
