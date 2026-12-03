@@ -28,3 +28,10 @@ rembg==2.0.67
 # Presentation and PDF generation
 python-pptx==1.0.2
 reportlab==4.2.5
+
+# NEYRONIX web/API MVP
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+SQLAlchemy>=2.0.36
+psycopg[binary]>=3.2.3
+python-multipart>=0.0.20

@@ -1,0 +1,10 @@
+import { test, expect } from '@playwright/test';
+
+test('public landing presents NEYRONIX and a web entry point', async ({ page }) => {
+  await page.goto('/');
+
+  await expect(page.getByRole('heading', { name: /NEYRONIX/i })).toBeVisible();
+  await expect(page.getByText(/текст.*изображения.*видео.*голоса/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: /начать в web/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /открыть telegram/i })).toBeVisible();
+});

@@ -1,0 +1,64 @@
+import { FormEvent, useEffect, useState } from 'react';
+import { apiClient, Project, Task } from '../../api/client';
+import { TopBar } from '../../components/TopBar';
+
+export function Dashboard() {
+  const demo = new URLSearchParams(window.location.search).get('demo') === '1';
+  const [credits, setCredits] = useState<number | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [prompt, setPrompt] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const loadCabinet = async () => {
+    const [balance, loadedProjects, loadedTasks] = await Promise.all([
+      apiClient.getBalance(), apiClient.getProjects(), apiClient.getTasks(),
+    ]);
+    setCredits(balance.credits);
+    setProjects(loadedProjects);
+    setTasks(loadedTasks);
+  };
+
+  useEffect(() => {
+    if (demo) { setCredits(100); setProjects([]); return; }
+    const initData = window.Telegram?.WebApp?.initData;
+    if (!initData) { setAuthRequired(true); return; }
+    void apiClient.loginWithTelegram(initData).then(loadCabinet).catch(() => setError('Не удалось войти через Telegram'));
+  }, [demo]);
+
+  const createText = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!prompt.trim()) return;
+    setBusy(true); setError(null);
+    try {
+      const payload = { prompt: prompt.trim() };
+      const estimate = await apiClient.estimate('text', payload);
+      await apiClient.confirm({ kind: 'text', payload, idempotency_key: `web-${crypto.randomUUID()}`, estimated_credits: estimate.credits, estimate_token: estimate.estimate_token });
+      setPrompt(''); await loadCabinet();
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось создать задачу'); }
+    finally { setBusy(false); }
+  };
+
+  if (authRequired) return <main className="cabinet"><TopBar cabinet /><section className="shell empty-card auth-gate"><h1>Откройте кабинет из Telegram</h1><p>Для безопасного входа откройте web-приложение через кнопку «Начать в web» в боте NEYRONIX.</p><a className="button primary" href="https://t.me/neyronixbot">Открыть Telegram</a></section></main>;
+
+  return (
+    <main className="cabinet">
+      <TopBar cabinet />
+      <div className="cabinet-layout shell">
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="#chat">Чат</a><a href="#create">Создать</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
+        <section className="dashboard-content">
+          <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="#create">+ Создать</a></div>
+          {error && <div className="alert" role="alert">{error}</div>}
+          <div className="stats-row"><div className="stat-card"><span>Баланс</span><strong>{credits === null ? '—' : `${credits} кредитов`}</strong><small>Доступно сейчас</small></div><div className="stat-card"><span>Проекты</span><strong>{projects.length}</strong><small>Рабочих пространств</small></div><div className="stat-card accent"><span>История</span><strong>{tasks.length}</strong><small>Последних задач</small></div></div>
+          <section className="workspace-card" id="chat"><div><div className="eyebrow">Универсальный чат</div><h2>Что создаём сегодня?</h2><p>Опишите задачу обычными словами, а NEYRONIX сохранит её в истории.</p></div><a className="button primary" href="#create">Начать</a></section>
+          <section id="create" className="create-panel"><div className="section-title"><h2>Создать текст</h2><span>от 1 кредита</span></div><form onSubmit={createText}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Например: составь краткое коммерческое предложение..." rows={4} /><button className="button primary" disabled={busy || !prompt.trim()}>{busy ? 'Запускаем…' : 'Оценить и создать'}</button></form></section>
+          <section id="projects" className="projects-section"><div className="section-title"><h2>Последние проекты</h2></div>{projects.length === 0 ? <div className="empty-card">Проектов пока нет — начните с первой задачи.</div> : <div className="project-list">{projects.map(project => <a className="project-card" key={project.id} href={`#project-${project.id}`}><span className="project-icon">✦</span><span><strong>{project.name}</strong><small>Открыть проект</small></span><span>→</span></a>)}</div>}</section>
+          <section id="billing" className="projects-section"><div className="section-title"><h2>История задач</h2></div>{tasks.length === 0 ? <div className="empty-card">Здесь появятся созданные тексты, изображения и документы.</div> : <div className="task-list">{tasks.map(task => <div className="task-row" key={task.id}><strong>{task.kind}</strong><span>{task.state}</span>{task.error && <small>{task.error}</small>}</div>)}</div>}</section>
+        </section>
+      </div>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="#chat">Чат</a><a className="create" href="#create">+</a><a href="#projects">Проекты</a><a href="#billing">Профиль</a></nav>
+    </main>
+  );
+}

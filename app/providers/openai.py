@@ -1,0 +1,22 @@
+class OpenAITextClient:
+    def __init__(self, client, model: str):
+        self.client = client
+        self.model = model
+
+    def generate(self, prompt: str) -> str:
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return response.choices[0].message.content or ""
+
+
+class OpenAIImageClient:
+    def __init__(self, client, model: str):
+        self.client = client
+        self.model = model
+
+    def generate(self, prompt: str) -> dict:
+        response = self.client.images.generate(model=self.model, prompt=prompt, size="1024x1024", n=1)
+        image = response.data[0]
+        return {"url": getattr(image, "url", None), "revised_prompt": getattr(image, "revised_prompt", None)}
