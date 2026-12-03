@@ -22290,7 +22290,10 @@ async def _post_init_bot_profile(app):
         except Exception as e:
             log.warning("Telegram bot profile update skipped: %s", e)
 
-    if AUTO_SET_BOT_MENU:
+    # Commands mode is the intentional native Telegram entry for this intermediate rollout.
+    # It also applies when the legacy profile flag is disabled, so an old WebApp
+    # menu button cannot remain active after this deploy.
+    if AUTO_SET_BOT_MENU or TELEGRAM_MENU_MODE == "commands":
         try:
             if TELEGRAM_MENU_MODE == "webapp":
                 menu_button = MenuButtonWebApp(
