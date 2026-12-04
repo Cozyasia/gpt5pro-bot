@@ -1,4 +1,4 @@
-from app.config import DEFAULT_COMET_WEB_TEXT_MODELS, RuntimeConfig, env_bool, env_int
+from app.config import DEFAULT_COMET_WEB_IMAGE_MODELS, DEFAULT_COMET_WEB_TEXT_MODELS, RuntimeConfig, env_bool, env_int
 
 
 def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
@@ -12,6 +12,8 @@ def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
     monkeypatch.setenv("COMET_CATALOG_ALLOWLIST", "kling-4.0, seedance-2-5")
     monkeypatch.setenv("COMET_WEB_TEXT_MODELS", "claude-sonnet-5-5, gemini-3.8-flash")
     monkeypatch.setenv("COMET_WEB_TEXT_CREDITS", "3")
+    monkeypatch.setenv("COMET_WEB_IMAGE_MODELS", "gpt-image-2.6-sunburst, seedream-5-5")
+    monkeypatch.setenv("COMET_WEB_IMAGE_CREDITS", "14")
 
     config = RuntimeConfig.from_env()
 
@@ -25,6 +27,8 @@ def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
     assert config.comet_catalog_allowlist == ("kling-4.0", "seedance-2-5")
     assert config.comet_web_text_models == ("claude-sonnet-5-5", "gemini-3.8-flash")
     assert config.comet_web_text_credits == 3
+    assert config.comet_web_image_models == ("gpt-image-2.6-sunburst", "seedream-5-5")
+    assert config.comet_web_image_credits == 14
 
 
 def test_invalid_flag_and_number_use_safe_defaults(monkeypatch):
@@ -33,6 +37,7 @@ def test_invalid_flag_and_number_use_safe_defaults(monkeypatch):
 
     assert env_bool("NEYRONIX_TEST_BOOL", True) is False
     assert env_int("NEYRONIX_TEST_INT", 42) == 42
+
 
 def test_default_comet_text_rooms_are_curated_and_have_multiple_vendors(monkeypatch):
     monkeypatch.delenv("COMET_WEB_TEXT_MODELS", raising=False)
@@ -45,3 +50,13 @@ def test_default_comet_text_rooms_are_curated_and_have_multiple_vendors(monkeypa
         config.comet_web_text_models
     )
 
+
+def test_default_comet_image_rooms_use_the_shared_generations_route(monkeypatch):
+    monkeypatch.delenv("COMET_WEB_IMAGE_MODELS", raising=False)
+
+    config = RuntimeConfig.from_env()
+
+    assert config.comet_web_image_models == DEFAULT_COMET_WEB_IMAGE_MODELS
+    assert {"gpt-image-2.6-sunburst", "seedream-5-5", "qwen-image-3.0"}.issubset(
+        config.comet_web_image_models
+    )
