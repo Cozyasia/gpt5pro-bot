@@ -69,6 +69,7 @@ def create_asset(
     if payload.mime_type not in {
         "image/png",
         "image/jpeg",
+        "image/webp",
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "text/plain",
