@@ -11,6 +11,30 @@ class OpenAITextClient:
         return response.choices[0].message.content or ""
 
 
+class OpenAIVisionClient:
+    def __init__(self, client, model: str):
+        self.client = client
+        self.model = model
+
+    def generate(self, prompt: str, image_b64: str, mime_type: str) -> str:
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime_type};base64,{image_b64}"},
+                        },
+                    ],
+                }
+            ],
+        )
+        return response.choices[0].message.content or ""
+
+
 class OpenAIImageClient:
     def __init__(self, client, model: str):
         self.client = client
