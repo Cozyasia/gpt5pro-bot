@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import time
+from contextlib import nullcontext
+from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
@@ -390,5 +393,268 @@ class CometImageProvider:
                 "model": provider_model,
                 "provider": self.provider_name,
                 "operation": "edit" if reference_path else "generate",
+            },
+        )
+
+
+class CometVideoClient(Protocol):
+    available: bool
+
+    def generate(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        input_reference_path: str | None = None,
+        mime_type: str = "image/png",
+        seconds: int = 5,
+        size: str = "1280x720",
+        output_path: str | None = None,
+    ) -> dict[str, Any]: ...
+
+
+def _video_task_id(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    direct = payload.get("id") or payload.get("task_id")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    nested = payload.get("data")
+    if isinstance(nested, dict):
+        value = nested.get("id") or nested.get("task_id")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _video_status(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    value = payload.get("status")
+    if isinstance(value, str) and value.strip():
+        return value.strip().lower()
+    nested = payload.get("data")
+    if isinstance(nested, dict):
+        value = nested.get("status") or nested.get("task_status")
+        if isinstance(value, str) and value.strip():
+            return value.strip().lower()
+    return ""
+
+
+def _video_url(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    for key in ("video_url", "url", "output_url"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    nested = payload.get("data")
+    if isinstance(nested, dict):
+        return _video_url(nested)
+    return ""
+
+
+class CometOpenAIVideoClient:
+    """Adapter for Comet's asynchronous multipart /v1/videos workflow.
+
+    The first Web video room deliberately supports one image reference and a
+    prompt. The provider task is polled server-side so browser clients never
+    receive the Comet API key or need to understand provider-specific status
+    payloads.
+    """
+
+    def __init__(self, api_key: str, base_url: str, timeout_s: float = 600.0, poll_s: float = 10.0):
+        self.api_key = api_key.strip()
+        self.base_url = base_url.rstrip("/")
+        self.timeout_s = max(30.0, float(timeout_s))
+        self.poll_s = max(1.0, float(poll_s))
+
+    @property
+    def available(self) -> bool:
+        return bool(self.api_key)
+
+    def generate(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        input_reference_path: str | None = None,
+        mime_type: str = "image/png",
+        seconds: int = 5,
+        size: str = "1280x720",
+        output_path: str | None = None,
+    ) -> dict[str, Any]:
+        if not self.available:
+            raise RuntimeError("Comet video provider is not configured")
+        clean_prompt = prompt.strip()
+        if not clean_prompt:
+            raise ValueError("Video prompt is required")
+        if input_reference_path and not Path(input_reference_path).is_file():
+            raise RuntimeError("Uploaded reference image is unavailable")
+        if seconds < 4 or seconds > 30:
+            raise ValueError("Video duration must be between 4 and 30 seconds")
+
+        data = {
+            "model": model,
+            "prompt": clean_prompt,
+            "seconds": str(seconds),
+            "size": size,
+        }
+        reference_context = (
+            open(input_reference_path, "rb")
+            if input_reference_path
+            else nullcontext(None)
+        )
+        try:
+            with reference_context as reference_handle:
+                files = None
+                if reference_handle is not None:
+                    files = {"input_reference": ("reference", reference_handle, mime_type)}
+                response = httpx.post(
+                    f"{self.base_url}/v1/videos",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Accept": "application/json",
+                    },
+                    data=data,
+                    files=files,
+                    timeout=min(self.timeout_s, 90.0),
+                    follow_redirects=True,
+                    trust_env=False,
+                )
+                response.raise_for_status()
+                created = response.json()
+        except FileNotFoundError as exc:
+            raise RuntimeError("Uploaded reference image is unavailable") from exc
+        except httpx.HTTPStatusError as exc:
+            detail = exc.response.text[:400].replace("\n", " ")
+            raise RuntimeError(f"Comet video request failed ({exc.response.status_code}): {detail}") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RuntimeError(f"Comet video request failed: {exc}") from exc
+
+        task_id = _video_task_id(created)
+        if not task_id:
+            raise RuntimeError("Comet returned no video task id")
+
+        deadline = time.monotonic() + self.timeout_s
+        terminal = {"completed", "succeeded", "success", "failed", "error"}
+        latest: dict[str, Any] = created if isinstance(created, dict) else {}
+        while True:
+            status = _video_status(latest)
+            if status in terminal:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Comet video task timed out while rendering")
+            time.sleep(self.poll_s)
+            try:
+                response = httpx.get(
+                    f"{self.base_url}/v1/videos/{task_id}",
+                    headers={"Authorization": f"Bearer {self.api_key}", "Accept": "application/json"},
+                    timeout=min(self.timeout_s, 60.0),
+                    follow_redirects=True,
+                    trust_env=False,
+                )
+                response.raise_for_status()
+                payload = response.json()
+            except httpx.HTTPStatusError as exc:
+                detail = exc.response.text[:400].replace("\n", " ")
+                raise RuntimeError(f"Comet video status failed ({exc.response.status_code}): {detail}") from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise RuntimeError(f"Comet video status failed: {exc}") from exc
+            latest = payload if isinstance(payload, dict) else {}
+
+        status = _video_status(latest)
+        if status in {"failed", "error"}:
+            message = latest.get("error") or latest.get("message") or "Comet video task failed"
+            if isinstance(message, dict):
+                message = message.get("message") or message.get("type") or "Comet video task failed"
+            raise RuntimeError(str(message)[:400])
+
+        video_url = _video_url(latest)
+        result: dict[str, Any] = {
+            "model": model,
+            "provider_task_id": task_id,
+            "video_url": video_url or None,
+            "seconds": seconds,
+            "size": size,
+        }
+        if output_path and video_url:
+            try:
+                saved_path = Path(output_path)
+                saved_path.parent.mkdir(parents=True, exist_ok=True)
+                media = httpx.get(video_url, timeout=min(self.timeout_s, 180.0), follow_redirects=True, trust_env=False)
+                media.raise_for_status()
+                saved_path.write_bytes(media.content)
+                result["video_path"] = str(saved_path)
+            except (httpx.HTTPError, OSError) as exc:
+                # The signed provider URL is still useful for this first room;
+                # the Web task result can fall back to it if local persistence
+                # is temporarily unavailable.
+                result["storage_warning"] = str(exc)[:180]
+        if not result.get("video_url") and not result.get("video_path"):
+            raise RuntimeError("Comet completed the video task without a video result")
+        return result
+
+
+class CometVideoProvider:
+    """Model-aware asynchronous video room backed by Comet's Seedance route."""
+
+    def __init__(
+        self,
+        client: CometVideoClient,
+        model_allowlist: tuple[str, ...] = (),
+        credits: int = 45,
+        enabled: bool = True,
+        provider_name: str = "comet-video",
+    ):
+        self.client = client
+        self.model_allowlist = frozenset(item.strip() for item in model_allowlist if item.strip())
+        self.credits = max(1, int(credits))
+        self.enabled = bool(enabled)
+        self.provider_name = provider_name
+
+    def capabilities(self) -> ProviderCapabilities:
+        return ProviderCapabilities(frozenset({"video", "image-to-video", "text-to-video", "comet"}), self.provider_name)
+
+    @property
+    def available(self) -> bool:
+        return self.enabled and bool(getattr(self.client, "available", False)) and bool(self.model_allowlist)
+
+    def _provider_model(self, payload: dict[str, Any]) -> str:
+        model_id = str(payload.get("model_id") or "").strip()
+        provider_model = model_id.removeprefix("comet:")
+        if not provider_model or provider_model not in self.model_allowlist:
+            raise ValueError("This Comet video model is not enabled for the Web room")
+        return provider_model
+
+    def estimate_cost(self, request: ProviderRequest) -> CostEstimate:
+        self._provider_model(request.payload)
+        return CostEstimate(credits=self.credits, provider_name=self.provider_name)
+
+    def create(self, request: ProviderRequest) -> ProviderResult:
+        provider_model = self._provider_model(request.payload)
+        prompt = str(request.payload.get("prompt") or "").strip()
+        if not prompt:
+            raise ValueError("Video prompt is required")
+        try:
+            seconds = int(request.payload.get("seconds") or 5)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Video duration must be an integer") from exc
+        output = self.client.generate(
+            model=provider_model,
+            prompt=prompt,
+            input_reference_path=str(request.payload.get("reference_path") or "").strip() or None,
+            mime_type=str(request.payload.get("mime_type") or "image/png"),
+            seconds=seconds,
+            size=str(request.payload.get("size") or "1280x720"),
+            output_path=str(request.payload.get("output_path") or "").strip() or None,
+        )
+        return ProviderResult(
+            output,
+            {
+                "kind": "video",
+                "model": provider_model,
+                "provider": self.provider_name,
+                "operation": "image-to-video" if request.payload.get("reference_path") else "text-to-video",
             },
         )
