@@ -12,6 +12,12 @@ from app.services.auth import (
     upsert_telegram_user,
     verify_telegram_init_data,
 )
+from app.services.telegram_oidc import (
+    TelegramLoginProviderUnavailable,
+    consume_telegram_login_nonce,
+    create_telegram_login_nonce,
+    verify_telegram_oidc_id_token,
+)
 from app.api.routes import billing, catalog, chat, generations, medical, projects, scenarios, selfie
 from app.providers.images import ImageProvider
 from app.providers.comet import (
@@ -30,6 +36,11 @@ from app.services.comet_catalog import CometCatalog
 
 class TelegramLoginRequest(BaseModel):
     init_data: str
+
+
+class TelegramOidcLoginRequest(BaseModel):
+    id_token: str
+    nonce: str
 
 
 class _UnavailableTextClient:
@@ -145,6 +156,54 @@ def create_app(
             raise HTTPException(status_code=401, detail=str(exc)) from exc
         user = upsert_telegram_user(db, identity)
         access_token, expires_at = issue_access_token(user.id, session_secret, settings.access_token_ttl_s)
+        return {
+            "access_token": access_token,
+            "expires_at": expires_at,
+            "user": {"id": user.id, "telegram_user_id": identity.telegram_user_id},
+        }
+
+    @app.post("/api/v1/auth/telegram/oidc/challenge")
+    def telegram_oidc_login_challenge() -> dict[str, str]:
+        client_id = settings.telegram_login_client_id
+        if not client_id:
+            raise HTTPException(
+                status_code=503,
+                detail="Вход через Telegram ещё не настроен на сайте.",
+            )
+        nonce = create_telegram_login_nonce(db)
+        return {"client_id": client_id, "nonce": nonce}
+
+    @app.post("/api/v1/auth/telegram/oidc")
+    def telegram_oidc_login(request: TelegramOidcLoginRequest) -> dict:
+        client_id = settings.telegram_login_client_id
+        if not client_id:
+            raise HTTPException(
+                status_code=503,
+                detail="Вход через Telegram ещё не настроен на сайте.",
+            )
+        try:
+            identity = verify_telegram_oidc_id_token(
+                request.id_token,
+                client_id,
+                request.nonce,
+            )
+            consume_telegram_login_nonce(db, request.nonce)
+        except TelegramLoginProviderUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Сервис проверки Telegram временно недоступен.",
+            ) from exc
+        except InvalidTelegramAuth as exc:
+            raise HTTPException(
+                status_code=401,
+                detail="Не удалось подтвердить вход через Telegram.",
+            ) from exc
+        user = upsert_telegram_user(db, identity)
+        access_token, expires_at = issue_access_token(
+            user.id,
+            session_secret,
+            settings.access_token_ttl_s,
+        )
         return {
             "access_token": access_token,
             "expires_at": expires_at,
