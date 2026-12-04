@@ -189,3 +189,36 @@ def test_image_model_edit_capability_requires_the_multipart_edit_endpoint(monkey
 
     assert model["status"] == "ready"
     assert model["image_edit_enabled"] is True
+
+
+def test_allowlisted_seedance_video_room_requires_create_and_status_routes(monkeypatch):
+    class _VideoResponse(_Response):
+        def json(self):
+            return {
+                "total": 1,
+                "data": [
+                    {
+                        "id": "seedance-2-5",
+                        "name": "Seedance 2.5",
+                        "provider": "Bytedance",
+                        "model_type": "video",
+                        "features": ["text-to-video", "image-to-video"],
+                        "endpoints": "{\"openai-video\": {\"path\": \"/v1/videos\"}, \"openai-video-result\": {\"path\": \"/v1/videos/{id}\"}}",
+                    }
+                ],
+            }
+
+    monkeypatch.setattr("app.services.comet_catalog.httpx.get", lambda *args, **kwargs: _VideoResponse())
+    catalog = CometCatalog(
+        enabled=True,
+        web_video_models=("seedance-2-5",),
+        api_key_configured=True,
+        web_video_credits=45,
+    )
+
+    model = catalog.list_public_models()[0]
+
+    assert model["status"] == "ready"
+    assert model["web_enabled"] is True
+    assert model["credits"] == 45
+    assert model["video_image_to_video_enabled"] is True
