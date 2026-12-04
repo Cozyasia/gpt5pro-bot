@@ -1,4 +1,11 @@
-from app.config import DEFAULT_COMET_WEB_IMAGE_MODELS, DEFAULT_COMET_WEB_TEXT_MODELS, RuntimeConfig, env_bool, env_int
+from app.config import (
+    DEFAULT_COMET_WEB_IMAGE_EDIT_MODELS,
+    DEFAULT_COMET_WEB_IMAGE_MODELS,
+    DEFAULT_COMET_WEB_TEXT_MODELS,
+    RuntimeConfig,
+    env_bool,
+    env_int,
+)
 
 
 def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
@@ -14,6 +21,7 @@ def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
     monkeypatch.setenv("COMET_WEB_TEXT_CREDITS", "3")
     monkeypatch.setenv("COMET_WEB_IMAGE_MODELS", "gpt-image-2.6-sunburst, seedream-5-5")
     monkeypatch.setenv("COMET_WEB_IMAGE_CREDITS", "14")
+    monkeypatch.setenv("COMET_WEB_IMAGE_EDIT_MODELS", "gpt-image-2.6-sunburst")
 
     config = RuntimeConfig.from_env()
 
@@ -29,6 +37,7 @@ def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
     assert config.comet_web_text_credits == 3
     assert config.comet_web_image_models == ("gpt-image-2.6-sunburst", "seedream-5-5")
     assert config.comet_web_image_credits == 14
+    assert config.comet_web_image_edit_models == ("gpt-image-2.6-sunburst",)
 
 
 def test_invalid_flag_and_number_use_safe_defaults(monkeypatch):
@@ -60,3 +69,4 @@ def test_default_comet_image_rooms_use_the_shared_generations_route(monkeypatch)
     assert {"gpt-image-2.6-sunburst", "seedream-5-5", "qwen-image-3.0"}.issubset(
         config.comet_web_image_models
     )
+    assert config.comet_web_image_edit_models == DEFAULT_COMET_WEB_IMAGE_EDIT_MODELS
