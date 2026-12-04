@@ -1,4 +1,4 @@
-from app.config import RuntimeConfig, env_bool, env_int
+from app.config import DEFAULT_COMET_WEB_TEXT_MODELS, RuntimeConfig, env_bool, env_int
 
 
 def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
@@ -33,3 +33,15 @@ def test_invalid_flag_and_number_use_safe_defaults(monkeypatch):
 
     assert env_bool("NEYRONIX_TEST_BOOL", True) is False
     assert env_int("NEYRONIX_TEST_INT", 42) == 42
+
+def test_default_comet_text_rooms_are_curated_and_have_multiple_vendors(monkeypatch):
+    monkeypatch.delenv("COMET_WEB_TEXT_MODELS", raising=False)
+
+    config = RuntimeConfig.from_env()
+
+    assert config.comet_web_text_models == DEFAULT_COMET_WEB_TEXT_MODELS
+    assert len(config.comet_web_text_models) >= 20
+    assert {"gpt-6.2-astra", "claude-sonnet-5-5", "gemini-3.8-flash", "deepseek-v4.1-flash"}.issubset(
+        config.comet_web_text_models
+    )
+
