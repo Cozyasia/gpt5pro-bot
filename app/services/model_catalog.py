@@ -161,7 +161,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="gen3a_turbo",
         warning="Web-режим подключается отдельным видео-конвейером; текущий проверенный сценарий остаётся в Telegram.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -180,7 +179,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="kling-v1-6",
         warning="Web-режим подключается после отдельной проверки асинхронного видео-пула и стоимости.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -199,7 +197,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="sora-2",
         warning="Текущий подтверждённый режим в Telegram ограничивает image-to-video для фото с людьми.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -218,7 +215,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="seedance-2.5",
         warning="Web-конвейер будет включён после проверки асинхронного API и лимитов.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -237,7 +233,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="veo3.1",
         warning="Модель заведена в единый реестр; Web-запуск появится после отдельного адаптера.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -256,7 +251,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="heygen",
         warning="Web-выполнение требует отдельного безопасного конвейера загрузки и выдачи MP4.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -275,7 +269,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="suno",
         warning="В WebApp пока доступна карточка модели и переход в Telegram-сценарий.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -294,7 +287,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=False,
         provider_model="ray-2",
         warning="Временно не активна: не показываем как доступную генерацию до подтверждения оплаты и API.",
-        catalog_visible=False,
         room_status="planned",
     ),
     ModelDefinition(
@@ -330,7 +322,6 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         web_enabled=False,
         telegram_enabled=True,
         warning="Web audio workspace будет подключён после выделения общего STT/TTS-адаптера.",
-        catalog_visible=False,
         room_status="planned",
     ),
 )
