@@ -24,6 +24,7 @@ export type ModelDefinition = {
   comet_features?: string[];
   comet_endpoints?: string[];
   comet_endpoint_paths?: string[];
+  image_edit_enabled?: boolean;
 };
 export type TelegramScenario = {
   id: string;
