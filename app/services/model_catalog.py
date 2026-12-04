@@ -14,6 +14,7 @@ class ModelDefinition:
     provider_kind: str
     description: str
     input_types: tuple[str, ...]
+    capabilities: tuple[str, ...]
     tags: tuple[str, ...]
     credits: int | None
     web_enabled: bool
@@ -30,6 +31,22 @@ class ModelDefinition:
             status = "telegram"
         else:
             status = "planned"
+        web_available = self.web_enabled and configured
+        channels = []
+        if web_available:
+            channels.append("web")
+        elif self.web_enabled:
+            channels.append("web_pending")
+        if self.telegram_enabled:
+            channels.append("telegram")
+        if web_available and self.telegram_enabled:
+            delivery = "web_and_telegram"
+        elif web_available:
+            delivery = "web"
+        elif self.telegram_enabled:
+            delivery = "telegram"
+        else:
+            delivery = "planned"
         return {
             "id": self.id,
             "name": self.name,
@@ -38,11 +55,14 @@ class ModelDefinition:
             "kind": self.kind,
             "description": self.description,
             "input_types": list(self.input_types),
+            "capabilities": list(self.capabilities),
             "tags": list(self.tags),
             "credits": self.credits,
             "status": status,
             "web_enabled": self.web_enabled and configured,
             "telegram_enabled": self.telegram_enabled,
+            "channels": channels,
+            "delivery": delivery,
             "provider_model": self.provider_model,
             "warning": self.warning,
         }
@@ -61,6 +81,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="text",
         description="Тексты, документы, анализ, идеи и рабочие материалы с сохранением контекста.",
         input_types=("text", "document", "image"),
+        capabilities=("Текстовый чат", "Документы и скриншоты", "Контекст проекта"),
         tags=("чат", "документы", "анализ"),
         credits=1,
         web_enabled=True,
@@ -75,6 +96,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="image",
         description="Генерация изображений по описанию и подготовка визуальных материалов.",
         input_types=("text", "image"),
+        capabilities=("Text-to-image", "Редактирование изображений", "Визуалы для бренда"),
         tags=("генерация", "визуал", "редактирование"),
         credits=10,
         web_enabled=True,
@@ -90,6 +112,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="selfie",
         description="Постановочное AI-селфи с выбранной знаменитостью, героем или сценой.",
         input_types=("image", "text"),
+        capabilities=("Сохранение лица пользователя", "Сценические композиции", "Портрет 4:5"),
         tags=("фото", "персонажи", "премьера"),
         credits=15,
         web_enabled=True,
@@ -106,6 +129,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="medical_image",
         description="Медкарта, анализы, выписки, МРТ и КТ с безопасным медицинским контекстом.",
         input_types=("text", "image", "document"),
+        capabilities=("Медкарта", "Чаты и архив", "Разбор документов и снимков"),
         tags=("медкарта", "архив", "чат"),
         credits=2,
         web_enabled=True,
@@ -121,6 +145,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="video",
         description="Оживление загруженного фото и аккуратный image-to-video для портретов и референсов.",
         input_types=("image", "text"),
+        capabilities=("Image-to-video", "Портретная анимация", "Референсный кадр"),
         tags=("image→video", "оживление", "портреты"),
         credits=30,
         web_enabled=False,
@@ -137,6 +162,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="video",
         description="Динамичные короткие ролики из текста или изображения для Reels и Shorts.",
         input_types=("text", "image"),
+        capabilities=("Text-to-video", "Image-to-video", "Reels и Shorts"),
         tags=("text→video", "image→video", "Reels"),
         credits=40,
         web_enabled=False,
@@ -153,12 +179,98 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="video",
         description="Короткие text-to-video и отдельные image-to-video сценарии с контролем формата.",
         input_types=("text",),
+        capabilities=("Text-to-video", "Кинематографические сцены", "Контроль длительности"),
         tags=("text→video", "сцены", "фильм"),
         credits=50,
         web_enabled=False,
         telegram_enabled=True,
         provider_model="sora-2",
         warning="Текущий подтверждённый режим в Telegram ограничивает image-to-video для фото с людьми.",
+    ),
+    ModelDefinition(
+        id="seedance-video",
+        name="Seedance",
+        vendor="ByteDance / Comet",
+        category="video",
+        kind="video",
+        provider_kind="video",
+        description="Динамичные text-to-video и image-to-video сцены с акцентом на движение.",
+        input_types=("text", "image"),
+        capabilities=("Text-to-video", "Image-to-video", "Динамика камеры"),
+        tags=("Seedance 2.5", "движение", "клип"),
+        credits=45,
+        web_enabled=False,
+        telegram_enabled=True,
+        provider_model="seedance-2.5",
+        warning="Web-конвейер будет включён после проверки асинхронного API и лимитов.",
+    ),
+    ModelDefinition(
+        id="veo-video",
+        name="Veo",
+        vendor="Google / Comet",
+        category="video",
+        kind="video",
+        provider_kind="video",
+        description="Кинематографичные видео по описанию и референсу для сцен и рекламы.",
+        input_types=("text", "image"),
+        capabilities=("Text-to-video", "Image-to-video", "Рекламные сцены"),
+        tags=("Veo", "cinematic", "реклама"),
+        credits=55,
+        web_enabled=False,
+        telegram_enabled=True,
+        provider_model="veo3.1",
+        warning="Модель заведена в единый реестр; Web-запуск появится после отдельного адаптера.",
+    ),
+    ModelDefinition(
+        id="heygen-video",
+        name="HeyGen",
+        vendor="HeyGen",
+        category="video",
+        kind="video",
+        provider_kind="video",
+        description="Аватары, перевод видео, озвучка и синхронизация губ в готовом сценарии.",
+        input_types=("text", "image", "video", "audio"),
+        capabilities=("AI-аватар", "Перевод видео", "Lip Sync"),
+        tags=("аватар", "перевод", "lip sync"),
+        credits=60,
+        web_enabled=False,
+        telegram_enabled=True,
+        provider_model="heygen",
+        warning="Web-выполнение требует отдельного безопасного конвейера загрузки и выдачи MP4.",
+    ),
+    ModelDefinition(
+        id="suno-music",
+        name="Suno",
+        vendor="Suno",
+        category="audio",
+        kind="audio",
+        provider_kind="audio",
+        description="Музыка, вокальные клипы и аудио-референсы по описанию и тексту.",
+        input_types=("text", "audio"),
+        capabilities=("Text-to-music", "Вокал", "Музыкальный референс"),
+        tags=("музыка", "вокал", "саундтрек"),
+        credits=35,
+        web_enabled=False,
+        telegram_enabled=True,
+        provider_model="suno",
+        warning="В WebApp пока доступна карточка модели и переход в Telegram-сценарий.",
+    ),
+    ModelDefinition(
+        id="luma-video",
+        name="Luma",
+        vendor="Luma",
+        category="video",
+        kind="video",
+        provider_kind="video",
+        description="Дополнительный видео-движок для сцен и анимации после включения провайдера.",
+        input_types=("text", "image"),
+        capabilities=("Text-to-video", "Image-to-video", "Анимация сцен"),
+        tags=("Ray", "анимация", "видео"),
+        credits=45,
+        web_enabled=False,
+        telegram_enabled=False,
+        provider_model="ray-2",
+        warning="Временно не активна: не показываем как доступную генерацию до подтверждения оплаты и API.",
     ),
     ModelDefinition(
         id="midjourney-workflow",
@@ -169,6 +281,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="image",
         description="Подготовка промптов, референсов и стилевых направлений для image-пайплайна.",
         input_types=("text", "image"),
+        capabilities=("Референсный поиск", "Стилевые промпты", "Концепты"),
         tags=("стили", "референсы", "промпты"),
         credits=None,
         web_enabled=False,
@@ -184,6 +297,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         provider_kind="audio",
         description="Распознавание голоса, диктовка, озвучка и подготовка аудио для видео.",
         input_types=("text", "audio", "video"),
+        capabilities=("Speech-to-text", "Text-to-speech", "Озвучка видео"),
         tags=("голос", "диктовка", "озвучка"),
         credits=3,
         web_enabled=False,

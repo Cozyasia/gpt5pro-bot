@@ -32,6 +32,7 @@ export function Landing() {
             <a className="button ghost" href="/app">Начать в web</a>
           </div>
           <a className="model-catalog-cta" href="/app?section=models">Открыть каталог AI-моделей ↗</a>
+          <a className="model-catalog-cta" href="/app?section=scenarios">Посмотреть Telegram-сценарии ↗</a>
         </div>
         <div className="hero-orb" aria-label="NEYRONIX AI">
           <div className="orb-ring"><span>N</span></div>
@@ -45,7 +46,7 @@ export function Landing() {
       </section>
       <section className="shell model-preview">
         <div><div className="eyebrow">Единый модельный слой</div><h2>Выбирайте инструмент под задачу</h2><p>Текст, изображения, видео, голос и специализированные рабочие пространства собраны в одном каталоге NEYRONIX.</p></div>
-        <a className="button primary" href="/app?section=models">Перейти к моделям</a>
+        <div className="hero-actions"><a className="button primary" href="/app?section=models">Перейти к моделям</a><a className="button ghost" href="/app?section=scenarios">К сценариям Telegram</a></div>
       </section>
     </main>
   );

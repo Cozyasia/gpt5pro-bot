@@ -3,6 +3,7 @@ import { apiClient, getTelegramHandoff, hasSession, Project, Task } from '../../
 import { TopBar } from '../../components/TopBar';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
 import { ModelHub } from '../models/ModelHub';
+import { TelegramScenarios } from '../scenarios/TelegramScenarios';
 import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 
 function ReturnToCatalog() {
@@ -14,6 +15,7 @@ export function Dashboard() {
   const featureMedicine = new URLSearchParams(window.location.search).get('feature') === 'medicine';
   const featureSelfie = new URLSearchParams(window.location.search).get('feature') === 'selfie';
   const sectionModels = new URLSearchParams(window.location.search).get('section') === 'models';
+  const sectionScenarios = new URLSearchParams(window.location.search).get('section') === 'scenarios';
   const [credits, setCredits] = useState<number | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -58,13 +60,27 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">AI-модели</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">AI-модели</a><a href="/app?section=scenarios">Telegram-сценарии</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
           <ModelHub demo={demo} initialTasks={tasks} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">Модели</a><a className="create" href="/app?section=models#model-hub">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="create" href="/app?section=models#model-hub">+</a><a href="/app#billing">Профиль</a></nav>
+    </main>
+  );
+
+  if (sectionScenarios) return (
+    <main className="cabinet">
+      <TopBar cabinet />
+      <div className="cabinet-layout shell">
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">AI-модели</a><a className="active" href="/app?section=scenarios">Telegram-сценарии</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
+        <section className="dashboard-content">
+          <ReturnToCatalog />
+          <TelegramScenarios demo={demo} />
+        </section>
+      </div>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a className="active" href="/app?section=scenarios">Сценарии</a><a className="create" href="/app?section=scenarios#scenarios">+</a><a href="/app#billing">Профиль</a></nav>
     </main>
   );
 
@@ -72,7 +88,7 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">AI-модели</a><a href="/app?section=scenarios">Telegram-сценарии</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
           <MedicalWorkspace demo={demo} />
@@ -86,7 +102,7 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=selfie">Селфи со звездой</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">AI-модели</a><a href="/app?section=scenarios">Telegram-сценарии</a><a className="active" href="/app?feature=selfie">Селфи со звездой</a><a href="/app#projects">Проекты</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
           <SelfieWorkspace demo={demo} initialTasks={tasks} />
@@ -100,7 +116,7 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="/app?section=models">AI-модели</a><a href="#chat">Чат</a><a href="#create">Создать</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="/app?section=models">AI-модели</a><a href="/app?section=scenarios">Telegram-сценарии</a><a href="#chat">Чат</a><a href="#create">Создать</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
           <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="#create">+ Создать</a></div>
@@ -112,7 +128,7 @@ export function Dashboard() {
           <section id="billing" className="projects-section"><div className="section-title"><h2>История задач</h2></div>{tasks.length === 0 ? <div className="empty-card">Здесь появятся созданные тексты, изображения и документы.</div> : <div className="task-list">{tasks.map(task => <div className="task-row" key={task.id}><strong>{task.kind}</strong><span>{task.state}</span>{task.error && <small>{task.error}</small>}</div>)}</div>}</section>
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="#chat">Чат</a><a className="create" href="#create">+</a><a href="#projects">Проекты</a><a href="#billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="create" href="#create">+</a><a href="#billing">Профиль</a></nav>
     </main>
   );
 }

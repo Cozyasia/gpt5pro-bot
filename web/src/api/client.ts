@@ -8,6 +8,7 @@ export type ModelDefinition = {
   kind: string;
   description: string;
   input_types: string[];
+  capabilities?: string[];
   tags: string[];
   credits: number | null;
   status: 'ready' | 'not_configured' | 'telegram' | 'planned' | string;
@@ -15,6 +16,21 @@ export type ModelDefinition = {
   telegram_enabled: boolean;
   provider_model?: string | null;
   warning?: string | null;
+  channels?: string[];
+  delivery?: 'web' | 'telegram' | 'web_and_telegram' | 'planned' | string;
+};
+export type TelegramScenario = {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  steps: string[];
+  model_ids: string[];
+  tags: string[];
+  icon: string;
+  warning?: string | null;
+  launch_url: string;
+  channel: 'telegram' | string;
 };
 export type SelfieTaskResult = { image_url: string };
 export type Login = { access_token: string; expires_at: number; user: { id: number; telegram_user_id: number } };
@@ -62,6 +78,7 @@ export type ApiClient = {
   loginWithTelegram: (initData: string) => Promise<Login>;
   getTasks: () => Promise<Task[]>;
   getModels: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: ModelDefinition[] }>;
+  getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
@@ -113,6 +130,13 @@ export const apiClient: ApiClient = {
     if (filters.q) params.set('q', filters.q);
     const suffix = params.toString() ? `?${params.toString()}` : '';
     return request(`${API_BASE}/api/v1/catalog/models${suffix}`);
+  },
+  getScenarios: (filters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+    if (filters.q) params.set('q', filters.q);
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request(`${API_BASE}/api/v1/catalog/scenarios${suffix}`);
   },
   getTask: (taskId) => request<Task>(`${API_BASE}/api/v1/tasks/${taskId}`),
   downloadSelfieImage: async (taskId) => {

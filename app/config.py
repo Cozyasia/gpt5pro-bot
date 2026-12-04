@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    value = _env(name)
+    if not value:
+        return default
+    return value.lower() in {"1", "true", "yes", "on"}
+
+
+def env_int(name: str, default: int) -> int:
+    value = _env(name)
+    if not value:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
+def env_float(name: str, default: float) -> float:
+    value = _env(name)
+    if not value:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        return default
+
+
+def env_list(name: str, default: tuple[str, ...] = ()) -> tuple[str, ...]:
+    value = _env(name)
+    if not value:
+        return default
+    return tuple(item.strip() for item in value.split(",") if item.strip())
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    """Typed, non-secret runtime settings; secret values remain in Render env."""
+
+    bot_token: str
+    bot_username: str
+    session_secret: str
+    database_url: str
+    data_dir: str
+    web_origins: tuple[str, ...]
+    access_token_ttl_s: int
+    telegram_auth_max_age_s: int
+    openai_api_key: str
+    openai_base_url: str
+    openai_model: str
+    openai_image_key: str
+    openai_image_model: str
+    openai_vision_model: str
+    comet_api_key: str
+    comet_base_url: str
+    comet_image_edit_model: str
+    comet_video_enabled: bool
+    comet_timeout_s: float
+    run_tasks: bool
+    redis_url: str
+    rq_queue_name: str
+    catalog_version: str
+
+    @classmethod
+    def from_env(cls) -> "RuntimeConfig":
+        origins = env_list("WEB_ORIGINS") or env_list("WEB_ORIGIN")
+        if not origins:
+            origins = ("http://localhost:5173", "http://localhost:33877")
+        return cls(
+            bot_token=_env("BOT_TOKEN") or _env("TELEGRAM_BOT_TOKEN"),
+            bot_username=_env("BOT_USERNAME", "neyronixbot"),
+            session_secret=_env("SESSION_SECRET"),
+            database_url=_env("DATABASE_URL", "sqlite:////data/neyronix-web.db"),
+            data_dir=_env("DATA_DIR", "/tmp/neyronix-data"),
+            web_origins=origins,
+            access_token_ttl_s=env_int("ACCESS_TOKEN_TTL_S", 86_400),
+            telegram_auth_max_age_s=env_int("TELEGRAM_AUTH_MAX_AGE_S", 86_400),
+            openai_api_key=_env("OPENAI_API_KEY"),
+            openai_base_url=_env("OPENAI_BASE_URL"),
+            openai_model=_env("OPENAI_MODEL", "gpt-4o-mini"),
+            openai_image_key=_env("OPENAI_IMAGE_KEY"),
+            openai_image_model=_env("OPENAI_IMAGE_MODEL", "gpt-image-1"),
+            openai_vision_model=_env("OPENAI_VISION_MODEL", "gpt-4o-mini"),
+            comet_api_key=_env("COMET_API_KEY"),
+            comet_base_url=_env("COMET_BASE_URL", "https://api.cometapi.com"),
+            comet_image_edit_model=_env("COMET_IMAGE_EDIT_MODEL", "gemini-2.5-flash-image"),
+            comet_video_enabled=env_bool("WEB_COMET_VIDEO_ENABLED", False),
+            comet_timeout_s=env_float("COMET_TIMEOUT_S", 600.0),
+            run_tasks=env_bool("RUN_TASKS", True),
+            redis_url=_env("REDIS_URL"),
+            rq_queue_name=_env("RQ_QUEUE_NAME", "neyronix"),
+            catalog_version=_env("MODEL_CATALOG_VERSION", "2026-12-04"),
+        )
