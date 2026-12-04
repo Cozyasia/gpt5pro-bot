@@ -31,6 +31,15 @@ DEFAULT_COMET_WEB_TEXT_MODELS: tuple[str, ...] = (
 )
 
 
+DEFAULT_COMET_WEB_IMAGE_MODELS: tuple[str, ...] = (
+    # First image-to-image/text-to-image slice. These catalog records all use
+    # Comet's documented OpenAI-compatible /v1/images/generations route.
+    "gpt-image-2.6-sunburst",
+    "seedream-5-5",
+    "qwen-image-3.0",
+)
+
+
 def _env(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
 
@@ -94,6 +103,8 @@ class RuntimeConfig:
     comet_timeout_s: float
     comet_web_text_models: tuple[str, ...]
     comet_web_text_credits: int
+    comet_web_image_models: tuple[str, ...]
+    comet_web_image_credits: int
     comet_catalog_enabled: bool
     comet_catalog_url: str
     comet_catalog_ttl_s: float
@@ -135,6 +146,11 @@ class RuntimeConfig:
                 DEFAULT_COMET_WEB_TEXT_MODELS,
             ),
             comet_web_text_credits=max(1, env_int("COMET_WEB_TEXT_CREDITS", 2)),
+            comet_web_image_models=env_list(
+                "COMET_WEB_IMAGE_MODELS",
+                DEFAULT_COMET_WEB_IMAGE_MODELS,
+            ),
+            comet_web_image_credits=max(1, env_int("COMET_WEB_IMAGE_CREDITS", 12)),
             comet_catalog_enabled=env_bool("COMET_CATALOG_ENABLED", False),
             comet_catalog_url=_env("COMET_CATALOG_URL", "https://api.cometapi.com/api/models"),
             comet_catalog_ttl_s=env_float("COMET_CATALOG_TTL_S", 900.0),
