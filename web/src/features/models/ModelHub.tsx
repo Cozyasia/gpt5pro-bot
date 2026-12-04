@@ -37,13 +37,16 @@ function deliveryLabel(model: ModelDefinition) {
   return 'В реестре';
 }
 
-function resultValue(task: Task | null) {
+function resultValue(task: Task | null, mediaUrl: string | null, mediaError: string | null) {
   if (!task?.result) return null;
   if (typeof task.result === 'string') return <pre className="model-result-text">{task.result}</pre>;
   const value = task.result as Record<string, unknown>;
-  const rawUrl = typeof value.image_url === 'string' ? value.image_url : typeof value.video_url === 'string' ? value.video_url : typeof value.url === 'string' ? value.url : null;
-  const url = rawUrl ? apiMediaUrl(rawUrl) : null;
-  if (url && typeof value.video_url === 'string') return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть видео ↗</a></div>;
+  const videoRawUrl = typeof value.video_url === 'string' ? value.video_url : null;
+  const rawUrl = typeof value.image_url === 'string' ? value.image_url : videoRawUrl || (typeof value.url === 'string' ? value.url : null);
+  const isProtectedVideo = Boolean(videoRawUrl && videoRawUrl.startsWith('/api/'));
+  if (isProtectedVideo && !mediaUrl) return <p>{mediaError || 'Подготавливаем видеоплеер…'}</p>;
+  const url = mediaUrl || (rawUrl ? apiMediaUrl(rawUrl) : null);
+  if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть видео ↗</a></div>;
   if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a></div>;
   return <pre className="model-result-text">{JSON.stringify(task.result, null, 2)}</pre>;
 }
@@ -60,9 +63,45 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   const [referencePreview, setReferencePreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [task, setTask] = useState<Task | null>(null);
+  const [videoMediaUrl, setVideoMediaUrl] = useState<string | null>(null);
+  const [videoMediaError, setVideoMediaError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const composerRef = useRef<HTMLElement | null>(null);
+
+  const protectedVideoUrl = task?.state === 'completed'
+    && task.kind === 'video'
+    && task.result
+    && typeof task.result === 'object'
+    && typeof (task.result as Record<string, unknown>).video_url === 'string'
+    && String((task.result as Record<string, unknown>).video_url).startsWith('/api/')
+    ? String((task.result as Record<string, unknown>).video_url)
+    : null;
+
+  useEffect(() => {
+    if (!protectedVideoUrl || !task) {
+      setVideoMediaUrl(null);
+      setVideoMediaError(null);
+      return undefined;
+    }
+    let disposed = false;
+    let objectUrl: string | null = null;
+    setVideoMediaUrl(null);
+    setVideoMediaError(null);
+    void apiClient.downloadVideo(task.id)
+      .then((url) => {
+        objectUrl = url;
+        if (disposed) URL.revokeObjectURL(url);
+        else setVideoMediaUrl(url);
+      })
+      .catch((reason) => {
+        if (!disposed) setVideoMediaError(reason instanceof Error ? reason.message : 'Не удалось подготовить видеоплеер.');
+      });
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [protectedVideoUrl, task?.id]);
 
   useEffect(() => {
     if (demo) return;
@@ -77,7 +116,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   }), [models, category, query]);
 
   const openModel = (model: ModelDefinition) => {
-    setSelectedId(model.id); setTask(null); setError(null); setNotice(null); setReferenceFile(null); setReferencePreview(null);
+    setSelectedId(model.id); setTask(null); setVideoMediaUrl(null); setVideoMediaError(null); setError(null); setNotice(null); setReferenceFile(null); setReferencePreview(null);
     window.requestAnimationFrame(() => {
       composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -176,7 +215,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
           {referencePreview && <img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" />}
           <div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
         </form>}
-        {task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}
+        {task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task, videoMediaUrl, videoMediaError) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}
       </section>}
       <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
     </section>
