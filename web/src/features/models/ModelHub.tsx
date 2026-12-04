@@ -108,6 +108,21 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
     void apiClient.getModels().then((response) => { setModels(response.items); setCategories(response.categories); setCatalogMeta(response.meta?.comet || null); }).catch(() => undefined);
   }, [demo]);
 
+  useEffect(() => {
+    if (demo || !initialTasks.length) return;
+    const latestVideo = initialTasks.find((item) => item.kind === 'video' && item.state === 'completed');
+    if (!latestVideo) return;
+    setTask(latestVideo);
+    const result = latestVideo.result && typeof latestVideo.result === 'object'
+      ? latestVideo.result as Record<string, unknown>
+      : {};
+    const providerModel = typeof result.model === 'string' ? result.model : '';
+    if (providerModel) {
+      const matchedModel = models.find((item) => item.provider_model === providerModel || item.id === `comet:${providerModel}`);
+      if (matchedModel) setSelectedId(matchedModel.id);
+    }
+  }, [demo, initialTasks, models]);
+
   const selected = models.find((model) => model.id === selectedId) || models[0];
   const filtered = useMemo(() => models.filter((model) => {
     const matchesCategory = category === 'all' || model.category === category;
