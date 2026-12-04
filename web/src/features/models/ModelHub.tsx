@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { apiClient, ModelDefinition, Task } from '../../api/client';
+import { apiClient, apiMediaUrl, ModelDefinition, Task } from '../../api/client';
 
 type Props = { demo?: boolean; initialTasks?: Task[] };
 
@@ -41,7 +41,9 @@ function resultValue(task: Task | null) {
   if (!task?.result) return null;
   if (typeof task.result === 'string') return <pre className="model-result-text">{task.result}</pre>;
   const value = task.result as Record<string, unknown>;
-  const url = typeof value.image_url === 'string' ? value.image_url : typeof value.url === 'string' ? value.url : null;
+  const rawUrl = typeof value.image_url === 'string' ? value.image_url : typeof value.video_url === 'string' ? value.video_url : typeof value.url === 'string' ? value.url : null;
+  const url = rawUrl ? apiMediaUrl(rawUrl) : null;
+  if (url && typeof value.video_url === 'string') return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть видео ↗</a></div>;
   if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a></div>;
   return <pre className="model-result-text">{JSON.stringify(task.result, null, 2)}</pre>;
 }
@@ -78,7 +80,10 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   };
 
   const supportsReference = Boolean(
-    selected?.category === 'image' && selected.web_enabled && selected.image_edit_enabled,
+    selected?.web_enabled && (
+      (selected.category === 'image' && selected.image_edit_enabled)
+      || (selected.category === 'video' && selected.video_image_to_video_enabled)
+    ),
   );
 
   const poll = async (taskId: string) => {
@@ -120,12 +125,56 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
 
   const categoryItems = categories.length ? categories : Object.entries(categoryLabels).map(([id, label]) => ({ id, label }));
 
-  return <section id="model-hub" className="model-hub" aria-label="Каталог моделей">
-    <div className="model-hero"><div><div className="eyebrow">Каталог моделей NEYRONIX</div><h1>Выберите AI-модель</h1><p>Здесь собраны именно нейросети и провайдеры: текст, изображения, видео и звук. Готовые пользовательские маршруты — медицина, селфи, реклама и другие — находятся отдельно в каталоге сценариев.</p><div className="model-hero-actions"><a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a><a className="model-inline-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a></div>{catalogMeta && typeof catalogMeta.items === 'number' && <small className="catalog-sync-note">Синхронизировано из CometAPI: {catalogMeta.items} моделей</small>}</div><div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div></div>
-    <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Получите результат в проекте</span></div>
-    <div className="model-toolbar"><div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" /></div>
-    <div className="model-grid">{filtered.map((model) => <button key={model.id} type="button" className={`model-card ${selected?.id === model.id ? 'selected' : ''} status-${model.status}`} onClick={() => openModel(model)}><div className={`model-art art-${model.category}`}><span>{iconByCategory[model.category] || '✦'}</span><small>{model.vendor}</small></div><div className="model-card-body"><div className="model-card-title"><strong>{model.name}</strong><span className={`model-status status-${model.status}`}>{statusLabel(model)}</span></div><div className="model-delivery">{deliveryLabel(model)}</div><p>{model.description}</p><div className="model-tags">{(model.capabilities || model.tags).slice(0, 3).map((capability) => <span key={capability}>{capability}</span>)}</div>{model.credits !== null && <small className="model-price">от {model.credits} кредитов</small>}</div></button>)}</div>
-    {selected && <section className="model-composer"><div className="model-composer-heading"><div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p>{selected.source === 'comet' && selected.provider_model && <small className="model-provider-id">Comet model ID: {selected.provider_model}</small>}</div><span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span></div>{(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}{selected.warning && <div className="model-warning">⚠️ {selected.warning}</div>}{error && <div className="alert" role="alert">{error}</div>}{notice && <div className="medical-notice" role="status">{notice}</div>}{!selected.web_enabled ? <div className="model-room-pending"><strong>Каталог подключен, Web-комната ещё не опубликована</strong><p>Модель уже найдена у CometAPI и добавлена в единый список. Перед открытием генерации мы отдельно проверяем входные форматы, стоимость, асинхронный результат и безопасное сохранение файлов.</p></div> : <form onSubmit={submit}><label className="model-prompt"><span>{referenceFile ? 'Что изменить в изображении' : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>{supportsReference && <label className="model-reference-upload"><span>Референс для редактирования</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0] || null; setReferenceFile(file); setReferencePreview(file ? URL.createObjectURL(file) : null); }} /><small>GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.</small></label>}{referencePreview && <img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" />}<div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : referenceFile ? 'Изменить изображение ✨' : 'Запустить модель ✨'}</button></div></form>}{task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}</section>}
-    <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
-  </section>;
+  return (
+    <section id="model-hub" className="model-hub" aria-label="Каталог моделей">
+      <div className="model-hero">
+        <div>
+          <div className="eyebrow">Каталог моделей NEYRONIX</div>
+          <h1>Выберите AI-модель</h1>
+          <p>Здесь собраны именно нейросети и провайдеры: текст, изображения, видео и звук. Готовые пользовательские маршруты — медицина, селфи, реклама и другие — находятся отдельно в каталоге сценариев.</p>
+          <div className="model-hero-actions">
+            <a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a>
+            <a className="model-inline-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a>
+          </div>
+          {catalogMeta && typeof catalogMeta.items === 'number' && <small className="catalog-sync-note">Синхронизировано из CometAPI: {catalogMeta.items} моделей</small>}
+        </div>
+        <div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div>
+      </div>
+      <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Получите результат в проекте</span></div>
+      <div className="model-toolbar">
+        <div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div>
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" />
+      </div>
+      <div className="model-grid">
+        {filtered.map((model) => <button key={model.id} type="button" className={`model-card ${selected?.id === model.id ? 'selected' : ''} status-${model.status}`} onClick={() => openModel(model)}>
+          <div className={`model-art art-${model.category}`}><span>{iconByCategory[model.category] || '✦'}</span><small>{model.vendor}</small></div>
+          <div className="model-card-body">
+            <div className="model-card-title"><strong>{model.name}</strong><span className={`model-status status-${model.status}`}>{statusLabel(model)}</span></div>
+            <div className="model-delivery">{deliveryLabel(model)}</div>
+            <p>{model.description}</p>
+            <div className="model-tags">{(model.capabilities || model.tags).slice(0, 3).map((capability) => <span key={capability}>{capability}</span>)}</div>
+            {model.credits !== null && <small className="model-price">от {model.credits} кредитов</small>}
+          </div>
+        </button>)}
+      </div>
+      {selected && <section className="model-composer">
+        <div className="model-composer-heading">
+          <div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p>{selected.source === 'comet' && selected.provider_model && <small className="model-provider-id">Comet model ID: {selected.provider_model}</small>}</div>
+          <span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span>
+        </div>
+        {(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}
+        {selected.warning && <div className="model-warning">⚠️ {selected.warning}</div>}
+        {error && <div className="alert" role="alert">{error}</div>}
+        {notice && <div className="medical-notice" role="status">{notice}</div>}
+        {!selected.web_enabled ? <div className="model-room-pending"><strong>Каталог подключен, Web-комната ещё не опубликована</strong><p>Модель уже найдена у CometAPI и добавлена в единый список. Перед открытием генерации мы отдельно проверяем входные форматы, стоимость, асинхронный результат и безопасное сохранение файлов.</p></div> : <form onSubmit={submit}>
+          <label className="model-prompt"><span>{referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
+          {supportsReference && <label className="model-reference-upload"><span>{selected.category === 'video' ? 'Исходное изображение для image-to-video' : 'Референс для редактирования'}</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0] || null; setReferenceFile(file); setReferencePreview(file ? URL.createObjectURL(file) : null); }} /><small>{selected.category === 'video' ? 'Seedance сохранит исходный кадр как основу и добавит описанное движение.' : 'GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.'}</small></label>}
+          {referencePreview && <img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" />}
+          <div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
+        </form>}
+        {task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}
+      </section>}
+      <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
+    </section>
+  );
 }
