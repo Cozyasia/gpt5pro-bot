@@ -29,10 +29,10 @@ export function Landing() {
             >
               Открыть платформу в веб-браузере
             </a>
-            <a className="button ghost" href="/app">Начать в web</a>
+            <a className="button ghost" href="/app?section=models&demo=1">Открыть демо сайта</a>
           </div>
-          <a className="model-catalog-cta" href="/app?section=models">Открыть каталог AI-моделей ↗</a>
-          <a className="model-catalog-cta" href="/app?section=scenarios">Посмотреть Telegram-сценарии ↗</a>
+          <a className="model-catalog-cta" href="/app?section=models&demo=1">Открыть каталог AI-моделей ↗</a>
+          <a className="model-catalog-cta" href="/app?section=scenarios&demo=1">Посмотреть Telegram-сценарии ↗</a>
         </div>
         <div className="hero-orb" aria-label="NEYRONIX AI">
           <div className="orb-ring"><span>N</span></div>
@@ -46,7 +46,7 @@ export function Landing() {
       </section>
       <section className="shell model-preview">
         <div><div className="eyebrow">Единый модельный слой</div><h2>Выбирайте инструмент под задачу</h2><p>Текст, изображения, видео, голос и специализированные рабочие пространства собраны в одном каталоге NEYRONIX.</p></div>
-        <div className="hero-actions"><a className="button primary" href="/app?section=models">Перейти к моделям</a><a className="button ghost" href="/app?section=scenarios">К сценариям Telegram</a></div>
+        <div className="hero-actions"><a className="button primary" href="/app?section=models&demo=1">Перейти к моделям</a><a className="button ghost" href="/app?section=scenarios&demo=1">К сценариям Telegram</a></div>
       </section>
     </main>
   );
