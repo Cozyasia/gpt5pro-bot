@@ -93,6 +93,25 @@ def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str
         return resolved
 
 
+def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
+    """Resolve one owned reference image for a Web image-edit task."""
+    asset_ids = payload.get("asset_ids") or []
+    asset_id = str(payload.get("reference_asset_id") or (asset_ids[0] if asset_ids else "")).strip()
+    if not asset_id:
+        return dict(payload)
+    with db.session() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+            raise HTTPException(status_code=409, detail="Uploaded reference image is required")
+        if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+            raise HTTPException(status_code=400, detail="Reference must be a PNG, JPEG or WebP image")
+        resolved = dict(payload)
+        resolved["reference_asset_id"] = asset.id
+        resolved["reference_path"] = asset.storage_path
+        resolved["mime_type"] = asset.mime_type
+        return resolved
+
+
 def public_task_result(task: GenerationTask) -> object:
     if task.kind == "selfie" and task.state is TaskState.COMPLETED:
         return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
@@ -159,6 +178,13 @@ def confirm_generation(
         return {"id": task.id, "state": task.state.value, "kind": task.kind}
     if payload.kind == "selfie":
         task_payload = prepare_selfie_payload(db, user, payload.payload, task.id)
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
+    elif payload.kind == "image" and payload.payload.get("asset_ids"):
+        task_payload = prepare_image_payload(db, user, payload.payload)
         with db.session() as session:
             stored = session.get(GenerationTask, task.id)
             if stored is not None:
