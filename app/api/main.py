@@ -2,6 +2,7 @@ import os
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.db import Database
@@ -11,9 +12,10 @@ from app.services.auth import (
     upsert_telegram_user,
     verify_telegram_init_data,
 )
-from app.api.routes import billing, chat, generations, projects
+from app.api.routes import billing, chat, generations, medical, projects
 from app.providers.images import ImageProvider
 from app.providers.text import TextProvider
+from app.providers.vision import VisionProvider
 
 
 class TelegramLoginRequest(BaseModel):
@@ -32,6 +34,13 @@ class _UnavailableImageClient:
         raise RuntimeError("Image provider is not configured")
 
 
+class _UnavailableVisionClient:
+    available = False
+
+    def generate(self, prompt: str, image_b64: str, mime_type: str) -> str:
+        raise RuntimeError("Vision provider is not configured")
+
+
 def create_app(
     db: Database,
     bot_token: str,
@@ -44,6 +53,17 @@ def create_app(
     if not session_secret or len(session_secret.strip()) < 32:
         raise ValueError("session secret must be at least 32 characters")
     app = FastAPI(title="NEYRONIX API", version=version)
+    configured_origins = os.getenv("WEB_ORIGINS", os.getenv("WEB_ORIGIN", ""))
+    allowed_origins = [origin.strip() for origin in configured_origins.split(",") if origin.strip()]
+    if not allowed_origins:
+        allowed_origins = ["http://localhost:5173", "http://localhost:33877"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.db = db
     app.state.bot_token = bot_token
     app.state.token_secret = session_secret
@@ -82,6 +102,7 @@ def create_app(
 
     app.include_router(projects.router)
     app.include_router(chat.router)
+    app.include_router(medical.router)
     app.include_router(generations.router)
     app.include_router(billing.router)
 
@@ -91,12 +112,17 @@ def create_app(
 def _build_providers() -> dict:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
-        return {"text": TextProvider(_UnavailableTextClient()), "image": ImageProvider(_UnavailableImageClient())}
+        return {
+            "text": TextProvider(_UnavailableTextClient()),
+            "image": ImageProvider(_UnavailableImageClient()),
+            "medical_image": VisionProvider(_UnavailableVisionClient()),
+        }
     from openai import OpenAI
-    from app.providers.openai import OpenAIImageClient, OpenAITextClient
+    from app.providers.openai import OpenAIImageClient, OpenAITextClient, OpenAIVisionClient
 
     client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL") or None)
     return {
         "text": TextProvider(OpenAITextClient(client, os.getenv("OPENAI_MODEL", "gpt-4o-mini")), provider_name="openai-text"),
         "image": ImageProvider(OpenAIImageClient(client, os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1")), provider_name="openai-images"),
+        "medical_image": VisionProvider(OpenAIVisionClient(client, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))),
     }
