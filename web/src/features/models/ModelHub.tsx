@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient, apiMediaUrl, ModelDefinition, Task } from '../../api/client';
 
 type Props = { demo?: boolean; initialTasks?: Task[] };
@@ -62,6 +62,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   const [task, setTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const composerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (demo) return;
@@ -77,6 +78,9 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
 
   const openModel = (model: ModelDefinition) => {
     setSelectedId(model.id); setTask(null); setError(null); setNotice(null); setReferenceFile(null); setReferencePreview(null);
+    window.requestAnimationFrame(() => {
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   };
 
   const supportsReference = Boolean(
@@ -157,7 +161,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
           </div>
         </button>)}
       </div>
-      {selected && <section className="model-composer">
+      {selected && <section ref={composerRef} className="model-composer">
         <div className="model-composer-heading">
           <div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p>{selected.source === 'comet' && selected.provider_model && <small className="model-provider-id">Comet model ID: {selected.provider_model}</small>}</div>
           <span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span>
