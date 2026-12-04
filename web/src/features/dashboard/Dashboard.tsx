@@ -51,7 +51,10 @@ export function Dashboard() {
       <TopBar cabinet />
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
-        <section className="dashboard-content"><MedicalWorkspace demo={demo} /></section>
+        <section className="dashboard-content">
+          <a className="medicine-back-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a>
+          <MedicalWorkspace demo={demo} />
+        </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">🩺 Медицина</a><a className="create" href="/app?feature=medicine#chat">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
     </main>
