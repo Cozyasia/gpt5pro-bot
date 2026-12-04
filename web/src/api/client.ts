@@ -1,5 +1,21 @@
 export type Project = { id: string; name: string };
 export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null };
+export type ModelDefinition = {
+  id: string;
+  name: string;
+  vendor: string;
+  category: string;
+  kind: string;
+  description: string;
+  input_types: string[];
+  tags: string[];
+  credits: number | null;
+  status: 'ready' | 'not_configured' | 'telegram' | 'planned' | string;
+  web_enabled: boolean;
+  telegram_enabled: boolean;
+  provider_model?: string | null;
+  warning?: string | null;
+};
 export type SelfieTaskResult = { image_url: string };
 export type Login = { access_token: string; expires_at: number; user: { id: number; telegram_user_id: number } };
 export type MedicalProfile = {
@@ -45,6 +61,7 @@ export type ApiClient = {
   createProject: (name: string) => Promise<Project>;
   loginWithTelegram: (initData: string) => Promise<Login>;
   getTasks: () => Promise<Task[]>;
+  getModels: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: ModelDefinition[] }>;
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
@@ -90,6 +107,13 @@ export const apiClient: ApiClient = {
   getProjects: () => request<Project[]>(`${API_BASE}/api/v1/projects`),
   createProject: (name) => request<Project>(`${API_BASE}/api/v1/projects`, { method: 'POST', body: JSON.stringify({ name }) }),
   getTasks: () => request<Task[]>(`${API_BASE}/api/v1/tasks`),
+  getModels: (filters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+    if (filters.q) params.set('q', filters.q);
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request(`${API_BASE}/api/v1/catalog/models${suffix}`);
+  },
   getTask: (taskId) => request<Task>(`${API_BASE}/api/v1/tasks/${taskId}`),
   downloadSelfieImage: async (taskId) => {
     const token = window.localStorage.getItem(TOKEN_KEY);
