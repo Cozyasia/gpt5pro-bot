@@ -1,5 +1,6 @@
 export type Project = { id: string; name: string };
 export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null };
+export type SelfieTaskResult = { image_url: string };
 export type Login = { access_token: string; expires_at: number; user: { id: number; telegram_user_id: number } };
 export type MedicalProfile = {
   full_name: string;
@@ -41,8 +42,11 @@ export type MedicalOverview = {
 export type ApiClient = {
   getBalance: () => Promise<{ credits: number }>;
   getProjects: () => Promise<Project[]>;
+  createProject: (name: string) => Promise<Project>;
   loginWithTelegram: (initData: string) => Promise<Login>;
   getTasks: () => Promise<Task[]>;
+  getTask: (taskId: string) => Promise<Task>;
+  downloadSelfieImage: (taskId: string) => Promise<string>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
   getMedicalOverview: () => Promise<MedicalOverview>;
@@ -84,7 +88,17 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 export const apiClient: ApiClient = {
   getBalance: () => request<{ credits: number }>(`${API_BASE}/api/v1/billing/balance`),
   getProjects: () => request<Project[]>(`${API_BASE}/api/v1/projects`),
+  createProject: (name) => request<Project>(`${API_BASE}/api/v1/projects`, { method: 'POST', body: JSON.stringify({ name }) }),
   getTasks: () => request<Task[]>(`${API_BASE}/api/v1/tasks`),
+  getTask: (taskId) => request<Task>(`${API_BASE}/api/v1/tasks/${taskId}`),
+  downloadSelfieImage: async (taskId) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/selfie/tasks/${taskId}/image`, { headers });
+    if (!response.ok) throw new Error(`Не удалось загрузить результат: ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  },
   loginWithTelegram: async (initData) => {
     const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram`, { method: 'POST', body: JSON.stringify({ init_data: initData }) });
     window.localStorage.setItem(TOKEN_KEY, response.access_token);
