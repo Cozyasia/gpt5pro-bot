@@ -114,7 +114,7 @@ index b4cd0e5..b0df2cb 100644
          try:
              await app.bot.set_chat_menu_button(
                  menu_button=MenuButtonWebApp(
-@@ -19857,6 +19879,83 @@ async def _post_init_bot_profile(app):
+@@ -19857,6 +19879,82 @@ async def _post_init_bot_profile(app):
          except Exception as e:
              log.warning("Telegram menu button update skipped: %s", e)
  
@@ -138,8 +138,7 @@ index b4cd0e5..b0df2cb 100644
 +                    sort_keys=True,
 +                ),
 +            )
-+            menu_base_url = (WEBAPP_URL or "https://neyro-studio-ui.onrender.com/").split("?", 1)[0].rstrip("/")
-+            studio_menu_url = f"{menu_base_url}/studio_menu.html"
++            studio_menu_url = "https://neyro-studio-ui.onrender.com/"
 +            snapshot = await configure_shell(
 +                app.bot,
 +                expected_username=(BOT_USERNAME or "neyronixbot"),
