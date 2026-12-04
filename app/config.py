@@ -4,6 +4,33 @@ import os
 from dataclasses import dataclass
 
 
+DEFAULT_COMET_WEB_TEXT_MODELS: tuple[str, ...] = (
+    # Curated text rooms. Every entry is re-checked against Comet's public
+    # catalog before the Web room is advertised as ready.
+    "gpt-6.2-astra",
+    "gpt-6-astra",
+    "claude-opus-4-8",
+    "claude-sonnet-5-5",
+    "claude-fable-5-2",
+    "claude-mythos-5.1",
+    "gemini-4-carbon",
+    "gemini-4-argon",
+    "gemini-3.8-flash",
+    "deepseek-v4-pro",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-flash-vision-exp",
+    "deepseek-flash",
+    "grok-4.7",
+    "grok-4.6",
+    "qwen4-max",
+    "qwen3.8-omni-flash",
+    "qwen3.8-flash",
+    "kimi-k3.1-pro",
+    "glm-5.3-flashx",
+    "mimo-v2.6-pro-ultraspeed",
+)
+
+
 def _env(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
 
@@ -105,14 +132,7 @@ class RuntimeConfig:
             comet_timeout_s=env_float("COMET_TIMEOUT_S", 600.0),
             comet_web_text_models=env_list(
                 "COMET_WEB_TEXT_MODELS",
-                (
-                    "gpt-6.2-astra",
-                    "claude-sonnet-5-5",
-                    "gemini-3.8-flash",
-                    "deepseek-v4.1-flash",
-                    "grok-4.6",
-                    "qwen3.8-flash",
-                ),
+                DEFAULT_COMET_WEB_TEXT_MODELS,
             ),
             comet_web_text_credits=max(1, env_int("COMET_WEB_TEXT_CREDITS", 2)),
             comet_catalog_enabled=env_bool("COMET_CATALOG_ENABLED", False),
