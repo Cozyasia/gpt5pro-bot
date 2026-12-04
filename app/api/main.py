@@ -55,7 +55,16 @@ def create_app(
         raise ValueError("bot token is required")
     if not session_secret or len(session_secret.strip()) < 32:
         raise ValueError("session secret must be at least 32 characters")
-    app = FastAPI(title="NEYRONIX API", version=version)
+    # FastAPI 0.165+ enables native OpenTelemetry auto-configuration by
+    # default. The hosting runtime currently provides only the API and not a
+    # compatible OTEL logger provider; leaving it enabled turns every request
+    # into a 500 before our route handler runs. Keep telemetry opt-in until the
+    # exporter/runtime versions are pinned together.
+    app = FastAPI(
+        title="NEYRONIX API",
+        version=version,
+        telemetry={"auto_configure": False},
+    )
     settings = RuntimeConfig.from_env()
     allowed_origins = list(settings.web_origins)
     app.add_middleware(
