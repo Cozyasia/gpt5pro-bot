@@ -25,6 +25,7 @@ export type ModelDefinition = {
   comet_endpoints?: string[];
   comet_endpoint_paths?: string[];
   image_edit_enabled?: boolean;
+  video_image_to_video_enabled?: boolean;
 };
 export type TelegramScenario = {
   id: string;
@@ -179,6 +180,11 @@ export const apiClient: ApiClient = {
     return request(`${API_BASE}/api/v1/assets/${assetId}/upload`, { method: 'POST', body: form });
   },
   analyzeMedicalAsset: (payload) => request(`${API_BASE}/api/v1/medical/analyze`, { method: 'POST', body: JSON.stringify(payload) }),
+};
+
+export const apiMediaUrl = (value: string): string => {
+  if (/^(https?:|data:|blob:)/i.test(value)) return value;
+  return `${API_BASE}${value}`;
 };
 
 export const clearSession = () => window.localStorage.removeItem(TOKEN_KEY);
