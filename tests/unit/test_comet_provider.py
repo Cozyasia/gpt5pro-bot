@@ -46,6 +46,10 @@ class _FakeImageClient:
         self.calls.append({"model": model, "prompt": prompt, "size": size, "quality": quality, "output_format": output_format})
         return {"image_url": "data:image/png;base64,ZmFrZQ==", "model": model}
 
+    def edit(self, *, model, prompt, image_path, mime_type, size="1024x1024", quality="low", output_format="png"):
+        self.calls.append({"operation": "edit", "model": model, "prompt": prompt, "image_path": image_path, "mime_type": mime_type})
+        return {"image_url": "data:image/png;base64,ZWRpdA==", "model": model, "operation": "edit"}
+
 
 def test_comet_image_provider_routes_allowlisted_models_and_returns_media():
     client = _FakeImageClient()
@@ -69,3 +73,27 @@ def test_comet_image_response_accepts_base64_and_remote_url():
 
     assert encoded["image_url"] == "data:image/jpeg;base64,YWJj"
     assert remote["image_url"] == "https://cdn.example/image.png"
+
+
+def test_comet_image_provider_routes_reference_images_to_edit_allowlist():
+    client = _FakeImageClient()
+    provider = CometImageProvider(
+        client,
+        ("gpt-image-2.6-sunburst",),
+        edit_model_allowlist=("gpt-image-2.6-sunburst",),
+    )
+
+    result = provider.create(
+        ProviderRequest(
+            "image",
+            {
+                "model_id": "comet:gpt-image-2.6-sunburst",
+                "prompt": "add a turquoise halo",
+                "reference_path": "/tmp/reference.png",
+                "mime_type": "image/png",
+            },
+        )
+    )
+
+    assert result.output["operation"] == "edit"
+    assert client.calls[0]["operation"] == "edit"
