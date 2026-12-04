@@ -65,6 +65,8 @@ class RuntimeConfig:
     comet_image_edit_model: str
     comet_video_enabled: bool
     comet_timeout_s: float
+    comet_web_text_models: tuple[str, ...]
+    comet_web_text_credits: int
     comet_catalog_enabled: bool
     comet_catalog_url: str
     comet_catalog_ttl_s: float
@@ -101,6 +103,18 @@ class RuntimeConfig:
             comet_image_edit_model=_env("COMET_IMAGE_EDIT_MODEL", "gemini-2.5-flash-image"),
             comet_video_enabled=env_bool("WEB_COMET_VIDEO_ENABLED", False),
             comet_timeout_s=env_float("COMET_TIMEOUT_S", 600.0),
+            comet_web_text_models=env_list(
+                "COMET_WEB_TEXT_MODELS",
+                (
+                    "gpt-6.2-astra",
+                    "claude-sonnet-5-5",
+                    "gemini-3.8-flash",
+                    "deepseek-v4.1-flash",
+                    "grok-4.6",
+                    "qwen3.8-flash",
+                ),
+            ),
+            comet_web_text_credits=max(1, env_int("COMET_WEB_TEXT_CREDITS", 2)),
             comet_catalog_enabled=env_bool("COMET_CATALOG_ENABLED", False),
             comet_catalog_url=_env("COMET_CATALOG_URL", "https://api.cometapi.com/api/models"),
             comet_catalog_ttl_s=env_float("COMET_CATALOG_TTL_S", 900.0),

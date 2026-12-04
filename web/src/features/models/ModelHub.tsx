@@ -32,6 +32,7 @@ function deliveryLabel(model: ModelDefinition) {
   if (model.delivery === 'web') return 'WebApp';
   if (model.delivery === 'telegram' || model.status === 'telegram') return 'Через Telegram';
   if (model.delivery === 'web_pending') return 'Web после настройки';
+  if (model.status === 'ready' && model.source === 'comet') return 'CometAPI · Web-комната';
   if (model.delivery === 'comet_catalog' || model.source === 'comet') return 'CometAPI · Web-комната готовится';
   return 'В реестре';
 }

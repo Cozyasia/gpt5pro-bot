@@ -14,7 +14,9 @@ def run_generation_task(
     task = service.claim(task_id)
     if task is None:
         return
-    provider = providers.get(task.kind)
+    model_id = str(task.payload.get("model_id") or "")
+    provider = providers.get(f"comet_{task.kind}") if model_id.startswith("comet:") else None
+    provider = provider or providers.get(task.kind)
     if provider is None:
         _settle_failure(db, task.id, f"No provider for task kind: {task.kind}", "unavailable")
         return

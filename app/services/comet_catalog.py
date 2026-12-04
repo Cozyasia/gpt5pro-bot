@@ -111,7 +111,13 @@ def _fetch_json(url: str, timeout_s: float) -> Any:
             raise second_error from first_error
 
 
-def _normalize(raw: dict[str, Any]) -> dict[str, Any] | None:
+def _normalize(
+    raw: dict[str, Any],
+    *,
+    web_text_models: frozenset[str] = frozenset(),
+    api_key_configured: bool = False,
+    web_text_credits: int = 2,
+) -> dict[str, Any] | None:
     model_id = str(raw.get("id") or raw.get("code") or "").strip()
     if not model_id:
         return None
@@ -122,6 +128,33 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any] | None:
     endpoint_names = _as_endpoint_names(raw.get("endpoints"))
     capabilities = tuple(_FEATURE_LABELS.get(feature, feature) for feature in features)
     tags = tuple(dict.fromkeys((provider, *features)))
+    text_room_candidate = (
+        category == "text"
+        and model_id in web_text_models
+        and "openai-chat" in endpoint_names
+    )
+    web_ready = text_room_candidate and api_key_configured
+    if web_ready:
+        status = "ready"
+        channels = ["web"]
+        delivery = "web"
+        room_status = "ready"
+        warning = None
+        credits: int | None = max(1, int(web_text_credits))
+    elif text_room_candidate:
+        status = "not_configured"
+        channels = ["web_pending"]
+        delivery = "web_pending"
+        room_status = "not_configured"
+        warning = "Добавьте COMET_API_KEY на сервере, чтобы открыть эту Web-комнату."
+        credits = max(1, int(web_text_credits))
+    else:
+        status = "catalog"
+        channels = ["comet"]
+        delivery = "comet_catalog"
+        room_status = "catalog"
+        warning = "Модель найдена в актуальном каталоге CometAPI. Web-комната подключается и проверяется отдельно."
+        credits = None
     return {
         "id": f"comet:{model_id}",
         "name": name,
@@ -132,16 +165,16 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any] | None:
         "input_types": list(_input_types(category, features)),
         "capabilities": list(capabilities),
         "tags": list(tags),
-        "credits": None,
-        "status": "catalog",
-        "web_enabled": False,
+        "credits": credits,
+        "status": status,
+        "web_enabled": web_ready,
         "telegram_enabled": False,
-        "channels": ["comet"],
-        "delivery": "comet_catalog",
+        "channels": channels,
+        "delivery": delivery,
         "provider_model": model_id,
         "source": "comet",
-        "room_status": "catalog",
-        "warning": "Модель найдена в актуальном каталоге CometAPI. Web-комната подключается и проверяется отдельно.",
+        "room_status": room_status,
+        "warning": warning,
         "pricing": _safe_pricing(raw.get("pricing")),
         "comet_features": list(features),
         "comet_endpoints": list(endpoint_names),
@@ -159,6 +192,9 @@ class CometCatalog:
     include_hidden: bool = False
     timeout_s: float = 12.0
     allowlist: tuple[str, ...] = ()
+    web_text_models: tuple[str, ...] = ()
+    api_key_configured: bool = False
+    web_text_credits: int = 2
 
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
@@ -189,7 +225,12 @@ class CometCatalog:
                 for raw in raw_items:
                     if not isinstance(raw, dict) or (raw.get("hidden") and not self.include_hidden):
                         continue
-                    item = _normalize(raw)
+                    item = _normalize(
+                        raw,
+                        web_text_models=frozenset(self.web_text_models),
+                        api_key_configured=self.api_key_configured,
+                        web_text_credits=self.web_text_credits,
+                    )
                     if item is None:
                         continue
                     if allowlist and item["provider_model"] not in allowlist:
@@ -231,6 +272,8 @@ class CometCatalog:
             "url": self.url,
             "items": len(items),
             "remote_total": self._remote_total,
+            "web_ready": sum(1 for item in items if item.get("status") == "ready"),
+            "web_pending": sum(1 for item in items if item.get("status") == "not_configured"),
             "last_synced_at": self._cached_at_wall or None,
             "error": self._last_error,
         }

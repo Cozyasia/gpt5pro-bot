@@ -68,3 +68,54 @@ def test_comet_catalog_uses_cache_when_refresh_fails(monkeypatch):
     assert first == second
     catalog.ttl_s = 900
     assert catalog.metadata()["error"] == "temporary outage"
+
+
+def test_allowlisted_openai_text_model_is_published_as_a_ready_web_room(monkeypatch):
+    monkeypatch.setattr("app.services.comet_catalog.httpx.get", lambda *args, **kwargs: _Response())
+    catalog = CometCatalog(
+        enabled=True,
+        web_text_models=("kling-4.0",),
+        api_key_configured=True,
+        web_text_credits=3,
+    )
+
+    models = catalog.list_public_models()
+
+    # Kling is a video record and must not be accidentally exposed by the text
+    # room allowlist, even when an operator makes a configuration mistake.
+    assert models[0]["status"] == "catalog"
+    assert models[0]["web_enabled"] is False
+
+
+def test_allowlisted_text_model_uses_openai_chat_endpoint(monkeypatch):
+    class _TextResponse(_Response):
+        def json(self):
+            return {
+                "total": 1,
+                "data": [
+                    {
+                        "id": "claude-sonnet-5-5",
+                        "name": "Claude Sonnet 5.5",
+                        "provider": "Anthropic",
+                        "model_type": "text",
+                        "features": ["text-to-text"],
+                        "endpoints": {"openai-chat": {"path": "/v1/chat/completions"}},
+                    }
+                ],
+            }
+
+    monkeypatch.setattr("app.services.comet_catalog.httpx.get", lambda *args, **kwargs: _TextResponse())
+    catalog = CometCatalog(
+        enabled=True,
+        web_text_models=("claude-sonnet-5-5",),
+        api_key_configured=True,
+        web_text_credits=3,
+    )
+
+    model = catalog.list_public_models()[0]
+
+    assert model["status"] == "ready"
+    assert model["web_enabled"] is True
+    assert model["room_status"] == "ready"
+    assert model["delivery"] == "web"
+    assert model["credits"] == 3

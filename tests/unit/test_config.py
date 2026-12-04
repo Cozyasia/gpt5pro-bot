@@ -10,6 +10,8 @@ def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
     monkeypatch.setenv("COMET_CATALOG_TTL_S", "300")
     monkeypatch.setenv("COMET_CATALOG_MAX_ITEMS", "350")
     monkeypatch.setenv("COMET_CATALOG_ALLOWLIST", "kling-4.0, seedance-2-5")
+    monkeypatch.setenv("COMET_WEB_TEXT_MODELS", "claude-sonnet-5-5, gemini-3.8-flash")
+    monkeypatch.setenv("COMET_WEB_TEXT_CREDITS", "3")
 
     config = RuntimeConfig.from_env()
 
@@ -21,6 +23,8 @@ def test_runtime_config_parses_shared_web_and_provider_settings(monkeypatch):
     assert config.comet_catalog_ttl_s == 300
     assert config.comet_catalog_max_items == 350
     assert config.comet_catalog_allowlist == ("kling-4.0", "seedance-2-5")
+    assert config.comet_web_text_models == ("claude-sonnet-5-5", "gemini-3.8-flash")
+    assert config.comet_web_text_credits == 3
 
 
 def test_invalid_flag_and_number_use_safe_defaults(monkeypatch):

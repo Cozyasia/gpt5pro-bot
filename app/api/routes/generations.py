@@ -33,14 +33,21 @@ def get_provider(http_request: Request, kind: str, payload: dict | None = None):
     payload = payload or {}
     model_id = str(payload.get("model_id") or "").strip()
     model = get_model_definition(model_id) if model_id else default_model_for_kind(kind)
+    if model is None and model_id:
+        model = http_request.app.state.comet_catalog.get_public_model(model_id)
     if model_id and model is None:
         raise HTTPException(status_code=400, detail=f"Unknown model: {model_id}")
     if model is not None:
-        if model.kind != kind:
+        model_kind = model.kind if hasattr(model, "kind") else str(model.get("kind") or "")
+        if model_kind != kind:
             raise HTTPException(status_code=409, detail="Selected model does not match generation kind")
-        if not model.web_enabled:
+        model_web_enabled = model.web_enabled if hasattr(model, "web_enabled") else bool(model.get("web_enabled"))
+        if not model_web_enabled:
             raise HTTPException(status_code=409, detail="This model is currently available through Telegram; Web integration is in progress")
-        provider_kind = model.provider_kind
+        if isinstance(model, dict) and model.get("source") == "comet":
+            provider_kind = f"comet_{kind}"
+        else:
+            provider_kind = model.provider_kind
     else:
         provider_kind = kind
     provider = http_request.app.state.providers.get(provider_kind)
