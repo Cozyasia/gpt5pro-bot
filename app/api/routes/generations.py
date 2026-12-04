@@ -1,9 +1,12 @@
+import os
+from pathlib import Path
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
-from app.models import Asset, TaskState, User
+from app.models import Asset, GenerationTask, TaskState, User
 from app.providers.base import ProviderRequest
 from app.services.tasks import TaskService
 from app.services.credits import CreditService, InsufficientCredits
@@ -47,6 +50,32 @@ def validate_assets(db: Database, user: User, payload: dict) -> None:
                 raise HTTPException(status_code=404, detail="Asset not found")
             if not asset.uploaded_at or not asset.storage_path:
                 raise HTTPException(status_code=409, detail=f"Asset {asset_id} is not uploaded")
+
+
+def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
+    """Resolve the uploaded reference on the server; never trust a client filesystem path."""
+    asset_id = str(payload.get("reference_asset_id") or "").strip()
+    if not asset_id:
+        asset_ids = payload.get("asset_ids") or []
+        asset_id = str(asset_ids[0]).strip() if asset_ids else ""
+    with db.session() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+            raise HTTPException(status_code=409, detail="Uploaded selfie reference is required")
+        resolved = dict(payload)
+        resolved["reference_asset_id"] = asset.id
+        resolved["reference_path"] = asset.storage_path
+        resolved["mime_type"] = asset.mime_type
+        resolved["output_path"] = str(
+            Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(user.id) / f"{task_id}.png"
+        )
+        return resolved
+
+
+def public_task_result(task: GenerationTask) -> object:
+    if task.kind == "selfie" and task.state is TaskState.COMPLETED:
+        return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
+    return task.result
 
 
 @router.post("/generations/estimate")
@@ -107,6 +136,13 @@ def confirm_generation(
     is_new = task.state is TaskState.DRAFT
     if not is_new:
         return {"id": task.id, "state": task.state.value, "kind": task.kind}
+    if payload.kind == "selfie":
+        task_payload = prepare_selfie_payload(db, user, payload.payload, task.id)
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
     try:
         CreditService(db).reserve(user.id, task.id, estimate.credits)
     except InsufficientCredits as exc:
@@ -127,7 +163,7 @@ def confirm_generation(
 @router.get("/tasks")
 def list_tasks(user: User = Depends(get_current_user), db: Database = Depends(get_database)):
     return [
-        {"id": task.id, "kind": task.kind, "state": task.state.value, "result": task.result, "error": task.error}
+        {"id": task.id, "kind": task.kind, "state": task.state.value, "result": public_task_result(task), "error": task.error}
         for task in TaskService(db).list_tasks(user.id)
     ]
 
@@ -145,7 +181,7 @@ def get_task(
     return {
         "id": task.id,
         "state": task.state.value,
-        "result": task.result,
+        "result": public_task_result(task),
         "provider": task.provider,
         "error": task.error,
     }
