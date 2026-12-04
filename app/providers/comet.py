@@ -172,6 +172,18 @@ class CometImageClient(Protocol):
         output_format: str = "png",
     ) -> dict[str, Any]: ...
 
+    def edit(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        image_path: str,
+        mime_type: str,
+        size: str = "1024x1024",
+        quality: str = "low",
+        output_format: str = "png",
+    ) -> dict[str, Any]: ...
+
 
 def _image_result(payload: Any, *, output_format: str = "png") -> dict[str, Any]:
     """Normalize Comet's OpenAI-compatible image response to a Web result."""
@@ -252,6 +264,60 @@ class CometOpenAIImageClient:
         result["output_format"] = output_format
         return result
 
+    def edit(
+        self,
+        *,
+        model: str,
+        prompt: str,
+        image_path: str,
+        mime_type: str,
+        size: str = "1024x1024",
+        quality: str = "low",
+        output_format: str = "png",
+    ) -> dict[str, Any]:
+        if not self.available:
+            raise RuntimeError("Comet provider is not configured")
+        clean_prompt = prompt.strip()
+        if not clean_prompt:
+            raise ValueError("Image edit prompt is required")
+        try:
+            with open(image_path, "rb") as image_handle:
+                files = {"image": ("reference", image_handle, mime_type)}
+                data = {
+                    "model": model,
+                    "prompt": clean_prompt,
+                    "n": "1",
+                    "size": size,
+                    "quality": quality,
+                    "output_format": output_format,
+                }
+                response = httpx.post(
+                    f"{self.base_url}/v1/images/edits",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Accept": "application/json",
+                    },
+                    data=data,
+                    files=files,
+                    timeout=self.timeout_s,
+                    follow_redirects=True,
+                    trust_env=False,
+                )
+            response.raise_for_status()
+            payload = response.json()
+        except FileNotFoundError as exc:
+            raise RuntimeError("Uploaded reference image is unavailable") from exc
+        except httpx.HTTPStatusError as exc:
+            detail = exc.response.text[:400].replace("\n", " ")
+            raise RuntimeError(f"Comet image edit failed ({exc.response.status_code}): {detail}") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise RuntimeError(f"Comet image edit failed: {exc}") from exc
+        result = _image_result(payload, output_format=output_format)
+        result["model"] = model
+        result["output_format"] = output_format
+        result["operation"] = "edit"
+        return result
+
 
 class CometImageProvider:
     """Model-aware image room for the verified Comet generations route."""
@@ -260,11 +326,13 @@ class CometImageProvider:
         self,
         client: CometImageClient,
         model_allowlist: tuple[str, ...] = (),
+        edit_model_allowlist: tuple[str, ...] = (),
         credits: int = 12,
         provider_name: str = "comet-images",
     ):
         self.client = client
         self.model_allowlist = frozenset(item.strip() for item in model_allowlist if item.strip())
+        self.edit_model_allowlist = frozenset(item.strip() for item in edit_model_allowlist if item.strip())
         self.credits = max(1, int(credits))
         self.provider_name = provider_name
 
@@ -294,14 +362,33 @@ class CometImageProvider:
         size = str(request.payload.get("size") or "1024x1024").strip()
         quality = str(request.payload.get("quality") or "low").strip()
         output_format = str(request.payload.get("output_format") or "png").strip()
-        output = self.client.generate(
-            model=provider_model,
-            prompt=prompt,
-            size=size,
-            quality=quality,
-            output_format=output_format,
-        )
+        reference_path = str(request.payload.get("reference_path") or "").strip()
+        if reference_path:
+            if provider_model not in self.edit_model_allowlist:
+                raise ValueError("This Comet image model does not support Web reference editing")
+            output = self.client.edit(
+                model=provider_model,
+                prompt=prompt,
+                image_path=reference_path,
+                mime_type=str(request.payload.get("mime_type") or "image/png"),
+                size=size,
+                quality=quality,
+                output_format=output_format,
+            )
+        else:
+            output = self.client.generate(
+                model=provider_model,
+                prompt=prompt,
+                size=size,
+                quality=quality,
+                output_format=output_format,
+            )
         return ProviderResult(
             output,
-            {"kind": "image", "model": provider_model, "provider": self.provider_name},
+            {
+                "kind": "image",
+                "model": provider_model,
+                "provider": self.provider_name,
+                "operation": "edit" if reference_path else "generate",
+            },
         )
