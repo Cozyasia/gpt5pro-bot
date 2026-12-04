@@ -14,7 +14,12 @@ from app.services.auth import (
 )
 from app.api.routes import billing, catalog, chat, generations, medical, projects, scenarios, selfie
 from app.providers.images import ImageProvider
-from app.providers.comet import CometOpenAITextClient, CometTextProvider
+from app.providers.comet import (
+    CometImageProvider,
+    CometOpenAIImageClient,
+    CometOpenAITextClient,
+    CometTextProvider,
+)
 from app.providers.selfie import SelfieProvider
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
@@ -89,6 +94,8 @@ def create_app(
         web_text_models=settings.comet_web_text_models,
         api_key_configured=bool(settings.comet_api_key),
         web_text_credits=settings.comet_web_text_credits,
+        web_image_models=settings.comet_web_image_models,
+        web_image_credits=settings.comet_web_image_credits,
     )
     app.state.run_tasks = run_tasks
     app.state.storage_dir = settings.data_dir
@@ -105,14 +112,17 @@ def create_app(
     def health(request: Request) -> dict[str, str]:
         selfie_provider = app.state.providers.get("selfie")
         comet_text_provider = app.state.providers.get("comet_text")
+        comet_image_provider = app.state.providers.get("comet_image")
         selfie_status = "ready" if selfie_provider and selfie_provider.available else "not_configured"
         comet_text_status = "ready" if comet_text_provider and comet_text_provider.available else "not_configured"
+        comet_image_status = "ready" if comet_image_provider and comet_image_provider.available else "not_configured"
         return {
             "status": "ok",
             "version": version,
             "request_id": request.state.request_id,
             "selfie_status": selfie_status,
             "comet_text_status": comet_text_status,
+            "comet_image_status": comet_image_status,
         }
 
     @app.post("/api/v1/auth/telegram")
@@ -157,6 +167,15 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         model_allowlist=settings.comet_web_text_models,
         credits=settings.comet_web_text_credits,
     )
+    comet_image_provider = CometImageProvider(
+        CometOpenAIImageClient(
+            settings.comet_api_key,
+            settings.comet_base_url,
+            settings.comet_timeout_s,
+        ),
+        model_allowlist=settings.comet_web_image_models,
+        credits=settings.comet_web_image_credits,
+    )
     if not api_key:
         return {
             "text": TextProvider(_UnavailableTextClient()),
@@ -164,6 +183,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             "medical_image": VisionProvider(_UnavailableVisionClient()),
             "selfie": selfie_provider,
             "comet_text": comet_text_provider,
+            "comet_image": comet_image_provider,
         }
     from openai import OpenAI
     from app.providers.openai import OpenAIImageClient, OpenAITextClient, OpenAIVisionClient
@@ -175,4 +195,5 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "medical_image": VisionProvider(OpenAIVisionClient(client, settings.openai_vision_model)),
         "selfie": selfie_provider,
         "comet_text": comet_text_provider,
+        "comet_image": comet_image_provider,
     }
