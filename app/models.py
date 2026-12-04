@@ -122,6 +122,39 @@ class ChatMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class MedicalProfile(Base):
+    """User-owned medical-card fields used as context for the medical workspace."""
+
+    __tablename__ = "medical_profiles"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class MedicalRecord(Base):
+    """A saved, user-owned medical summary in the archive."""
+
+    __tablename__ = "medical_records"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id"), nullable=True, index=True
+    )
+    source_asset_id: Mapped[str | None] = mapped_column(
+        ForeignKey("assets.id"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(200))
+    record_type: Mapped[str] = mapped_column(String(60), default="Разбор")
+    summary: Mapped[str] = mapped_column(String(50_000))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CreditLedgerEntry(Base):
     __tablename__ = "credit_ledger"
     __table_args__ = (UniqueConstraint("reference_key", name="uq_ledger_reference"),)
