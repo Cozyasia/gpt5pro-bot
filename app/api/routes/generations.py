@@ -11,6 +11,7 @@ from app.providers.base import ProviderRequest
 from app.services.tasks import TaskService
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
+from app.services.model_catalog import default_model_for_kind, get_model_definition
 from app.workers.tasks import run_generation_task
 
 
@@ -28,8 +29,21 @@ class GenerationConfirm(GenerationRequest):
     estimate_token: str = Field(min_length=1)
 
 
-def get_provider(http_request: Request, kind: str):
-    provider = http_request.app.state.providers.get(kind)
+def get_provider(http_request: Request, kind: str, payload: dict | None = None):
+    payload = payload or {}
+    model_id = str(payload.get("model_id") or "").strip()
+    model = get_model_definition(model_id) if model_id else default_model_for_kind(kind)
+    if model_id and model is None:
+        raise HTTPException(status_code=400, detail=f"Unknown model: {model_id}")
+    if model is not None:
+        if model.kind != kind:
+            raise HTTPException(status_code=409, detail="Selected model does not match generation kind")
+        if not model.web_enabled:
+            raise HTTPException(status_code=409, detail="This model is currently available through Telegram; Web integration is in progress")
+        provider_kind = model.provider_kind
+    else:
+        provider_kind = kind
+    provider = http_request.app.state.providers.get(provider_kind)
     if provider is None:
         raise HTTPException(status_code=400, detail=f"Unsupported generation kind: {kind}")
     return provider
@@ -86,7 +100,7 @@ def estimate_generation(
     db: Database = Depends(get_database),
 ):
     validate_assets(db, user, payload.payload)
-    provider = get_provider(http_request, payload.kind)
+    provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
@@ -109,7 +123,7 @@ def confirm_generation(
     user: User = Depends(get_current_user),
     db: Database = Depends(get_database),
 ):
-    provider = get_provider(http_request, payload.kind)
+    provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
     validate_assets(db, user, payload.payload)
@@ -201,7 +215,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    provider = get_provider(http_request, task.kind)
+    provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
