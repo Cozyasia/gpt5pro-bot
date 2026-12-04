@@ -12,8 +12,9 @@ from app.services.auth import (
     upsert_telegram_user,
     verify_telegram_init_data,
 )
-from app.api.routes import billing, chat, generations, medical, projects
+from app.api.routes import billing, chat, generations, medical, projects, selfie
 from app.providers.images import ImageProvider
+from app.providers.selfie import SelfieProvider
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
 
@@ -103,6 +104,7 @@ def create_app(
     app.include_router(projects.router)
     app.include_router(chat.router)
     app.include_router(medical.router)
+    app.include_router(selfie.router)
     app.include_router(generations.router)
     app.include_router(billing.router)
 
@@ -111,11 +113,13 @@ def create_app(
 
 def _build_providers() -> dict:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    selfie_provider = SelfieProvider.from_env()
     if not api_key:
         return {
             "text": TextProvider(_UnavailableTextClient()),
             "image": ImageProvider(_UnavailableImageClient()),
             "medical_image": VisionProvider(_UnavailableVisionClient()),
+            "selfie": selfie_provider,
         }
     from openai import OpenAI
     from app.providers.openai import OpenAIImageClient, OpenAITextClient, OpenAIVisionClient
@@ -125,4 +129,5 @@ def _build_providers() -> dict:
         "text": TextProvider(OpenAITextClient(client, os.getenv("OPENAI_MODEL", "gpt-4o-mini")), provider_name="openai-text"),
         "image": ImageProvider(OpenAIImageClient(client, os.getenv("OPENAI_IMAGE_MODEL", "gpt-image-1")), provider_name="openai-images"),
         "medical_image": VisionProvider(OpenAIVisionClient(client, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))),
+        "selfie": selfie_provider,
     }
