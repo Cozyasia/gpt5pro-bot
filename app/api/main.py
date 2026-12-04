@@ -12,7 +12,7 @@ from app.services.auth import (
     upsert_telegram_user,
     verify_telegram_init_data,
 )
-from app.api.routes import billing, chat, generations, medical, projects, selfie
+from app.api.routes import billing, catalog, chat, generations, medical, projects, selfie
 from app.providers.images import ImageProvider
 from app.providers.selfie import SelfieProvider
 from app.providers.text import TextProvider
@@ -110,6 +110,7 @@ def create_app(
 
     app.include_router(projects.router)
     app.include_router(chat.router)
+    app.include_router(catalog.router)
     app.include_router(medical.router)
     app.include_router(selfie.router)
     app.include_router(generations.router)
@@ -138,4 +139,3 @@ def _build_providers() -> dict:
         "medical_image": VisionProvider(OpenAIVisionClient(client, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))),
         "selfie": selfie_provider,
     }
-
