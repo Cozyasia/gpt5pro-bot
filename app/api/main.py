@@ -82,7 +82,14 @@ def create_app(
 
     @app.get("/api/v1/health")
     def health(request: Request) -> dict[str, str]:
-        return {"status": "ok", "version": version, "request_id": request.state.request_id}
+        selfie_provider = app.state.providers.get("selfie")
+        selfie_status = "ready" if selfie_provider and selfie_provider.available else "not_configured"
+        return {
+            "status": "ok",
+            "version": version,
+            "request_id": request.state.request_id,
+            "selfie_status": selfie_status,
+        }
 
     @app.post("/api/v1/auth/telegram")
     def telegram_login(request: TelegramLoginRequest) -> dict:
@@ -131,3 +138,4 @@ def _build_providers() -> dict:
         "medical_image": VisionProvider(OpenAIVisionClient(client, os.getenv("OPENAI_VISION_MODEL", "gpt-4o-mini"))),
         "selfie": selfie_provider,
     }
+
