@@ -30,7 +30,10 @@ python-pptx==1.0.2
 reportlab==4.2.5
 
 # NEYRONIX web/API MVP
-fastapi>=0.115.0
+# Pin the Web API framework below the native telemetry release until the
+# hosting runtime's OpenTelemetry logger provider is upgraded together with it.
+fastapi==0.141.1
+starlette==1.6.0
 uvicorn[standard]>=0.32.0
 SQLAlchemy>=2.0.36
 psycopg[binary]>=3.2.3
