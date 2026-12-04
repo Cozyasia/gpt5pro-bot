@@ -1,6 +1,42 @@
 export type Project = { id: string; name: string };
 export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null };
 export type Login = { access_token: string; expires_at: number; user: { id: number; telegram_user_id: number } };
+export type MedicalProfile = {
+  full_name: string;
+  birth_date: string;
+  blood_type: string;
+  allergies: string;
+  chronic_conditions: string;
+  medications: string;
+  notes: string;
+};
+export type MedicalConversation = {
+  id: string;
+  title: string;
+  created_at: string | null;
+  last_message?: string | null;
+};
+export type MedicalRecord = {
+  id: string;
+  title: string;
+  record_type: string;
+  summary: string;
+  source_asset_id?: string | null;
+  created_at: string | null;
+};
+export type MedicalMessage = {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  created_at?: string | null;
+};
+export type MedicalOverview = {
+  project_id: string;
+  profile: { data: MedicalProfile; updated_at: string | null };
+  conversations: MedicalConversation[];
+  records: MedicalRecord[];
+  disclaimer: string;
+};
 
 export type ApiClient = {
   getBalance: () => Promise<{ credits: number }>;
@@ -9,6 +45,20 @@ export type ApiClient = {
   getTasks: () => Promise<Task[]>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
+  getMedicalOverview: () => Promise<MedicalOverview>;
+  updateMedicalProfile: (profile: MedicalProfile) => Promise<{ data: MedicalProfile; updated_at: string | null }>;
+  createMedicalConversation: (title?: string) => Promise<MedicalConversation>;
+  getMedicalMessages: (conversationId: string) => Promise<MedicalMessage[]>;
+  sendMedicalMessage: (conversationId: string, content: string, saveToArchive: boolean) => Promise<{
+    assistant_message: MedicalMessage;
+    record?: MedicalRecord | null;
+  }>;
+  createAsset: (projectId: string, file: File) => Promise<{ id: string; filename: string; upload_url: string }>;
+  uploadAsset: (assetId: string, file: File) => Promise<{ id: string; status: string; size_bytes: number }>;
+  analyzeMedicalAsset: (request: Record<string, unknown>) => Promise<{
+    assistant_message: MedicalMessage;
+    record?: MedicalRecord | null;
+  }>;
 };
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '';
@@ -16,11 +66,18 @@ const TOKEN_KEY = 'neyronix_access_token';
 
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   const token = window.localStorage.getItem(TOKEN_KEY);
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  if (token) headers.set('Authorization', `Bearer ${token}`);
   const response = await fetch(path, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init?.headers ?? {}) },
+    headers,
   });
-  if (!response.ok) throw new Error(`API request failed: ${response.status}`);
+  if (!response.ok) {
+    let detail = '';
+    try { detail = (await response.json()).detail ?? ''; } catch { /* non-JSON error */ }
+    throw new Error(detail || `API request failed: ${response.status}`);
+  }
   return response.json() as Promise<T>;
 };
 
@@ -35,6 +92,33 @@ export const apiClient: ApiClient = {
   },
   estimate: (kind, payload) => request(`${API_BASE}/api/v1/generations/estimate`, { method: 'POST', body: JSON.stringify({ kind, payload }) }),
   confirm: (payload) => request(`${API_BASE}/api/v1/generations/confirm`, { method: 'POST', body: JSON.stringify(payload) }),
+  getMedicalOverview: () => request<MedicalOverview>(`${API_BASE}/api/v1/medical/overview`),
+  updateMedicalProfile: (profile) => request(`${API_BASE}/api/v1/medical/profile`, { method: 'PUT', body: JSON.stringify(profile) }),
+  createMedicalConversation: (title = 'Новая медицинская беседа') => request(`${API_BASE}/api/v1/medical/conversations`, { method: 'POST', body: JSON.stringify({ title }) }),
+  getMedicalMessages: (conversationId) => request(`${API_BASE}/api/v1/medical/conversations/${conversationId}/messages`),
+  sendMedicalMessage: (conversationId, content, saveToArchive) => request(`${API_BASE}/api/v1/medical/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content, save_to_archive: saveToArchive, idempotency_key: `medical-web-${crypto.randomUUID()}` }),
+  }),
+  createAsset: async (projectId, file) => request(`${API_BASE}/api/v1/projects/${projectId}/assets`, {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, mime_type: file.type || 'application/octet-stream', size_bytes: file.size }),
+  }),
+  uploadAsset: (assetId, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request(`${API_BASE}/api/v1/assets/${assetId}/upload`, { method: 'POST', body: form });
+  },
+  analyzeMedicalAsset: (payload) => request(`${API_BASE}/api/v1/medical/analyze`, { method: 'POST', body: JSON.stringify(payload) }),
 };
 
 export const clearSession = () => window.localStorage.removeItem(TOKEN_KEY);
+export const hasSession = () => Boolean(window.localStorage.getItem(TOKEN_KEY));
+
+export const getTelegramHandoff = () => {
+  const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+  const params = new URLSearchParams(raw);
+  const initData = params.get('tg_init_data');
+  if (initData) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  return initData;
+};
