@@ -1,5 +1,5 @@
 from app.providers.base import ProviderRequest
-from app.providers.comet import CometTextProvider
+from app.providers.comet import CometImageProvider, CometTextProvider, _image_result
 
 
 class _FakeClient:
@@ -34,3 +34,38 @@ def test_comet_text_provider_rejects_non_allowlisted_model():
         assert "not enabled" in str(exc)
     else:
         raise AssertionError("non-allowlisted model must be rejected")
+
+
+class _FakeImageClient:
+    available = True
+
+    def __init__(self):
+        self.calls = []
+
+    def generate(self, *, model, prompt, size="1024x1024", quality="low", output_format="png"):
+        self.calls.append({"model": model, "prompt": prompt, "size": size, "quality": quality, "output_format": output_format})
+        return {"image_url": "data:image/png;base64,ZmFrZQ==", "model": model}
+
+
+def test_comet_image_provider_routes_allowlisted_models_and_returns_media():
+    client = _FakeImageClient()
+    provider = CometImageProvider(client, ("gpt-image-2.6-sunburst",), credits=12)
+    request = ProviderRequest(
+        "image",
+        {"model_id": "comet:gpt-image-2.6-sunburst", "prompt": "a turquoise NEYRONIX robot"},
+    )
+
+    assert provider.available is True
+    assert provider.estimate_cost(request).credits == 12
+    result = provider.create(request)
+
+    assert result.output["image_url"].startswith("data:image/png;base64,")
+    assert client.calls[0]["model"] == "gpt-image-2.6-sunburst"
+
+
+def test_comet_image_response_accepts_base64_and_remote_url():
+    encoded = _image_result({"data": [{"b64_json": "YWJj"}]}, output_format="jpeg")
+    remote = _image_result({"data": [{"url": "https://cdn.example/image.png"}]})
+
+    assert encoded["image_url"] == "data:image/jpeg;base64,YWJj"
+    assert remote["image_url"] == "https://cdn.example/image.png"
