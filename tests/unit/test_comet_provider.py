@@ -1,5 +1,5 @@
 from app.providers.base import ProviderRequest
-from app.providers.comet import CometImageProvider, CometTextProvider, _image_result
+from app.providers.comet import CometImageProvider, CometTextProvider, CometVideoProvider, _image_result
 
 
 class _FakeClient:
@@ -97,3 +97,51 @@ def test_comet_image_provider_routes_reference_images_to_edit_allowlist():
 
     assert result.output["operation"] == "edit"
     assert client.calls[0]["operation"] == "edit"
+
+
+class _FakeVideoClient:
+    available = True
+
+    def __init__(self):
+        self.calls = []
+
+    def generate(self, *, model, prompt, input_reference_path=None, mime_type="image/png", seconds=5, size="1280x720", output_path=None):
+        self.calls.append({
+            "model": model,
+            "prompt": prompt,
+            "input_reference_path": input_reference_path,
+            "mime_type": mime_type,
+            "seconds": seconds,
+            "size": size,
+            "output_path": output_path,
+        })
+        return {"video_url": "https://cdn.example/video.mp4", "model": model}
+
+
+def test_comet_video_provider_routes_text_and_reference_video_requests():
+    client = _FakeVideoClient()
+    provider = CometVideoProvider(client, ("seedance-2-5",), credits=45, enabled=True)
+
+    assert provider.available is True
+    estimate = provider.estimate_cost(ProviderRequest("video", {"model_id": "comet:seedance-2-5"}))
+    assert estimate.credits == 45
+    result = provider.create(
+        ProviderRequest(
+            "video",
+            {
+                "model_id": "comet:seedance-2-5",
+                "prompt": "slow camera push-in",
+                "reference_path": "/tmp/reference.png",
+                "mime_type": "image/png",
+                "seconds": 5,
+                "size": "720x1280",
+                "output_path": "/tmp/result.mp4",
+            },
+        )
+    )
+
+    assert result.output["video_url"].endswith(".mp4")
+    assert result.metadata["operation"] == "image-to-video"
+    assert client.calls[0]["model"] == "seedance-2-5"
+    assert client.calls[0]["seconds"] == 5
+    assert client.calls[0]["size"] == "720x1280"
