@@ -21,6 +21,11 @@ class ModelDefinition:
     telegram_enabled: bool
     provider_model: str | None = None
     warning: str | None = None
+    # Product workflows keep an internal routing definition but are rendered
+    # in the separate scenario catalog instead of the model catalog.
+    catalog_visible: bool = True
+    source: str = "native"
+    room_status: str = "ready"
 
     def public(self, providers: dict[str, Any]) -> dict[str, Any]:
         provider = providers.get(self.provider_kind)
@@ -65,6 +70,8 @@ class ModelDefinition:
             "delivery": delivery,
             "provider_model": self.provider_model,
             "warning": self.warning,
+            "source": self.source,
+            "room_status": self.room_status,
         }
 
 
@@ -119,6 +126,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="gemini-2.5-flash-image",
         warning="Это художественная сцена, а не доказательство реальной встречи или рекламной поддержки.",
+        catalog_visible=False,
     ),
     ModelDefinition(
         id="ai-medicine",
@@ -135,6 +143,7 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         web_enabled=True,
         telegram_enabled=True,
         warning="AI не заменяет врача и не ставит диагноз.",
+        catalog_visible=False,
     ),
     ModelDefinition(
         id="runway-image-video",
@@ -152,6 +161,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="gen3a_turbo",
         warning="Web-режим подключается отдельным видео-конвейером; текущий проверенный сценарий остаётся в Telegram.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="kling-video",
@@ -169,6 +180,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="kling-v1-6",
         warning="Web-режим подключается после отдельной проверки асинхронного видео-пула и стоимости.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="sora-2-video",
@@ -186,6 +199,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="sora-2",
         warning="Текущий подтверждённый режим в Telegram ограничивает image-to-video для фото с людьми.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="seedance-video",
@@ -203,6 +218,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="seedance-2.5",
         warning="Web-конвейер будет включён после проверки асинхронного API и лимитов.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="veo-video",
@@ -220,6 +237,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="veo3.1",
         warning="Модель заведена в единый реестр; Web-запуск появится после отдельного адаптера.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="heygen-video",
@@ -237,6 +256,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="heygen",
         warning="Web-выполнение требует отдельного безопасного конвейера загрузки и выдачи MP4.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="suno-music",
@@ -254,6 +275,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=True,
         provider_model="suno",
         warning="В WebApp пока доступна карточка модели и переход в Telegram-сценарий.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="luma-video",
@@ -271,6 +294,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         telegram_enabled=False,
         provider_model="ray-2",
         warning="Временно не активна: не показываем как доступную генерацию до подтверждения оплаты и API.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="midjourney-workflow",
@@ -287,6 +312,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         web_enabled=False,
         telegram_enabled=True,
         warning="В текущем боте это workflow-помощник; самостоятельный Web API-адаптер ещё не включён.",
+        catalog_visible=False,
+        room_status="planned",
     ),
     ModelDefinition(
         id="speech-studio",
@@ -303,6 +330,8 @@ MODEL_DEFINITIONS: tuple[ModelDefinition, ...] = (
         web_enabled=False,
         telegram_enabled=True,
         warning="Web audio workspace будет подключён после выделения общего STT/TTS-адаптера.",
+        catalog_visible=False,
+        room_status="planned",
     ),
 )
 
@@ -324,17 +353,22 @@ def list_public_models(
     *,
     category: str | None = None,
     query: str | None = None,
+    comet_catalog: Any | None = None,
 ) -> list[dict[str, Any]]:
     normalized_category = (category or "").strip().lower()
     normalized_query = (query or "").strip().lower()
     result: list[dict[str, Any]] = []
     for item in MODEL_DEFINITIONS:
+        if not item.catalog_visible:
+            continue
         haystack = " ".join((item.id, item.name, item.vendor, item.description, *item.tags)).lower()
         if normalized_category and item.category != normalized_category:
             continue
         if normalized_query and normalized_query not in haystack:
             continue
         result.append(item.public(providers))
+    if comet_catalog is not None:
+        result.extend(comet_catalog.list_public_models(category=normalized_category, query=normalized_query))
     return result
 
 

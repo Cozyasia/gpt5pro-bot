@@ -163,4 +163,3 @@ export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
     </section>
   );
 }
-

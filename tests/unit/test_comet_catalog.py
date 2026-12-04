@@ -1,0 +1,70 @@
+import httpx
+
+from app.services.comet_catalog import CometCatalog
+
+
+class _Response:
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {
+            "total": 2,
+            "data": [
+                {
+                    "id": "kling-4.0",
+                    "name": "Kling Video 4.0",
+                    "provider": "Kling",
+                    "model_type": "video",
+                    "features": ["text-to-video", "image-to-video"],
+                    "pricing": {"currency": "USD", "input": 1, "secret": "never expose"},
+                },
+                {
+                    "id": "hidden-model",
+                    "name": "Hidden",
+                    "provider": "Comet",
+                    "model_type": "text",
+                    "hidden": True,
+                },
+            ],
+        }
+
+
+class _FailureResponse:
+    def raise_for_status(self):
+        raise httpx.RequestError("temporary outage", request=httpx.Request("GET", "https://example.com"))
+
+
+def test_comet_catalog_normalizes_public_models(monkeypatch):
+    monkeypatch.setattr("app.services.comet_catalog.httpx.get", lambda *args, **kwargs: _Response())
+    catalog = CometCatalog(enabled=True, ttl_s=900)
+
+    models = catalog.list_public_models()
+
+    assert [model["id"] for model in models] == ["comet:kling-4.0"]
+    assert models[0]["status"] == "catalog"
+    assert models[0]["room_status"] == "catalog"
+    assert models[0]["provider_model"] == "kling-4.0"
+    assert models[0]["comet_features"] == ["text-to-video", "image-to-video"]
+    assert models[0]["pricing"] == {"currency": "USD", "input": 1}
+    assert catalog.metadata()["items"] == 1
+
+
+def test_comet_catalog_uses_cache_when_refresh_fails(monkeypatch):
+    responses = iter([_Response(), _FailureResponse()])
+    monkeypatch.setattr(
+        "app.services.comet_catalog.httpx.get",
+        lambda *args, **kwargs: next(responses),
+    )
+    def _urlopen_failure(*args, **kwargs):
+        raise OSError("temporary outage")
+
+    monkeypatch.setattr("app.services.comet_catalog.urllib.request.urlopen", _urlopen_failure)
+    catalog = CometCatalog(enabled=True, ttl_s=0)
+
+    first = catalog.list_public_models()
+    second = catalog.list_public_models()
+
+    assert first == second
+    catalog.ttl_s = 900
+    assert catalog.metadata()["error"] == "temporary outage"

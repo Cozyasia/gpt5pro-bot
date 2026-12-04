@@ -18,6 +18,11 @@ export type ModelDefinition = {
   warning?: string | null;
   channels?: string[];
   delivery?: 'web' | 'telegram' | 'web_and_telegram' | 'planned' | string;
+  source?: 'native' | 'comet' | string;
+  room_status?: 'ready' | 'planned' | 'catalog' | string;
+  pricing?: Record<string, unknown> | null;
+  comet_features?: string[];
+  comet_endpoints?: string[];
 };
 export type TelegramScenario = {
   id: string;
@@ -77,7 +82,7 @@ export type ApiClient = {
   createProject: (name: string) => Promise<Project>;
   loginWithTelegram: (initData: string) => Promise<Login>;
   getTasks: () => Promise<Task[]>;
-  getModels: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: ModelDefinition[] }>;
+  getModels: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: ModelDefinition[]; meta?: { comet?: Record<string, unknown> } }>;
   getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;

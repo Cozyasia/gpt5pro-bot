@@ -17,6 +17,7 @@ from app.providers.images import ImageProvider
 from app.providers.selfie import SelfieProvider
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
+from app.services.comet_catalog import CometCatalog
 
 
 class TelegramLoginRequest(BaseModel):
@@ -68,6 +69,14 @@ def create_app(
     app.state.token_secret = session_secret
     app.state.config = settings
     app.state.providers = _build_providers(settings)
+    app.state.comet_catalog = CometCatalog(
+        enabled=settings.comet_catalog_enabled,
+        url=settings.comet_catalog_url,
+        ttl_s=settings.comet_catalog_ttl_s,
+        max_items=settings.comet_catalog_max_items,
+        include_hidden=settings.comet_catalog_include_hidden,
+        allowlist=settings.comet_catalog_allowlist,
+    )
     app.state.run_tasks = run_tasks
     app.state.storage_dir = settings.data_dir
 

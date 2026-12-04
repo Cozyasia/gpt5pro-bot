@@ -65,6 +65,12 @@ class RuntimeConfig:
     comet_image_edit_model: str
     comet_video_enabled: bool
     comet_timeout_s: float
+    comet_catalog_enabled: bool
+    comet_catalog_url: str
+    comet_catalog_ttl_s: float
+    comet_catalog_max_items: int
+    comet_catalog_include_hidden: bool
+    comet_catalog_allowlist: tuple[str, ...]
     run_tasks: bool
     redis_url: str
     rq_queue_name: str
@@ -95,6 +101,12 @@ class RuntimeConfig:
             comet_image_edit_model=_env("COMET_IMAGE_EDIT_MODEL", "gemini-2.5-flash-image"),
             comet_video_enabled=env_bool("WEB_COMET_VIDEO_ENABLED", False),
             comet_timeout_s=env_float("COMET_TIMEOUT_S", 600.0),
+            comet_catalog_enabled=env_bool("COMET_CATALOG_ENABLED", False),
+            comet_catalog_url=_env("COMET_CATALOG_URL", "https://api.cometapi.com/api/models"),
+            comet_catalog_ttl_s=env_float("COMET_CATALOG_TTL_S", 900.0),
+            comet_catalog_max_items=env_int("COMET_CATALOG_MAX_ITEMS", 500),
+            comet_catalog_include_hidden=env_bool("COMET_CATALOG_INCLUDE_HIDDEN", False),
+            comet_catalog_allowlist=env_list("COMET_CATALOG_ALLOWLIST"),
             run_tasks=env_bool("RUN_TASKS", True),
             redis_url=_env("REDIS_URL"),
             rq_queue_name=_env("RQ_QUEUE_NAME", "neyronix"),

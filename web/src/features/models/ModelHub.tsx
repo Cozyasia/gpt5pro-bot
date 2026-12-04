@@ -4,15 +4,12 @@ import { apiClient, ModelDefinition, Task } from '../../api/client';
 type Props = { demo?: boolean; initialTasks?: Task[] };
 
 const fallbackModels: ModelDefinition[] = [
-  { id: 'gpt-chat', name: 'GPT / NEYRONIX Chat', vendor: 'OpenAI / Comet', category: 'text', kind: 'text', description: 'Тексты, документы, анализ и рабочие материалы.', input_types: ['text', 'document', 'image'], tags: ['чат', 'документы'], credits: 1, status: 'ready', web_enabled: true, telegram_enabled: true },
-  { id: 'openai-images', name: 'Images', vendor: 'OpenAI', category: 'image', kind: 'image', description: 'Генерация визуалов и рабочих материалов.', input_types: ['text', 'image'], tags: ['генерация', 'визуал'], credits: 10, status: 'ready', web_enabled: true, telegram_enabled: true },
-  { id: 'ai-selfie', name: 'Селфи со звездой', vendor: 'NEYRONIX Studio', category: 'image', kind: 'selfie', description: 'Постановочное AI-селфи с выбранной звездой или героем.', input_types: ['image', 'text'], tags: ['фото', 'премьера'], credits: 15, status: 'ready', web_enabled: true, telegram_enabled: true },
-  { id: 'ai-medicine', name: 'AI-Медицина', vendor: 'NEYRONIX Studio', category: 'specialized', kind: 'medical_image', description: 'Медкарта, анализы, выписки, МРТ и КТ.', input_types: ['text', 'image', 'document'], tags: ['медкарта', 'архив'], credits: 2, status: 'ready', web_enabled: true, telegram_enabled: true, warning: 'AI не заменяет врача.' },
-  { id: 'runway-image-video', name: 'Runway', vendor: 'Runway / Comet', category: 'video', kind: 'video', description: 'Оживление фото и image-to-video.', input_types: ['image', 'text'], tags: ['image→video', 'оживление'], credits: 30, status: 'telegram', web_enabled: false, telegram_enabled: true },
-  { id: 'kling-video', name: 'Kling', vendor: 'Kling / Comet', category: 'video', kind: 'video', description: 'Динамичные Reels и Shorts из текста или изображения.', input_types: ['text', 'image'], tags: ['text→video', 'Reels'], credits: 40, status: 'telegram', web_enabled: false, telegram_enabled: true },
-  { id: 'sora-2-video', name: 'Sora 2', vendor: 'OpenAI / Comet', category: 'video', kind: 'video', description: 'Короткие кинематографичные сцены по описанию.', input_types: ['text'], tags: ['text→video', 'сцены'], credits: 50, status: 'telegram', web_enabled: false, telegram_enabled: true },
-  { id: 'midjourney-workflow', name: 'Midjourney', vendor: 'NEYRONIX workflow', category: 'image', kind: 'image', description: 'Стилевые направления, референсы и промпты.', input_types: ['text', 'image'], tags: ['стили', 'референсы'], credits: null, status: 'telegram', web_enabled: false, telegram_enabled: true },
-  { id: 'speech-studio', name: 'STT / TTS', vendor: 'OpenAI / Deepgram', category: 'audio', kind: 'audio', description: 'Распознавание, диктовка и озвучка.', input_types: ['text', 'audio', 'video'], tags: ['голос', 'озвучка'], credits: 3, status: 'telegram', web_enabled: false, telegram_enabled: true },
+  { id: 'gpt-chat', name: 'GPT / NEYRONIX Chat', vendor: 'OpenAI / Comet', category: 'text', kind: 'text', description: 'Тексты, документы, анализ и рабочие материалы.', input_types: ['text', 'document', 'image'], tags: ['чат', 'документы'], credits: 1, status: 'ready', web_enabled: true, telegram_enabled: true, source: 'native', room_status: 'ready' },
+  { id: 'openai-images', name: 'Images', vendor: 'OpenAI', category: 'image', kind: 'image', description: 'Генерация визуалов и рабочих материалов.', input_types: ['text', 'image'], tags: ['генерация', 'визуал'], credits: 10, status: 'ready', web_enabled: true, telegram_enabled: true, source: 'native', room_status: 'ready' },
+  { id: 'comet:seedance-2-5', name: 'Seedance 2.5', vendor: 'Bytedance', category: 'video', kind: 'video', description: 'Видео по тексту или изображению через CometAPI.', input_types: ['text', 'image'], tags: ['Bytedance', 'text-to-video', 'image-to-video'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'seedance-2-5' },
+  { id: 'comet:kling-4.0', name: 'Kling Video 4.0', vendor: 'Kling', category: 'video', kind: 'video', description: 'Видео и редактирование сцен через CometAPI.', input_types: ['text', 'image', 'video'], tags: ['Kling', 'video'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'kling-4.0' },
+  { id: 'comet:gemini-nano-banana-2.1', name: 'Nano Banana 2.1', vendor: 'Google', category: 'image', kind: 'image', description: 'Генерация и редактирование изображений через CometAPI.', input_types: ['text', 'image'], tags: ['Google', 'image-editing'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'gemini-nano-banana-2.1' },
+  { id: 'comet:claude-sonnet-5-5', name: 'Claude Sonnet 5.5', vendor: 'Anthropic', category: 'text', kind: 'text', description: 'Текстовая модель Anthropic через CometAPI.', input_types: ['text', 'image', 'document'], tags: ['Anthropic', 'text'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'claude-sonnet-5-5' },
 ];
 
 const categoryLabels: Record<string, string> = { all: 'Все', text: 'Текст', image: 'Изображения', video: 'Видео', audio: 'Голос', specialized: 'Специализированные' };
@@ -20,6 +17,7 @@ const iconByCategory: Record<string, string> = { text: '✦', image: '◈', vide
 
 function statusLabel(model: ModelDefinition) {
   if (model.status === 'ready') return 'Доступно в Web';
+  if (model.status === 'catalog') return 'В каталоге Comet';
   if (model.status === 'telegram') return 'Модель в Telegram';
   if (model.status === 'not_configured') return 'Нужно настроить провайдера';
   return 'Следующий этап';
@@ -30,6 +28,7 @@ function deliveryLabel(model: ModelDefinition) {
   if (model.delivery === 'web') return 'WebApp';
   if (model.delivery === 'telegram' || model.status === 'telegram') return 'Через Telegram';
   if (model.delivery === 'web_pending') return 'Web после настройки';
+  if (model.delivery === 'comet_catalog' || model.source === 'comet') return 'CometAPI · Web-комната готовится';
   return 'В реестре';
 }
 
@@ -45,6 +44,7 @@ function resultValue(task: Task | null) {
 export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   const [models, setModels] = useState<ModelDefinition[]>(fallbackModels);
   const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
+  const [catalogMeta, setCatalogMeta] = useState<Record<string, unknown> | null>(null);
   const [category, setCategory] = useState('all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState('gpt-chat');
@@ -56,7 +56,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
 
   useEffect(() => {
     if (demo) return;
-    void apiClient.getModels().then((response) => { setModels(response.items); setCategories(response.categories); }).catch(() => undefined);
+    void apiClient.getModels().then((response) => { setModels(response.items); setCategories(response.categories); setCatalogMeta(response.meta?.comet || null); }).catch(() => undefined);
   }, [demo]);
 
   const selected = models.find((model) => model.id === selectedId) || models[0];
@@ -68,8 +68,6 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
 
   const openModel = (model: ModelDefinition) => {
     setSelectedId(model.id); setTask(null); setError(null); setNotice(null);
-    if (model.id === 'ai-selfie') window.location.href = '/app?feature=selfie';
-    if (model.id === 'ai-medicine') window.location.href = '/app?feature=medicine';
   };
 
   const poll = async (taskId: string) => {
@@ -91,7 +89,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
         setTask({ id: 'demo-model', kind: selected.kind, state: 'completed', result: `Демо-результат для ${selected.name}` });
         return;
       }
-      if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Этот движок пока доступен через Telegram.');
+      if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-комната для этой модели ещё не подключена.');
       const payload = { prompt: prompt.trim(), model_id: selected.id };
       const estimate = await apiClient.estimate(selected.kind, payload);
       const confirmed = await apiClient.confirm({ kind: selected.kind, payload, idempotency_key: `web-model-${crypto.randomUUID()}`, estimated_credits: estimate.credits, estimate_token: estimate.estimate_token });
@@ -104,12 +102,12 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
 
   const categoryItems = categories.length ? categories : Object.entries(categoryLabels).map(([id, label]) => ({ id, label }));
 
-  return <section id="model-hub" className="model-hub" aria-label="Каталог AI-моделей">
-    <div className="model-hero"><div><div className="eyebrow">Модельный слой NEYRONIX</div><h1>Выберите свою нейросеть</h1><p>Каждая карточка — отдельная модель с понятными входами, возможностями, каналом запуска и стоимостью. Web-адаптеры запускаются здесь, Telegram-модели открывают отдельный сценарий.</p><div className="model-hero-actions"><a className="button ghost" href="/app?section=scenarios">Telegram-сценарии ↗</a><a className="model-inline-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a></div></div><div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div></div>
+  return <section id="model-hub" className="model-hub" aria-label="Каталог моделей">
+    <div className="model-hero"><div><div className="eyebrow">Каталог моделей NEYRONIX</div><h1>Выберите AI-модель</h1><p>Здесь собраны именно нейросети и провайдеры: текст, изображения, видео и звук. Готовые пользовательские маршруты — медицина, селфи, реклама и другие — находятся отдельно в каталоге сценариев.</p><div className="model-hero-actions"><a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a><a className="model-inline-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a></div>{catalogMeta && typeof catalogMeta.items === 'number' && <small className="catalog-sync-note">Синхронизировано из CometAPI: {catalogMeta.items} моделей</small>}</div><div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div></div>
     <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Получите результат в проекте</span></div>
     <div className="model-toolbar"><div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" /></div>
     <div className="model-grid">{filtered.map((model) => <button key={model.id} type="button" className={`model-card ${selected?.id === model.id ? 'selected' : ''} status-${model.status}`} onClick={() => openModel(model)}><div className={`model-art art-${model.category}`}><span>{iconByCategory[model.category] || '✦'}</span><small>{model.vendor}</small></div><div className="model-card-body"><div className="model-card-title"><strong>{model.name}</strong><span className={`model-status status-${model.status}`}>{statusLabel(model)}</span></div><div className="model-delivery">{deliveryLabel(model)}</div><p>{model.description}</p><div className="model-tags">{(model.capabilities || model.tags).slice(0, 3).map((capability) => <span key={capability}>{capability}</span>)}</div>{model.credits !== null && <small className="model-price">от {model.credits} кредитов</small>}</div></button>)}</div>
-    {selected && <section className="model-composer"><div className="model-composer-heading"><div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p></div><span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span></div>{(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}{selected.warning && <div className="model-warning">⚠️ {selected.warning}</div>}{error && <div className="alert" role="alert">{error}</div>}{notice && <div className="medical-notice" role="status">{notice}</div>}{selected.id === 'ai-selfie' || selected.id === 'ai-medicine' ? <a className="button primary" href={selected.id === 'ai-selfie' ? '/app?feature=selfie' : '/app?feature=medicine'}>Открыть рабочее пространство ↗</a> : !selected.web_enabled ? <a className="button ghost" href="/app?section=scenarios">Открыть Telegram-сценарии ↗</a> : <form onSubmit={submit}><label className="model-prompt"><span>Опишите, что нужно создать</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label><div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : 'Запустить модель ✨'}</button></div></form>}{task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}</section>}
-    <p className="model-hub-note">Нейросети остаются отдельными моделями, даже если сейчас запускаются через Telegram. Рецепты работы — видео, реклама, документы, медицина и другие цепочки — собраны в разделе «Telegram-сценарии».</p>
+    {selected && <section className="model-composer"><div className="model-composer-heading"><div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p>{selected.source === 'comet' && selected.provider_model && <small className="model-provider-id">Comet model ID: {selected.provider_model}</small>}</div><span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span></div>{(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}{selected.warning && <div className="model-warning">⚠️ {selected.warning}</div>}{error && <div className="alert" role="alert">{error}</div>}{notice && <div className="medical-notice" role="status">{notice}</div>}{!selected.web_enabled ? <div className="model-room-pending"><strong>Каталог подключен, Web-комната ещё не опубликована</strong><p>Модель уже найдена у CometAPI и добавлена в единый список. Перед открытием генерации мы отдельно проверяем входные форматы, стоимость, асинхронный результат и безопасное сохранение файлов.</p></div> : <form onSubmit={submit}><label className="model-prompt"><span>Опишите, что нужно создать</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label><div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : 'Запустить модель ✨'}</button></div></form>}{task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}</section>}
+    <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
   </section>;
 }
