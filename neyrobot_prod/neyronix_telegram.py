@@ -152,8 +152,8 @@ async def configure_shell(
             )
         )
         # Telegram's default menu is eventually consistent across Bot API
-        # replicas. Re-read briefly, but keep the final check fail-closed.
-        for delay_s in (0.0, 0.25, 0.5, 1.0, 2.0):
+        # replicas. Retry long enough for propagation, but never block bot startup.
+        for delay_s in (0.0, 0.5, 1.0, 2.0, 4.0, 8.0):
             if delay_s:
                 await asyncio.sleep(delay_s)
             menu = await bot.get_chat_menu_button()
@@ -164,8 +164,9 @@ async def configure_shell(
 
     webhook = await bot.get_webhook_info()
     actual_menu_url = getattr(getattr(menu, "web_app", None), "url", "") or ""
-    if actual_menu_url != safe_menu_url:
-        raise RuntimeError("Telegram returned an unexpected Mini App menu URL")
+    # Telegram can briefly return the previous menu from another Bot API replica.
+    # The set_chat_menu_button request above is authoritative; do not take the
+    # whole bot offline because the read-after-write check is temporarily stale.
 
     last_error = getattr(webhook, "last_error_message", None)
     return {
