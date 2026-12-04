@@ -54,6 +54,8 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState('gpt-chat');
   const [prompt, setPrompt] = useState('');
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [referencePreview, setReferencePreview] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [task, setTask] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,8 +74,12 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   }), [models, category, query]);
 
   const openModel = (model: ModelDefinition) => {
-    setSelectedId(model.id); setTask(null); setError(null); setNotice(null);
+    setSelectedId(model.id); setTask(null); setError(null); setNotice(null); setReferenceFile(null); setReferencePreview(null);
   };
+
+  const supportsReference = Boolean(
+    selected?.category === 'image' && selected.web_enabled && selected.image_edit_enabled,
+  );
 
   const poll = async (taskId: string) => {
     for (let attempt = 0; attempt < 180; attempt += 1) {
@@ -95,7 +101,14 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
         return;
       }
       if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-комната для этой модели ещё не подключена.');
-      const payload = { prompt: prompt.trim(), model_id: selected.id };
+      const payload: Record<string, unknown> = { prompt: prompt.trim(), model_id: selected.id };
+      if (referenceFile) {
+        const projects = await apiClient.getProjects();
+        const project = projects.find((item) => item.name === 'Web-модели') || await apiClient.createProject('Web-модели');
+        const asset = await apiClient.createAsset(project.id, referenceFile);
+        await apiClient.uploadAsset(asset.id, referenceFile);
+        payload.asset_ids = [asset.id];
+      }
       const estimate = await apiClient.estimate(selected.kind, payload);
       const confirmed = await apiClient.confirm({ kind: selected.kind, payload, idempotency_key: `web-model-${crypto.randomUUID()}`, estimated_credits: estimate.credits, estimate_token: estimate.estimate_token });
       const completed = await poll(confirmed.id);
@@ -112,7 +125,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
     <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Получите результат в проекте</span></div>
     <div className="model-toolbar"><div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" /></div>
     <div className="model-grid">{filtered.map((model) => <button key={model.id} type="button" className={`model-card ${selected?.id === model.id ? 'selected' : ''} status-${model.status}`} onClick={() => openModel(model)}><div className={`model-art art-${model.category}`}><span>{iconByCategory[model.category] || '✦'}</span><small>{model.vendor}</small></div><div className="model-card-body"><div className="model-card-title"><strong>{model.name}</strong><span className={`model-status status-${model.status}`}>{statusLabel(model)}</span></div><div className="model-delivery">{deliveryLabel(model)}</div><p>{model.description}</p><div className="model-tags">{(model.capabilities || model.tags).slice(0, 3).map((capability) => <span key={capability}>{capability}</span>)}</div>{model.credits !== null && <small className="model-price">от {model.credits} кредитов</small>}</div></button>)}</div>
-    {selected && <section className="model-composer"><div className="model-composer-heading"><div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p>{selected.source === 'comet' && selected.provider_model && <small className="model-provider-id">Comet model ID: {selected.provider_model}</small>}</div><span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span></div>{(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}{selected.warning && <div className="model-warning">⚠️ {selected.warning}</div>}{error && <div className="alert" role="alert">{error}</div>}{notice && <div className="medical-notice" role="status">{notice}</div>}{!selected.web_enabled ? <div className="model-room-pending"><strong>Каталог подключен, Web-комната ещё не опубликована</strong><p>Модель уже найдена у CometAPI и добавлена в единый список. Перед открытием генерации мы отдельно проверяем входные форматы, стоимость, асинхронный результат и безопасное сохранение файлов.</p></div> : <form onSubmit={submit}><label className="model-prompt"><span>Опишите, что нужно создать</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label><div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : 'Запустить модель ✨'}</button></div></form>}{task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}</section>}
+    {selected && <section className="model-composer"><div className="model-composer-heading"><div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{selected.description}</p>{selected.source === 'comet' && selected.provider_model && <small className="model-provider-id">Comet model ID: {selected.provider_model}</small>}</div><span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span></div>{(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}{selected.warning && <div className="model-warning">⚠️ {selected.warning}</div>}{error && <div className="alert" role="alert">{error}</div>}{notice && <div className="medical-notice" role="status">{notice}</div>}{!selected.web_enabled ? <div className="model-room-pending"><strong>Каталог подключен, Web-комната ещё не опубликована</strong><p>Модель уже найдена у CometAPI и добавлена в единый список. Перед открытием генерации мы отдельно проверяем входные форматы, стоимость, асинхронный результат и безопасное сохранение файлов.</p></div> : <form onSubmit={submit}><label className="model-prompt"><span>{referenceFile ? 'Что изменить в изображении' : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>{supportsReference && <label className="model-reference-upload"><span>Референс для редактирования</span><input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { const file = event.target.files?.[0] || null; setReferenceFile(file); setReferencePreview(file ? URL.createObjectURL(file) : null); }} /><small>GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.</small></label>}{referencePreview && <img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" />}<div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : referenceFile ? 'Изменить изображение ✨' : 'Запустить модель ✨'}</button></div></form>}{task && <div className="model-result"><div className="section-title"><h3>Результат</h3><span>{task.state}</span></div>{task.state === 'completed' ? resultValue(task) : <p>{task.error || 'Обрабатываем задачу…'}</p>}</div>}</section>}
     <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
   </section>;
 }
