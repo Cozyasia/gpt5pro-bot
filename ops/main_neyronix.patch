@@ -138,10 +138,12 @@ index b4cd0e5..b0df2cb 100644
 +                    sort_keys=True,
 +                ),
 +            )
++            menu_base_url = (WEBAPP_URL or "https://neyro-studio-ui.onrender.com/").split("?", 1)[0].rstrip("/")
++            studio_menu_url = f"{menu_base_url}/studio_menu.html"
 +            snapshot = await configure_shell(
 +                app.bot,
 +                expected_username=(BOT_USERNAME or "neyronixbot"),
-+                menu_url=(WEBAPP_URL or "https://neyro-studio-ui.onrender.com/"),
++                menu_url=studio_menu_url,
 +            )
 +            log.info(
 +                "NEYRONIX_TELEGRAM_STATUS %s",
