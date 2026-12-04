@@ -47,6 +47,11 @@ def _as_endpoint_names(value: Any) -> tuple[str, ...]:
 
 
 def _as_endpoint_paths(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return ()
     if not isinstance(value, dict):
         return ()
     paths: list[str] = []
@@ -129,9 +134,12 @@ def _normalize(
     web_text_models: frozenset[str] = frozenset(),
     web_image_models: frozenset[str] = frozenset(),
     web_image_edit_models: frozenset[str] = frozenset(),
+    web_video_models: frozenset[str] = frozenset(),
+    web_video_enabled: bool = True,
     api_key_configured: bool = False,
     web_text_credits: int = 2,
     web_image_credits: int = 12,
+    web_video_credits: int = 45,
 ) -> dict[str, Any] | None:
     model_id = str(raw.get("id") or raw.get("code") or "").strip()
     if not model_id:
@@ -159,8 +167,21 @@ def _normalize(
         and model_id in web_image_edit_models
         and "/v1/images/edits" in endpoint_paths
     )
-    room_candidate = text_room_candidate or image_room_candidate
-    room_credits = web_image_credits if image_room_candidate else web_text_credits
+    video_room_candidate = (
+        category == "video"
+        and model_id in web_video_models
+        and web_video_enabled
+        and "/v1/videos" in endpoint_paths
+        and any(path in endpoint_paths for path in ("/v1/videos/{id}", "/v1/videos/{task_id}"))
+    )
+    video_image_to_video_enabled = video_room_candidate and "image-to-video" in features
+    room_candidate = text_room_candidate or image_room_candidate or video_room_candidate
+    if image_room_candidate:
+        room_credits = web_image_credits
+    elif video_room_candidate:
+        room_credits = web_video_credits
+    else:
+        room_credits = web_text_credits
     web_ready = room_candidate and api_key_configured
     if web_ready:
         status = "ready"
@@ -208,6 +229,7 @@ def _normalize(
         "comet_endpoints": list(endpoint_names),
         "comet_endpoint_paths": list(endpoint_paths),
         "image_edit_enabled": image_edit_enabled,
+        "video_image_to_video_enabled": video_image_to_video_enabled,
     }
 
 
@@ -228,6 +250,9 @@ class CometCatalog:
     web_image_models: tuple[str, ...] = ()
     web_image_credits: int = 12
     web_image_edit_models: tuple[str, ...] = ()
+    web_video_models: tuple[str, ...] = ()
+    web_video_credits: int = 45
+    web_video_enabled: bool = True
 
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
@@ -263,9 +288,12 @@ class CometCatalog:
                         web_text_models=frozenset(self.web_text_models),
                         web_image_models=frozenset(self.web_image_models),
                         web_image_edit_models=frozenset(self.web_image_edit_models),
+                        web_video_models=frozenset(self.web_video_models),
+                        web_video_enabled=self.web_video_enabled,
                         api_key_configured=self.api_key_configured,
                         web_text_credits=self.web_text_credits,
                         web_image_credits=self.web_image_credits,
+                        web_video_credits=self.web_video_credits,
                     )
                     if item is None:
                         continue
