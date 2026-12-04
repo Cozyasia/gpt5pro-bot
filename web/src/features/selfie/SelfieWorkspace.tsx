@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import { apiClient, Project, Task } from '../../api/client';
 
-type Props = { demo?: boolean };
+type Props = { demo?: boolean; initialTasks?: Task[] };
 type Preset = 'celebrity' | 'character' | 'movie' | 'luxury' | 'ads' | 'custom';
 
 const presets: Array<{ id: Preset; icon: string; title: string; description: string }> = [
@@ -26,7 +26,7 @@ function isCompleted(task: Task | null) {
   return task?.state === 'completed';
 }
 
-export function SelfieWorkspace({ demo = false }: Props) {
+export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
   const [preset, setPreset] = useState<Preset>('celebrity');
   const [prompt, setPrompt] = useState(starterPrompts.celebrity);
   const [reference, setReference] = useState<File | null>(null);
@@ -46,8 +46,12 @@ export function SelfieWorkspace({ demo = false }: Props) {
 
   useEffect(() => {
     if (demo) return;
+    if (initialTasks.length > 0) {
+      setHistory(initialTasks.filter((item) => item.kind === 'selfie'));
+      return;
+    }
     void apiClient.getTasks().then((tasks) => setHistory(tasks.filter((item) => item.kind === 'selfie'))).catch(() => undefined);
-  }, [demo]);
+  }, [demo, initialTasks]);
 
   const choosePreset = (next: Preset) => {
     setPreset(next);
@@ -141,7 +145,7 @@ export function SelfieWorkspace({ demo = false }: Props) {
         <button className={tab === 'history' ? 'active' : ''} type="button" onClick={() => setTab('history')}>📚 История</button>
       </div>
 
-      {tab === 'create' && <form className="selfie-form" onSubmit={submit}>
+      {tab === 'create' && <form id="selfie-form" className="selfie-form" onSubmit={submit}>
         <div className="selfie-reference-card">
           <div><div className="section-kicker">01 · Референс</div><h2>Добавьте своё селфи</h2><p>Лучше всего работает чёткое фото лица при хорошем освещении.</p></div>
           <label className="selfie-upload">{reference ? '✓ Заменить селфи' : '📸 Загрузить селфи'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={handleReference} /></label>
@@ -159,3 +163,4 @@ export function SelfieWorkspace({ demo = false }: Props) {
     </section>
   );
 }
+
