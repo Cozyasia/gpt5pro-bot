@@ -96,6 +96,7 @@ def create_app(
         web_text_credits=settings.comet_web_text_credits,
         web_image_models=settings.comet_web_image_models,
         web_image_credits=settings.comet_web_image_credits,
+        web_image_edit_models=settings.comet_web_image_edit_models,
     )
     app.state.run_tasks = run_tasks
     app.state.storage_dir = settings.data_dir
@@ -174,6 +175,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             settings.comet_timeout_s,
         ),
         model_allowlist=settings.comet_web_image_models,
+        edit_model_allowlist=settings.comet_web_image_edit_models,
         credits=settings.comet_web_image_credits,
     )
     if not api_key:
