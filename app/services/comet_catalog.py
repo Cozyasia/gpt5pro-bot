@@ -128,6 +128,7 @@ def _normalize(
     *,
     web_text_models: frozenset[str] = frozenset(),
     web_image_models: frozenset[str] = frozenset(),
+    web_image_edit_models: frozenset[str] = frozenset(),
     api_key_configured: bool = False,
     web_text_credits: int = 2,
     web_image_credits: int = 12,
@@ -152,6 +153,11 @@ def _normalize(
         category == "image"
         and model_id in web_image_models
         and "/v1/images/generations" in endpoint_paths
+    )
+    image_edit_enabled = (
+        category == "image"
+        and model_id in web_image_edit_models
+        and "/v1/images/edits" in endpoint_paths
     )
     room_candidate = text_room_candidate or image_room_candidate
     room_credits = web_image_credits if image_room_candidate else web_text_credits
@@ -201,6 +207,7 @@ def _normalize(
         "comet_features": list(features),
         "comet_endpoints": list(endpoint_names),
         "comet_endpoint_paths": list(endpoint_paths),
+        "image_edit_enabled": image_edit_enabled,
     }
 
 
@@ -220,6 +227,7 @@ class CometCatalog:
     web_text_credits: int = 2
     web_image_models: tuple[str, ...] = ()
     web_image_credits: int = 12
+    web_image_edit_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
@@ -254,6 +262,7 @@ class CometCatalog:
                         raw,
                         web_text_models=frozenset(self.web_text_models),
                         web_image_models=frozenset(self.web_image_models),
+                        web_image_edit_models=frozenset(self.web_image_edit_models),
                         api_key_configured=self.api_key_configured,
                         web_text_credits=self.web_text_credits,
                         web_image_credits=self.web_image_credits,
