@@ -23,6 +23,7 @@ export type ModelDefinition = {
   pricing?: Record<string, unknown> | null;
   comet_features?: string[];
   comet_endpoints?: string[];
+  comet_endpoint_paths?: string[];
 };
 export type TelegramScenario = {
   id: string;
