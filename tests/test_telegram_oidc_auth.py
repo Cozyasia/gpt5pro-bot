@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from app.db import Database
-from app.services.auth import InvalidTelegramAuth, upsert_telegram_user
+from app.services.auth import InvalidTelegramAuth, TelegramIdentity, upsert_telegram_user
 from app.services.telegram_oidc import (
     consume_telegram_login_nonce,
     create_telegram_login_nonce,
@@ -71,7 +71,10 @@ def test_oidc_login_verifies_telegram_and_resolves_same_account(monkeypatch, dat
     )
     consume_telegram_login_nonce(database, nonce)
     website_user = upsert_telegram_user(database, identity)
-    mini_app_user = upsert_telegram_user(database, identity)
+    mini_app_user = upsert_telegram_user(
+        database,
+        TelegramIdentity(telegram_user_id=424242, username=None, first_name="Neyronix"),
+    )
 
     assert identity.telegram_user_id == 424242
     assert identity.username == "neyronix_user"
