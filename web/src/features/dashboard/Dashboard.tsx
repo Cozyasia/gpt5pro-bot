@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { apiClient, Project, Task } from '../../api/client';
+import { apiClient, getTelegramHandoff, hasSession, Project, Task } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
+import { MedicalWorkspace } from '../medical/MedicalWorkspace';
 
 export function Dashboard() {
   const demo = new URLSearchParams(window.location.search).get('demo') === '1';
+  const featureMedicine = new URLSearchParams(window.location.search).get('feature') === 'medicine';
   const [credits, setCredits] = useState<number | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -23,9 +25,10 @@ export function Dashboard() {
 
   useEffect(() => {
     if (demo) { setCredits(100); setProjects([]); return; }
-    const initData = window.Telegram?.WebApp?.initData;
-    if (!initData) { setAuthRequired(true); return; }
-    void apiClient.loginWithTelegram(initData).then(loadCabinet).catch(() => setError('Не удалось войти через Telegram'));
+    const initData = window.Telegram?.WebApp?.initData || getTelegramHandoff();
+    if (!initData && !hasSession()) { setAuthRequired(true); return; }
+    const login = initData ? apiClient.loginWithTelegram(initData) : Promise.resolve(null);
+    void login.then(loadCabinet).catch(() => setError('Не удалось войти через Telegram'));
   }, [demo]);
 
   const createText = async (event: FormEvent) => {
@@ -42,6 +45,17 @@ export function Dashboard() {
   };
 
   if (authRequired) return <main className="cabinet"><TopBar cabinet /><section className="shell empty-card auth-gate"><h1>Откройте кабинет из Telegram</h1><p>Для безопасного входа откройте web-приложение через кнопку «Начать в web» в боте NEYRONIX.</p><a className="button primary" href="https://t.me/neyronixbot">Открыть Telegram</a></section></main>;
+
+  if (featureMedicine) return (
+    <main className="cabinet">
+      <TopBar cabinet />
+      <div className="cabinet-layout shell">
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
+        <section className="dashboard-content"><MedicalWorkspace demo={demo} /></section>
+      </div>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">🩺 Медицина</a><a className="create" href="/app?feature=medicine#chat">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
+    </main>
+  );
 
   return (
     <main className="cabinet">
