@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user, get_database
@@ -112,9 +113,39 @@ def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
         return resolved
 
 
+def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str, data_dir: str) -> dict:
+    """Resolve an optional owned image reference and reserve a server output path."""
+    asset_ids = payload.get("asset_ids") or []
+    asset_id = str(payload.get("reference_asset_id") or (asset_ids[0] if asset_ids else "")).strip()
+    resolved = dict(payload)
+    if asset_id:
+        with db.session() as session:
+            asset = session.get(Asset, asset_id)
+            if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+                raise HTTPException(status_code=409, detail="Uploaded video reference image is required")
+            if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+                raise HTTPException(status_code=400, detail="Video reference must be a PNG, JPEG or WebP image")
+            resolved["reference_asset_id"] = asset.id
+            resolved["reference_path"] = asset.storage_path
+            resolved["mime_type"] = asset.mime_type
+    resolved["output_path"] = str(Path(data_dir) / "generated" / str(user.id) / f"{task_id}.mp4")
+    return resolved
+
+
 def public_task_result(task: GenerationTask) -> object:
     if task.kind == "selfie" and task.state is TaskState.COMPLETED:
         return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
+    if task.kind == "video" and task.state is TaskState.COMPLETED:
+        result = task.result if isinstance(task.result, dict) else {}
+        if result.get("video_path"):
+            return {
+                "video_url": f"/api/v1/tasks/{task.id}/video",
+                "model": result.get("model"),
+                "seconds": result.get("seconds"),
+                "size": result.get("size"),
+            }
+        if result.get("video_url"):
+            return result
     return task.result
 
 
@@ -190,6 +221,19 @@ def confirm_generation(
             if stored is not None:
                 stored.payload = task_payload
         task.payload = task_payload
+    elif payload.kind == "video":
+        task_payload = prepare_video_payload(
+            db,
+            user,
+            payload.payload,
+            task.id,
+            getattr(http_request.app.state.config, "data_dir", os.getenv("DATA_DIR", "/tmp/neyronix-data")),
+        )
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
     try:
         CreditService(db).reserve(user.id, task.id, estimate.credits)
     except InsufficientCredits as exc:
@@ -232,6 +276,36 @@ def get_task(
         "provider": task.provider,
         "error": task.error,
     }
+
+
+@router.get("/tasks/{task_id}/video")
+def get_task_video(
+    task_id: str,
+    http_request: Request,
+    user: User = Depends(get_current_user),
+    db: Database = Depends(get_database),
+):
+    try:
+        task = TaskService(db).get_task(task_id, user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Task not found") from exc
+    if task.kind != "video" or task.state is not TaskState.COMPLETED:
+        raise HTTPException(status_code=409, detail="Video result is not ready")
+    result = task.result if isinstance(task.result, dict) else {}
+    raw_path = str(result.get("video_path") or "").strip()
+    if not raw_path:
+        raise HTTPException(status_code=404, detail="Stored video result is unavailable")
+    media_path = Path(raw_path).resolve()
+    data_root = Path(
+        getattr(http_request.app.state.config, "data_dir", os.getenv("DATA_DIR", "/tmp/neyronix-data"))
+    ).resolve()
+    try:
+        media_path.relative_to(data_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Stored video result is unavailable") from exc
+    if not media_path.is_file():
+        raise HTTPException(status_code=404, detail="Stored video result is unavailable")
+    return FileResponse(media_path, media_type="video/mp4", filename=f"neyronix-{task.id}.mp4")
 
 
 @router.post("/tasks/{task_id}/retry", status_code=status.HTTP_202_ACCEPTED)
