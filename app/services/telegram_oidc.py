@@ -202,10 +202,13 @@ def verify_telegram_oidc_id_token(
     telegram_id = claims.get("id")
     if isinstance(telegram_id, bool) or not str(telegram_id or "").isdigit():
         raise InvalidTelegramAuth("Telegram profile ID is missing")
+    telegram_user_id = int(telegram_id)
+    if telegram_user_id <= 0:
+        raise InvalidTelegramAuth("Telegram profile ID is invalid")
     username = claims.get("preferred_username")
     first_name = claims.get("given_name") or claims.get("name")
     return TelegramIdentity(
-        telegram_user_id=int(telegram_id),
+        telegram_user_id=telegram_user_id,
         username=username.strip()[:160] if isinstance(username, str) and username.strip() else None,
         first_name=first_name.strip()[:160] if isinstance(first_name, str) and first_name.strip() else None,
     )
