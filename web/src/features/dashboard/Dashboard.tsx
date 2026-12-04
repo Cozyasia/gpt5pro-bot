@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { apiClient, getTelegramHandoff, hasSession, Project, Task } from '../../api/client';
+import { apiClient, clearSession, getTelegramHandoff, hasSession, Project, Task, TelegramLoginChallenge } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
 import { ModelHub } from '../models/ModelHub';
@@ -22,6 +22,10 @@ export function Dashboard() {
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [loginChallenge, setLoginChallenge] = useState<TelegramLoginChallenge | null>(null);
+  const [loginChallengeError, setLoginChallengeError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const loadCabinet = async () => {
@@ -34,12 +38,78 @@ export function Dashboard() {
   };
 
   useEffect(() => {
-    if (demo) { setCredits(100); setProjects([]); return; }
+    if (demo) {
+      setCredits(100);
+      setProjects([]);
+      setAuthReady(true);
+      return;
+    }
     const initData = window.Telegram?.WebApp?.initData || getTelegramHandoff();
-    if (!initData && !hasSession()) { setAuthRequired(true); return; }
+    if (!initData && !hasSession()) {
+      setAuthRequired(true);
+      setAuthReady(true);
+      return;
+    }
     const login = initData ? apiClient.loginWithTelegram(initData) : Promise.resolve(null);
-    void login.then(loadCabinet).catch(() => setError('Не удалось войти через Telegram'));
+    void login
+      .then(loadCabinet)
+      .catch(() => {
+        clearSession();
+        setAuthRequired(true);
+        setError('Сессия истекла. Войдите через Telegram ещё раз.');
+      })
+      .finally(() => setAuthReady(true));
   }, [demo]);
+
+  useEffect(() => {
+    if (!authRequired || demo) return;
+    let active = true;
+    setLoginChallenge(null);
+    setLoginChallengeError(null);
+    void apiClient.createTelegramLoginChallenge()
+      .then((challenge) => { if (active) setLoginChallenge(challenge); })
+      .catch((reason) => {
+        if (active) setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось подготовить вход через Telegram.');
+      });
+    return () => { active = false; };
+  }, [authRequired, demo]);
+
+  const startTelegramLogin = () => {
+    const challenge = loginChallenge;
+    const telegramLogin = window.Telegram?.Login;
+    if (!challenge || !telegramLogin) {
+      setLoginChallengeError('Форма входа Telegram ещё загружается. Обновите страницу через несколько секунд.');
+      return;
+    }
+    const clientId = Number(challenge.client_id);
+    if (!Number.isSafeInteger(clientId) || clientId <= 0) {
+      setLoginChallengeError('Не настроен Client ID для входа через Telegram.');
+      return;
+    }
+    setLoginBusy(true);
+    setLoginChallengeError(null);
+    telegramLogin.auth(
+      { client_id: clientId, scope: ['profile'], lang: 'ru', nonce: challenge.nonce },
+      (result) => {
+        if (!result.id_token) {
+          setLoginBusy(false);
+          setLoginChallengeError(result.error ? 'Вход через Telegram отменён.' : 'Telegram не вернул подтверждение входа.');
+          return;
+        }
+        void apiClient.loginWithTelegramIdToken(result.id_token, challenge.nonce)
+          .then(loadCabinet)
+          .then(() => {
+            setError(null);
+            setAuthRequired(false);
+          })
+          .catch((reason) => {
+            clearSession();
+            setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось войти через Telegram.');
+          })
+          .finally(() => setLoginBusy(false));
+      },
+    );
+  };
 
   const createText = async (event: FormEvent) => {
     event.preventDefault();
@@ -54,7 +124,25 @@ export function Dashboard() {
     finally { setBusy(false); }
   };
 
-  if (authRequired) return <main className="cabinet"><TopBar cabinet /><section className="shell empty-card auth-gate"><h1>Откройте кабинет из Telegram</h1><p>Для безопасного входа откройте web-приложение через кнопку «Начать в web» в боте NEYRONIX.</p><a className="button primary" href="https://t.me/neyronixbot">Открыть Telegram</a></section></main>;
+  if (!authReady && !demo) return <main className="cabinet"><TopBar cabinet /><section className="shell auth-page"><div className="auth-card"><p>Проверяем авторизацию…</p></div></section></main>;
+
+  if (authRequired) return (
+    <main className="cabinet">
+      <TopBar cabinet />
+      <section className="shell auth-page">
+        <div className="auth-card">
+          <div className="eyebrow">Личный кабинет NEYRONIX</div>
+          <h1>Войти или создать аккаунт</h1>
+          <p>Войдите через Telegram. Этот же аккаунт откроется в мини-приложении NEYRONIX в Telegram.</p>
+          <button className="button primary auth-button" onClick={startTelegramLogin} disabled={!loginChallenge || loginBusy}>
+            {loginBusy ? 'Подтверждаем вход…' : loginChallenge ? 'Войти или зарегистрироваться через Telegram' : 'Подготавливаем безопасный вход…'}
+          </button>
+          {loginChallengeError && <p className="auth-error" role="alert">{loginChallengeError}</p>}
+          <small>При первом входе профиль создастся автоматически. Номер телефона и доступ к сообщениям не запрашиваются.</small>
+        </div>
+      </section>
+    </main>
+  );
 
   if (sectionModels) return (
     <main className="cabinet">
