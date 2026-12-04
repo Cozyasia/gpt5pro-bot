@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { apiClient, getTelegramHandoff, hasSession, Project, Task } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
+import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 
 function ReturnToCatalog() {
   return <a className="medicine-back-link" href="https://neyro-studio-ui.onrender.com/">← Вернуться в WebApp</a>;
@@ -10,6 +11,7 @@ function ReturnToCatalog() {
 export function Dashboard() {
   const demo = new URLSearchParams(window.location.search).get('demo') === '1';
   const featureMedicine = new URLSearchParams(window.location.search).get('feature') === 'medicine';
+  const featureSelfie = new URLSearchParams(window.location.search).get('feature') === 'selfie';
   const [credits, setCredits] = useState<number | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -61,6 +63,20 @@ export function Dashboard() {
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">🩺 Медицина</a><a className="create" href="/app?feature=medicine#chat">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
+    </main>
+  );
+
+  if (featureSelfie) return (
+    <main className="cabinet">
+      <TopBar cabinet />
+      <div className="cabinet-layout shell">
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=selfie">Селфи со звездой</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
+        <section className="dashboard-content">
+          <ReturnToCatalog />
+          <SelfieWorkspace demo={demo} />
+        </section>
+      </div>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=selfie">⭐ Селфи</a><a className="create" href="/app?feature=selfie#selfie-form">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
     </main>
   );
 
