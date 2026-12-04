@@ -142,6 +142,7 @@ def test_allowlisted_image_model_uses_shared_generations_endpoint(monkeypatch):
     catalog = CometCatalog(
         enabled=True,
         web_image_models=("gpt-image-2.6-sunburst",),
+        web_image_edit_models=("gpt-image-2.6-sunburst",),
         api_key_configured=True,
         web_image_credits=12,
     )
@@ -153,3 +154,38 @@ def test_allowlisted_image_model_uses_shared_generations_endpoint(monkeypatch):
     assert model["kind"] == "image"
     assert model["credits"] == 12
     assert model["comet_endpoint_paths"] == ["/v1/images/generations"]
+    assert model["image_edit_enabled"] is False
+
+
+def test_image_model_edit_capability_requires_the_multipart_edit_endpoint(monkeypatch):
+    class _ImageEditResponse(_Response):
+        def json(self):
+            return {
+                "total": 1,
+                "data": [
+                    {
+                        "id": "gpt-image-2.6-sunburst",
+                        "name": "GPT Image 2.6",
+                        "provider": "OpenAI",
+                        "model_type": "image",
+                        "features": ["image-editing", "text-to-image"],
+                        "endpoints": {
+                            "openai-image": {"path": "/v1/images/generations"},
+                            "openai-image-edit": {"path": "/v1/images/edits"},
+                        },
+                    }
+                ],
+            }
+
+    monkeypatch.setattr("app.services.comet_catalog.httpx.get", lambda *args, **kwargs: _ImageEditResponse())
+    catalog = CometCatalog(
+        enabled=True,
+        web_image_models=("gpt-image-2.6-sunburst",),
+        web_image_edit_models=("gpt-image-2.6-sunburst",),
+        api_key_configured=True,
+    )
+
+    model = catalog.list_public_models()[0]
+
+    assert model["status"] == "ready"
+    assert model["image_edit_enabled"] is True
