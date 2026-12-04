@@ -42,7 +42,7 @@ function resultValue(task: Task | null) {
   if (typeof task.result === 'string') return <pre className="model-result-text">{task.result}</pre>;
   const value = task.result as Record<string, unknown>;
   const url = typeof value.image_url === 'string' ? value.image_url : typeof value.url === 'string' ? value.url : null;
-  if (url) return <a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a>;
+  if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a></div>;
   return <pre className="model-result-text">{JSON.stringify(task.result, null, 2)}</pre>;
 }
 
