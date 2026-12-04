@@ -3,6 +3,10 @@ import { apiClient, getTelegramHandoff, hasSession, Project, Task } from '../../
 import { TopBar } from '../../components/TopBar';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
 
+function ReturnToCatalog() {
+  return <a className="medicine-back-link" href="https://neyro-studio-ui.onrender.com/">← Вернуться в WebApp</a>;
+}
+
 export function Dashboard() {
   const demo = new URLSearchParams(window.location.search).get('demo') === '1';
   const featureMedicine = new URLSearchParams(window.location.search).get('feature') === 'medicine';
@@ -52,7 +56,7 @@ export function Dashboard() {
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <a className="medicine-back-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a>
+          <ReturnToCatalog />
           <MedicalWorkspace demo={demo} />
         </section>
       </div>
@@ -66,6 +70,7 @@ export function Dashboard() {
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="#chat">Чат</a><a href="#create">Создать</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
+          <ReturnToCatalog />
           <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="#create">+ Создать</a></div>
           {error && <div className="alert" role="alert">{error}</div>}
           <div className="stats-row"><div className="stat-card"><span>Баланс</span><strong>{credits === null ? '—' : `${credits} кредитов`}</strong><small>Доступно сейчас</small></div><div className="stat-card"><span>Проекты</span><strong>{projects.length}</strong><small>Рабочих пространств</small></div><div className="stat-card accent"><span>История</span><strong>{tasks.length}</strong><small>Последних задач</small></div></div>
