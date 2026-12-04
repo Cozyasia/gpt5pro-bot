@@ -48,6 +48,14 @@ DEFAULT_COMET_WEB_IMAGE_EDIT_MODELS: tuple[str, ...] = (
 )
 
 
+DEFAULT_COMET_WEB_VIDEO_MODELS: tuple[str, ...] = (
+    # First verified Web video room. Seedance uses the shared asynchronous
+    # /v1/videos route with a matching status endpoint and supports reference
+    # images for image-to-video generation.
+    "seedance-2-5",
+)
+
+
 def _env(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
 
@@ -114,6 +122,8 @@ class RuntimeConfig:
     comet_web_image_models: tuple[str, ...]
     comet_web_image_credits: int
     comet_web_image_edit_models: tuple[str, ...]
+    comet_web_video_models: tuple[str, ...]
+    comet_web_video_credits: int
     comet_catalog_enabled: bool
     comet_catalog_url: str
     comet_catalog_ttl_s: float
@@ -164,6 +174,11 @@ class RuntimeConfig:
                 "COMET_WEB_IMAGE_EDIT_MODELS",
                 DEFAULT_COMET_WEB_IMAGE_EDIT_MODELS,
             ),
+            comet_web_video_models=env_list(
+                "COMET_WEB_VIDEO_MODELS",
+                DEFAULT_COMET_WEB_VIDEO_MODELS,
+            ),
+            comet_web_video_credits=max(1, env_int("COMET_WEB_VIDEO_CREDITS", 45)),
             comet_catalog_enabled=env_bool("COMET_CATALOG_ENABLED", False),
             comet_catalog_url=_env("COMET_CATALOG_URL", "https://api.cometapi.com/api/models"),
             comet_catalog_ttl_s=env_float("COMET_CATALOG_TTL_S", 900.0),
