@@ -89,6 +89,7 @@ export type ApiClient = {
   getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
+  downloadVideo: (taskId: string) => Promise<string>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
   getMedicalOverview: () => Promise<MedicalOverview>;
@@ -153,6 +154,14 @@ export const apiClient: ApiClient = {
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(`${API_BASE}/api/v1/selfie/tasks/${taskId}/image`, { headers });
     if (!response.ok) throw new Error(`Не удалось загрузить результат: ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  },
+  downloadVideo: async (taskId) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/video`, { headers });
+    if (!response.ok) throw new Error(`Не удалось загрузить видео: ${response.status}`);
     return URL.createObjectURL(await response.blob());
   },
   loginWithTelegram: async (initData) => {
