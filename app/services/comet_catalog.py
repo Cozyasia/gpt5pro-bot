@@ -46,6 +46,18 @@ def _as_endpoint_names(value: Any) -> tuple[str, ...]:
     return ()
 
 
+def _as_endpoint_paths(value: Any) -> tuple[str, ...]:
+    if not isinstance(value, dict):
+        return ()
+    paths: list[str] = []
+    for spec in value.values():
+        if isinstance(spec, dict):
+            path = str(spec.get("path") or "").strip()
+            if path:
+                paths.append(path)
+    return tuple(dict.fromkeys(paths))
+
+
 def _category(model_type: str, features: tuple[str, ...]) -> str:
     normalized = model_type.strip().lower()
     if normalized in {"video", "audio", "image", "text"}:
@@ -115,8 +127,10 @@ def _normalize(
     raw: dict[str, Any],
     *,
     web_text_models: frozenset[str] = frozenset(),
+    web_image_models: frozenset[str] = frozenset(),
     api_key_configured: bool = False,
     web_text_credits: int = 2,
+    web_image_credits: int = 12,
 ) -> dict[str, Any] | None:
     model_id = str(raw.get("id") or raw.get("code") or "").strip()
     if not model_id:
@@ -126,6 +140,7 @@ def _normalize(
     features = _as_features(raw.get("features"))
     category = _category(str(raw.get("model_type") or ""), features)
     endpoint_names = _as_endpoint_names(raw.get("endpoints"))
+    endpoint_paths = _as_endpoint_paths(raw.get("endpoints"))
     capabilities = tuple(_FEATURE_LABELS.get(feature, feature) for feature in features)
     tags = tuple(dict.fromkeys((provider, *features)))
     text_room_candidate = (
@@ -133,21 +148,28 @@ def _normalize(
         and model_id in web_text_models
         and "openai-chat" in endpoint_names
     )
-    web_ready = text_room_candidate and api_key_configured
+    image_room_candidate = (
+        category == "image"
+        and model_id in web_image_models
+        and "/v1/images/generations" in endpoint_paths
+    )
+    room_candidate = text_room_candidate or image_room_candidate
+    room_credits = web_image_credits if image_room_candidate else web_text_credits
+    web_ready = room_candidate and api_key_configured
     if web_ready:
         status = "ready"
         channels = ["web"]
         delivery = "web"
         room_status = "ready"
         warning = None
-        credits: int | None = max(1, int(web_text_credits))
-    elif text_room_candidate:
+        credits: int | None = max(1, int(room_credits))
+    elif room_candidate:
         status = "not_configured"
         channels = ["web_pending"]
         delivery = "web_pending"
         room_status = "not_configured"
         warning = "Добавьте COMET_API_KEY на сервере, чтобы открыть эту Web-комнату."
-        credits = max(1, int(web_text_credits))
+        credits = max(1, int(room_credits))
     else:
         status = "catalog"
         channels = ["comet"]
@@ -178,6 +200,7 @@ def _normalize(
         "pricing": _safe_pricing(raw.get("pricing")),
         "comet_features": list(features),
         "comet_endpoints": list(endpoint_names),
+        "comet_endpoint_paths": list(endpoint_paths),
     }
 
 
@@ -195,6 +218,8 @@ class CometCatalog:
     web_text_models: tuple[str, ...] = ()
     api_key_configured: bool = False
     web_text_credits: int = 2
+    web_image_models: tuple[str, ...] = ()
+    web_image_credits: int = 12
 
     def __post_init__(self) -> None:
         self._lock = threading.Lock()
@@ -228,8 +253,10 @@ class CometCatalog:
                     item = _normalize(
                         raw,
                         web_text_models=frozenset(self.web_text_models),
+                        web_image_models=frozenset(self.web_image_models),
                         api_key_configured=self.api_key_configured,
                         web_text_credits=self.web_text_credits,
+                        web_image_credits=self.web_image_credits,
                     )
                     if item is None:
                         continue
