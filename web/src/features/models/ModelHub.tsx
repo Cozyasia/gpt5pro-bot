@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient, apiMediaUrl, ModelDefinition, Task } from '../../api/client';
 
-type Props = { demo?: boolean; initialTasks?: Task[] };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
 
 const MODEL_WORKSPACE_SESSION_KEY = 'neyronix:model-workspace:v1';
 const MODEL_ACTIVE_TASK_KEY = 'neyronix:model-active-task:v1';
@@ -173,12 +173,13 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
   return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
 }
 
-export function ModelHub({ demo = false, initialTasks = [] }: Props) {
+export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
   const [savedWorkspace] = useState(readWorkspaceState);
   const [models, setModels] = useState<ModelDefinition[]>(fallbackModels);
   const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
   const [catalogMeta, setCatalogMeta] = useState<Record<string, unknown> | null>(null);
-  const [category, setCategory] = useState(savedWorkspace.category || 'all');
+  const requestedCategory = new URLSearchParams(window.location.search).get('category');
+  const [category, setCategory] = useState(requestedCategory || savedWorkspace.category || 'all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(savedWorkspace.selectedId || 'gpt-chat');
   const [prompt, setPrompt] = useState(savedWorkspace.prompt || '');
@@ -199,7 +200,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
 
   const updateTask = (next: Task) => {
     activeTaskIdRef.current = next.id;
-    if (!demo) saveActiveTaskId(next.id);
+    saveActiveTaskId(next.id);
     setTask(next);
   };
 
@@ -208,7 +209,6 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   }, [category, selectedId, prompt]);
 
   useEffect(() => {
-    if (demo) { setReferenceRestored(true); return undefined; }
     let cancelled = false;
     void readSavedReferenceFile()
       .then((file) => {
@@ -219,7 +219,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
       .catch(() => undefined)
       .finally(() => { if (!cancelled) setReferenceRestored(true); });
     return () => { cancelled = true; };
-  }, [demo]);
+  }, []);
 
   useEffect(() => {
     if (!referencePreview?.startsWith('blob:')) return undefined;
@@ -261,19 +261,18 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   }, [protectedVideoUrl, task?.id]);
 
   useEffect(() => {
-    if (demo) return;
     void apiClient.getModels().then((response) => { setModels(response.items); setCategories(response.categories); setCatalogMeta(response.meta?.comet || null); }).catch(() => undefined);
-  }, [demo]);
+  }, []);
 
   useEffect(() => {
-    if (demo || !initialTasks.length || restoredTaskRef.current) return;
+    if (!initialTasks.length || restoredTaskRef.current) return;
     const savedId = readActiveTaskId();
     const restored = initialTasks.find((item) => item.id === savedId)
       || initialTasks.find((item) => item.kind === 'video' && item.state === 'completed')
       || initialTasks.find((item) => item.kind === 'video');
     restoredTaskRef.current = true;
     if (restored) updateTask(restored);
-  }, [demo, initialTasks]);
+  }, [initialTasks]);
 
   const selected = models.find((model) => model.id === selectedId) || models[0];
   const filtered = useMemo(() => models.filter((model) => {
@@ -317,7 +316,6 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   const chooseReference = (file: File | null) => {
     setReferenceFile(file);
     setReferencePreview(file ? URL.createObjectURL(file) : null);
-    if (demo) return;
     setReferenceSaving(Boolean(file));
     const saved = file ? saveReferenceFile(file) : clearSavedReferenceFile();
     void saved.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось сохранить изображение в браузере.'))
@@ -342,21 +340,23 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
   };
 
   useEffect(() => {
-    if (demo || !task || ['completed', 'failed', 'retryable'].includes(task.state)) return;
+    if (!task || ['completed', 'failed', 'retryable'].includes(task.state)) return;
     void poll(task.id).catch((reason) => {
       if (activeTaskIdRef.current === task.id) setError(displayText(reason instanceof Error ? reason.message : 'Не удалось восстановить задачу.'));
     });
-  }, [demo, task?.id]);
+  }, [task?.id]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selected || !prompt.trim() || busy || referenceSaving) return;
+    if (!isAuthenticated) {
+      setError(null);
+      setNotice('Войдите через Telegram, чтобы запустить генерацию. Ваш запрос останется в форме.');
+      onRequireAuth?.();
+      return;
+    }
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (demo) {
-        updateTask({ id: 'demo-model', kind: selected.kind, state: 'completed', result: 'Демо-результат для ' + selected.name });
-        return;
-      }
       if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-генерация для этой модели ещё не подключена.');
       const payload: Record<string, unknown> = { prompt: prompt.trim(), model_id: selected.id };
       if (referenceFile && supportsReference) {
@@ -387,7 +387,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
           <p>Здесь собраны именно нейросети и провайдеры: текст, изображения, видео и звук. Готовые пользовательские маршруты — медицина, селфи, реклама и другие — находятся отдельно в каталоге сценариев.</p>
           <div className="model-hero-actions">
             <a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a>
-            <a className="model-inline-link" href="https://neyro-studio-ui.onrender.com/">← Все направления</a>
+            
           </div>
           {catalogMeta && typeof catalogMeta.items === 'number' && <small className="catalog-sync-note">Моделей в каталоге: {catalogMeta.items}</small>}
         </div>
@@ -424,7 +424,7 @@ export function ModelHub({ demo = false, initialTasks = [] }: Props) {
           <label className="model-prompt"><span>{referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
           {supportsReference && <label className="model-reference-upload"><span>{selected.category === 'video' ? 'Исходное изображение для image-to-video' : 'Референс для редактирования'}</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={!referenceRestored || referenceSaving} onChange={(event) => chooseReference(event.target.files?.[0] || null)} /><small>{selected.category === 'video' ? 'Seedance сохранит исходный кадр как основу и добавит описанное движение.' : 'GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.'}</small></label>}
           {referencePreview && <div className="model-reference-preview-wrap"><img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" /><div className="model-reference-preview-actions"><small>{referenceSaving ? 'Сохраняем изображение…' : 'Изображение сохранено в браузере'}</small><button className="model-reference-remove" type="button" onClick={() => chooseReference(null)}>Убрать изображение</button></div></div>}{!supportsReference && referenceFile && <small>Для выбранной модели загрузка изображения недоступна; файл сохранён и не будет отправлен.</small>}
-          <div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
+          <div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : !isAuthenticated ? 'Войти и запустить' : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
         </form>}
 
       </section>}

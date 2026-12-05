@@ -7,21 +7,50 @@ import { TelegramScenarios } from '../scenarios/TelegramScenarios';
 import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 
 function ReturnToCatalog() {
-  return <a className="medicine-back-link" href="https://neyro-studio-ui.onrender.com/">← Вернуться в WebApp</a>;
+  if (!window.Telegram?.WebApp?.initData) return null;
+  return <a className="medicine-back-link" href="/app">← Вернуться в WebApp</a>;
+}
+
+function AuthDialog({ open, loginReady, loginBusy, error, onLogin, onClose }: {
+  open: boolean;
+  loginReady: boolean;
+  loginBusy: boolean;
+  error: string | null;
+  onLogin: () => void;
+  onClose: () => void;
+}) {
+  if (!open) return null;
+  return (
+    <div className="auth-modal-backdrop">
+      <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+        <button className="auth-modal-close" type="button" onClick={onClose} aria-label="Закрыть">×</button>
+        <div className="eyebrow">Запуск генерации</div>
+        <h2 id="auth-modal-title">Войдите, чтобы продолжить</h2>
+        <p>Ваш выбор и запрос останутся в форме. После входа вернитесь к ней и подтвердите запуск.</p>
+        <button className="button primary auth-button" type="button" onClick={onLogin} disabled={!loginReady || loginBusy}>
+          {loginBusy ? 'Подтверждаем вход…' : loginReady ? 'Продолжить через Telegram' : 'Подготавливаем безопасный вход…'}
+        </button>
+        {error && <p className="auth-error" role="alert">{error}</p>}
+        <small>Авторизация проходит на стороне Telegram. NEYRONIX получает основные данные профиля, но не получает доступ к номеру телефона или сообщениям.</small>
+      </section>
+    </div>
+  );
 }
 
 export function Dashboard() {
-  const demo = new URLSearchParams(window.location.search).get('demo') === '1';
-  const featureMedicine = new URLSearchParams(window.location.search).get('feature') === 'medicine';
-  const featureSelfie = new URLSearchParams(window.location.search).get('feature') === 'selfie';
-  const sectionModels = new URLSearchParams(window.location.search).get('section') === 'models';
-  const sectionScenarios = new URLSearchParams(window.location.search).get('section') === 'scenarios';
+  const searchParams = new URLSearchParams(window.location.search);
+  const featureMedicine = searchParams.get('feature') === 'medicine';
+  const featureSelfie = searchParams.get('feature') === 'selfie';
+  const sectionScenarios = searchParams.get('section') === 'scenarios';
+  const [isAuthenticated, setIsAuthenticated] = useState(hasSession());
+  const sectionModels = searchParams.get('section') === 'models'
+    || (!isAuthenticated && !sectionScenarios && !featureMedicine && !featureSelfie);
   const [credits, setCredits] = useState<number | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [authRequired, setAuthRequired] = useState(false);
+  const [authRequired, setAuthRequired] = useState(searchParams.get('auth') === '1');
   const [authReady, setAuthReady] = useState(false);
   const [loginChallenge, setLoginChallenge] = useState<TelegramLoginChallenge | null>(null);
   const [loginChallengeError, setLoginChallengeError] = useState<string | null>(null);
@@ -38,31 +67,26 @@ export function Dashboard() {
   };
 
   useEffect(() => {
-    if (demo) {
-      setCredits(100);
-      setProjects([]);
-      setAuthReady(true);
-      return;
-    }
     const initData = window.Telegram?.WebApp?.initData || getTelegramHandoff();
     if (!initData && !hasSession()) {
-      setAuthRequired(true);
+      setIsAuthenticated(false);
       setAuthReady(true);
       return;
     }
     const login = initData ? apiClient.loginWithTelegram(initData) : Promise.resolve(null);
     void login
       .then(loadCabinet)
+      .then(() => setIsAuthenticated(true))
       .catch(() => {
         clearSession();
-        setAuthRequired(true);
+        setIsAuthenticated(false);
         setError('Сессия истекла. Войдите через Telegram ещё раз.');
       })
       .finally(() => setAuthReady(true));
-  }, [demo]);
+  }, []);
 
   useEffect(() => {
-    if (!authRequired || demo) return;
+    if (!authRequired) return;
     let active = true;
     setLoginChallenge(null);
     setLoginChallengeError(null);
@@ -72,7 +96,7 @@ export function Dashboard() {
         if (active) setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось подготовить вход через Telegram.');
       });
     return () => { active = false; };
-  }, [authRequired, demo]);
+  }, [authRequired]);
 
   const startTelegramLogin = () => {
     const challenge = loginChallenge;
@@ -99,6 +123,7 @@ export function Dashboard() {
         void apiClient.loginWithTelegramIdToken(result.id_token, challenge.nonce)
           .then(loadCabinet)
           .then(() => {
+            setIsAuthenticated(true);
             setError(null);
             setAuthRequired(false);
           })
@@ -124,85 +149,82 @@ export function Dashboard() {
     finally { setBusy(false); }
   };
 
-  if (!authReady && !demo) return <main className="cabinet"><TopBar cabinet /><section className="shell auth-page"><div className="auth-card"><p>Проверяем авторизацию…</p></div></section></main>;
-
-  if (authRequired) return (
-    <main className="cabinet">
-      <TopBar cabinet />
-      <section className="shell auth-page">
-        <div className="auth-card">
-          <div className="eyebrow">Личный кабинет NEYRONIX</div>
-          <h1>Войти или создать аккаунт</h1>
-          <p>Войдите через Telegram. Этот же аккаунт откроется в мини-приложении NEYRONIX в Telegram.</p>
-          <button className="button primary auth-button" onClick={startTelegramLogin} disabled={!loginChallenge || loginBusy}>
-            {loginBusy ? 'Подтверждаем вход…' : loginChallenge ? 'Войти или зарегистрироваться через Telegram' : 'Подготавливаем безопасный вход…'}
-          </button>
-          {loginChallengeError && <p className="auth-error" role="alert">{loginChallengeError}</p>}
-          <small>При первом входе профиль создастся автоматически. Номер телефона и доступ к сообщениям не запрашиваются.</small>
-        </div>
-      </section>
-    </main>
+  const authDialog = (
+    <AuthDialog
+      open={authRequired}
+      loginReady={Boolean(loginChallenge)}
+      loginBusy={loginBusy}
+      error={loginChallengeError}
+      onLogin={startTelegramLogin}
+      onClose={() => setAuthRequired(false)}
+    />
   );
+
+  if (!authReady && isAuthenticated) return <main className="cabinet"><TopBar cabinet authenticated={false} onLogin={() => setAuthRequired(true)} /><section className="shell auth-page"><div className="auth-card"><p>Загружаем ваше пространство…</p></div></section></main>;
 
   if (sectionModels) return (
     <main className="cabinet">
-      <TopBar cabinet />
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
-          <ModelHub demo={demo} initialTasks={tasks} />
+          <ModelHub isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="create" href="/app?section=models#model-hub">+</a><a href="/app#billing">Профиль</a></nav>
+      {authDialog}
     </main>
   );
 
   if (sectionScenarios) return (
     <main className="cabinet">
-      <TopBar cabinet />
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a className="active" href="/app?section=scenarios">Готовые сценарии</a><a href="/app#projects">Проекты</a><a href="/app#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
-          <TelegramScenarios demo={demo} />
+          <TelegramScenarios />
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a className="active" href="/app?section=scenarios">Сценарии</a><a className="create" href="/app?section=scenarios#scenarios">+</a><a href="/app#billing">Профиль</a></nav>
+      {authDialog}
     </main>
   );
 
   if (featureMedicine) return (
     <main className="cabinet">
-      <TopBar cabinet />
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
-          <MedicalWorkspace demo={demo} />
+          <MedicalWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} />
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">🩺 Медицина</a><a className="create" href="/app?feature=medicine#chat">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
+      {authDialog}
     </main>
   );
 
   if (featureSelfie) return (
     <main className="cabinet">
-      <TopBar cabinet />
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a className="active" href="/app?feature=selfie">Селфи со звездой</a><a href="/app#projects">Проекты</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
-          <SelfieWorkspace demo={demo} initialTasks={tasks} />
+          <SelfieWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=selfie">⭐ Селфи</a><a className="create" href="/app?feature=selfie#selfie-form">+</a><a href="/app#projects">Проекты</a><a href="/app#billing">Профиль</a></nav>
+      {authDialog}
     </main>
   );
 
   return (
     <main className="cabinet">
-      <TopBar cabinet />
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="#chat">Чат</a><a href="#create">Создать</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
@@ -217,6 +239,7 @@ export function Dashboard() {
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="create" href="#create">+</a><a href="#billing">Профиль</a></nav>
+      {authDialog}
     </main>
   );
 }

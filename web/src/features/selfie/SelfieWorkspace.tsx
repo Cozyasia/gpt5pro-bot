@@ -1,7 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
 import { apiClient, Project, Task } from '../../api/client';
 
-type Props = { demo?: boolean; initialTasks?: Task[] };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
 type Preset = 'celebrity' | 'character' | 'movie' | 'luxury' | 'ads' | 'custom';
 
 const presets: Array<{ id: Preset; icon: string; title: string; description: string }> = [
@@ -26,7 +26,7 @@ function isCompleted(task: Task | null) {
   return task?.state === 'completed';
 }
 
-export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
+export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
   const [preset, setPreset] = useState<Preset>('celebrity');
   const [prompt, setPrompt] = useState(starterPrompts.celebrity);
   const [reference, setReference] = useState<File | null>(null);
@@ -45,13 +45,16 @@ export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
   }, []);
 
   useEffect(() => {
-    if (demo) return;
+    if (!isAuthenticated) {
+      setHistory([]);
+      return;
+    }
     if (initialTasks.length > 0) {
       setHistory(initialTasks.filter((item) => item.kind === 'selfie'));
       return;
     }
     void apiClient.getTasks().then((tasks) => setHistory(tasks.filter((item) => item.kind === 'selfie'))).catch(() => undefined);
-  }, [demo, initialTasks]);
+  }, [isAuthenticated, initialTasks]);
 
   const choosePreset = (next: Preset) => {
     setPreset(next);
@@ -82,14 +85,14 @@ export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !reference || !prompt.trim()) return;
+    if (!isAuthenticated) {
+      setNotice('Войдите через Telegram, чтобы создать селфи. Фото и описание останутся в форме.');
+      onRequireAuth?.();
+      return;
+    }
     setBusy(true); setError(null); setNotice(null); setTask(null);
     if (resultUrlRef.current) { URL.revokeObjectURL(resultUrlRef.current); resultUrlRef.current = null; setResultUrl(null); }
     try {
-      if (demo) {
-        setTask({ id: 'demo-selfie', kind: 'selfie', state: 'completed', result: { image_url: '' } });
-        setNotice('Демо готово. В рабочем кабинете изображение будет создано от загруженного селфи.');
-        return;
-      }
       const projects = await apiClient.getProjects();
       const targetProject = projects.find((item) => item.name === 'AI-Селфи') || await apiClient.createProject('AI-Селфи');
       setProject(targetProject);
@@ -121,7 +124,12 @@ export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
   };
 
   const openHistoryImage = async (item: Task) => {
-    if (item.state !== 'completed' || busy || demo) return;
+    if (!isAuthenticated) {
+      setNotice('Войдите через Telegram, чтобы открыть сохранённые результаты.');
+      onRequireAuth?.();
+      return;
+    }
+    if (item.state !== 'completed' || busy) return;
     setBusy(true); setError(null);
     try {
       const url = await apiClient.downloadSelfieImage(item.id);
@@ -156,9 +164,9 @@ export function SelfieWorkspace({ demo = false, initialTasks = [] }: Props) {
         <div className="selfie-submit-row"><span>Ориентировочная стоимость: <strong>15 кредитов</strong></span><button className="button primary" type="submit" disabled={busy || !reference || !prompt.trim()}>{busy ? 'Создаём AI-селфи…' : 'Создать AI-селфи ✨'}</button></div>
       </form>}
 
-      {tab === 'create' && (resultUrl || (demo && isCompleted(task))) && <section className="selfie-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>Ваш AI-кадр</h2></div><span className="selfie-status">● готово</span></div>{resultUrl ? <img src={resultUrl} alt="Сгенерированное AI-селфи" /> : <div className="selfie-demo-result">🤖<strong>Здесь появится готовое селфи</strong><span>В рабочем режиме результат загрузится после обработки.</span></div>}<p>Изображение создано генеративной моделью и доступно в истории задач.</p></section>}
+      {tab === 'create' && resultUrl && <section className="selfie-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>Ваш AI-кадр</h2></div><span className="selfie-status">● готово</span></div><img src={resultUrl} alt="Сгенерированное AI-селфи" /><p>Изображение создано генеративной моделью и доступно в истории задач.</p></section>}
 
-      {tab === 'history' && <section className="selfie-history"><div className="section-title"><div><div className="section-kicker">Сохранённые работы</div><h2>История AI-селфи</h2></div><span className="archive-count">{history.length} работ</span></div>{history.length === 0 ? <div className="empty-card">Здесь появятся созданные AI-селфи. Начните с загрузки своего фото.</div> : <div className="selfie-history-list">{history.map((item) => <button type="button" className="selfie-history-row" key={item.id} onClick={() => void openHistoryImage(item)} disabled={busy || item.state !== 'completed'}><span className="selfie-history-icon">⭐</span><span><strong>{item.state === 'completed' ? 'AI-селфи готово' : 'Обработка AI-селфи'}</strong><small>{item.state === 'completed' ? 'Открыть изображение' : item.state}</small></span><b>→</b></button>)}</div>}</section>}
+      {tab === 'history' && <section className="selfie-history"><div className="section-title"><div><div className="section-kicker">Сохранённые работы</div><h2>История AI-селфи</h2></div><span className="archive-count">{history.length} работ</span></div>{history.length === 0 ? <div className="empty-card">{isAuthenticated ? 'Здесь появятся созданные AI-селфи. Начните с загрузки своего фото.' : <>Войдите через Telegram, чтобы увидеть сохранённые AI-селфи. <button className="button secondary" type="button" onClick={onRequireAuth}>Войти через Telegram</button></>}</div> : <div className="selfie-history-list">{history.map((item) => <button type="button" className="selfie-history-row" key={item.id} onClick={() => void openHistoryImage(item)} disabled={busy || item.state !== 'completed'}><span className="selfie-history-icon">⭐</span><span><strong>{item.state === 'completed' ? 'AI-селфи готово' : 'Обработка AI-селфи'}</strong><small>{item.state === 'completed' ? 'Открыть изображение' : item.state}</small></span><b>→</b></button>)}</div>}</section>}
       {project && <small className="selfie-project-note">Проект: {project.name}</small>}
     </section>
   );
