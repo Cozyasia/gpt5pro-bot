@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { MouseEvent as ReactMouseEvent, useEffect, useMemo, useState } from 'react';
 import { apiClient, ModelDefinition } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
 
@@ -23,7 +23,7 @@ const examples = [
   { category: 'audio', icon: '◉', title: 'Работать с голосом', prompt: 'Надиктовать идею, распознать речь или подготовить озвучку' },
 ];
 
-function openInBrowser(event: React.MouseEvent<HTMLAnchorElement>, url: string) {
+function openInBrowser(event: ReactMouseEvent<HTMLAnchorElement>, url: string) {
   const webApp = window.Telegram?.WebApp;
   if (webApp?.initData && webApp.openLink) {
     event.preventDefault();
