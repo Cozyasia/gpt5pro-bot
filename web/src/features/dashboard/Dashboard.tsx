@@ -24,9 +24,9 @@ function AuthDialog({ open, loginReady, loginBusy, error, onLogin, onClose }: {
     <div className="auth-modal-backdrop">
       <section className="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
         <button className="auth-modal-close" type="button" onClick={onClose} aria-label="Закрыть">×</button>
-        <div className="eyebrow">Запуск генерации</div>
-        <h2 id="auth-modal-title">Войдите, чтобы продолжить</h2>
-        <p>Ваш выбор и запрос останутся в форме. После входа вернитесь к ней и подтвердите запуск.</p>
+        <div className="eyebrow">Личный кабинет</div>
+        <h2 id="auth-modal-title">Войти или создать аккаунт</h2>
+        <p>Войдите через Telegram. При первом входе профиль NEYRONIX создастся автоматически — в кабинете будут ваши проекты, история и кредиты.</p>
         <button className="button primary auth-button" type="button" onClick={onLogin} disabled={!loginReady || loginBusy}>
           {loginBusy ? 'Подтверждаем вход…' : loginReady ? 'Продолжить через Telegram' : 'Подготавливаем безопасный вход…'}
         </button>
@@ -56,6 +56,15 @@ export function Dashboard() {
   const [loginChallengeError, setLoginChallengeError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const closeAuthDialog = () => {
+    setAuthRequired(false);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('auth')) {
+      url.searchParams.delete('auth');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  };
 
   const loadCabinet = async () => {
     const [balance, loadedProjects, loadedTasks] = await Promise.all([
@@ -98,6 +107,23 @@ export function Dashboard() {
     return () => { active = false; };
   }, [authRequired]);
 
+  useEffect(() => {
+    if (!authRequired) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeAuthDialog();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', closeOnEscape);
+      document.body.style.overflow = '';
+    };
+  }, [authRequired]);
+
+  useEffect(() => {
+    if (authReady && isAuthenticated && searchParams.get('auth') === '1') closeAuthDialog();
+  }, [authReady, isAuthenticated]);
+
   const startTelegramLogin = () => {
     const challenge = loginChallenge;
     const telegramLogin = window.Telegram?.Login;
@@ -125,7 +151,7 @@ export function Dashboard() {
           .then(() => {
             setIsAuthenticated(true);
             setError(null);
-            setAuthRequired(false);
+            closeAuthDialog();
           })
           .catch((reason) => {
             clearSession();
@@ -156,11 +182,11 @@ export function Dashboard() {
       loginBusy={loginBusy}
       error={loginChallengeError}
       onLogin={startTelegramLogin}
-      onClose={() => setAuthRequired(false)}
+      onClose={closeAuthDialog}
     />
   );
 
-  if (!authReady && isAuthenticated) return <main className="cabinet"><TopBar cabinet authenticated={false} onLogin={() => setAuthRequired(true)} /><section className="shell auth-page"><div className="auth-card"><p>Загружаем ваше пространство…</p></div></section></main>;
+  if (!authReady && isAuthenticated) return <main className="cabinet"><TopBar cabinet authenticated={false} onLogin={() => setAuthRequired(true)} /><section className="shell auth-page"><div className="auth-card"><p>Загружаем ваше пространство…</p></div></section>{authDialog}</main>;
 
   if (sectionModels) return (
     <main className="cabinet">

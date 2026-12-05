@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiClient, ModelDefinition } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
+import heroMascot from '../../assets/neyronix-hero-mascot.webp';
 
 const MODEL_COLLATOR = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
 const categoryLabels: Record<string, string> = {
@@ -60,27 +61,7 @@ export function Landing() {
             <div className="landing-trust-row"><span><i>✓</i> Просмотр без регистрации</span><span><i>✓</i> Вход только перед запуском</span></div>
           </div>
           <div className="landing-showcase" aria-label="Обзор платформы NEYRONIX">
-            <div className="landing-showcase-frame">
-              <video
-                className="landing-showcase-video"
-                src="https://raw.githubusercontent.com/Cozyasia/gpt5pro-bot/df0c86b58fd255567e802bd2e335473960a1781d/assets/NeyroBot_start_Live_Centered_FullHD-2.mp4"
-                poster="https://raw.githubusercontent.com/Cozyasia/gpt5pro-bot/df0c86b58fd255567e802bd2e335473960a1781d/assets/neyronix_welcome.png"
-                autoPlay
-                muted
-                loop
-                playsInline
-                preload="metadata"
-                aria-label="Короткий обзор NEYRONIX"
-              />
-              <div className="landing-showcase-overlay">
-                <span className="showcase-live-dot" />
-                <span>NEYRONIX AI STUDIO</span>
-                <small>Одна платформа для разных задач</small>
-              </div>
-              <div className="landing-showcase-chip landing-showcase-chip--top">Подберите модель под задачу</div>
-              <div className="landing-showcase-chip landing-showcase-chip--bottom"><span>✦</span> Текст <b>·</b> Картинки <b>·</b> Видео</div>
-            </div>
-            <div className="landing-showcase-caption"><span className="caption-orb">N</span><span><strong>От идеи к готовому результату</strong><small>Выберите направление и изучите каталог</small></span><span className="caption-arrow">↗</span></div>
+            <img className="landing-showcase-mascot" src={heroMascot} alt="Робот NEYRONIX с папками для разных AI-задач" />
           </div>
         </div>
       </section>

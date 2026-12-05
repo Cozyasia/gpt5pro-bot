@@ -9,7 +9,7 @@ export function TopBar({ cabinet = false, authenticated = false, onLogin }: Prop
     ? <a className="topbar-login" href="/app">Мой кабинет</a>
     : onLogin
       ? <button className="topbar-login" type="button" onClick={onLogin}>Войти</button>
-      : <a className="topbar-login" href="/app?auth=1">Войти</a>;
+      : <a className="topbar-login" href="/app?section=models&auth=1">Войти</a>;
 
   return (
     <header className={`topbar ${cabinet ? 'topbar--cabinet' : 'topbar--public'}`}>
