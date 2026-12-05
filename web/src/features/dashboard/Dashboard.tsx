@@ -8,7 +8,7 @@ import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 
 function ReturnToCatalog() {
   if (!window.Telegram?.WebApp?.initData) return null;
-  return <a className="medicine-back-link" href="https://neyro-studio-ui.onrender.com/">← Вернуться в WebApp</a>;
+  return <a className="medicine-back-link" href="/app">← Вернуться в WebApp</a>;
 }
 
 function AuthDialog({ open, loginReady, loginBusy, error, onLogin, onClose }: {
