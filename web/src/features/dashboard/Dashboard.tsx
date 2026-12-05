@@ -7,6 +7,7 @@ import { TelegramScenarios } from '../scenarios/TelegramScenarios';
 import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 
 const TELEGRAM_LOGIN_PENDING_KEY = 'neyronix_telegram_login_pending';
+type PendingTelegramLogin = { state: string; nonce: string; codeVerifier: string; expiresAt: number };
 
 const encodeBase64Url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
@@ -111,10 +112,10 @@ export function Dashboard() {
       return;
     }
 
-    let pending: { state: string; nonce: string; codeVerifier: string; expiresAt: number } | null = null;
+    let pending: PendingTelegramLogin | null = null;
     try {
       const saved = window.sessionStorage.getItem(TELEGRAM_LOGIN_PENDING_KEY);
-      pending = saved ? JSON.parse(saved) as typeof pending : null;
+      pending = saved ? JSON.parse(saved) as PendingTelegramLogin : null;
     } catch { /* malformed or unavailable session storage */ }
     window.sessionStorage.removeItem(TELEGRAM_LOGIN_PENDING_KEY);
 
