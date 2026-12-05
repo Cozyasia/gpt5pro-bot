@@ -42,7 +42,13 @@ export type TelegramScenario = {
 };
 export type SelfieTaskResult = { image_url: string };
 export type Login = { access_token: string; expires_at: number; user: { id: number; telegram_user_id: number } };
-export type TelegramLoginChallenge = { client_id: string; nonce: string };
+export type TelegramLoginChallenge = {
+  client_id: string;
+  nonce: string;
+  flow?: 'popup' | 'authorization_code';
+  state?: string;
+  redirect_uri?: string;
+};
 export type MedicalProfile = {
   full_name: string;
   birth_date: string;
@@ -87,6 +93,7 @@ export type ApiClient = {
   loginWithTelegram: (initData: string) => Promise<Login>;
   createTelegramLoginChallenge: () => Promise<TelegramLoginChallenge>;
   loginWithTelegramIdToken: (idToken: string, nonce: string) => Promise<Login>;
+  loginWithTelegramCode: (payload: { code: string; state: string; nonce: string; code_verifier: string }) => Promise<Login>;
   getTasks: () => Promise<Task[]>;
   getModels: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: ModelDefinition[]; meta?: { comet?: Record<string, unknown> } }>;
   getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
@@ -177,6 +184,14 @@ export const apiClient: ApiClient = {
     const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram/oidc`, {
       method: 'POST',
       body: JSON.stringify({ id_token: idToken, nonce }),
+    });
+    window.localStorage.setItem(TOKEN_KEY, response.access_token);
+    return response;
+  },
+  loginWithTelegramCode: async (payload) => {
+    const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram/oidc/exchange`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
     window.localStorage.setItem(TOKEN_KEY, response.access_token);
     return response;

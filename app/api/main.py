@@ -14,8 +14,11 @@ from app.services.auth import (
 )
 from app.services.telegram_oidc import (
     TelegramLoginProviderUnavailable,
+    consume_telegram_login_code_challenge,
     consume_telegram_login_nonce,
+    create_telegram_login_code_challenge,
     create_telegram_login_nonce,
+    exchange_telegram_oidc_code,
     verify_telegram_oidc_id_token,
 )
 from app.api.routes import billing, catalog, chat, generations, medical, projects, scenarios, selfie
@@ -41,6 +44,13 @@ class TelegramLoginRequest(BaseModel):
 class TelegramOidcLoginRequest(BaseModel):
     id_token: str
     nonce: str
+
+
+class TelegramOidcCodeLoginRequest(BaseModel):
+    code: str
+    state: str
+    nonce: str
+    code_verifier: str
 
 
 class _UnavailableTextClient:
@@ -163,15 +173,32 @@ def create_app(
         }
 
     @app.post("/api/v1/auth/telegram/oidc/challenge")
-    def telegram_oidc_login_challenge() -> dict[str, str]:
+    def telegram_oidc_login_challenge(request: Request) -> dict[str, str]:
         client_id = settings.telegram_login_client_id
         if not client_id:
             raise HTTPException(
                 status_code=503,
                 detail="Вход через Telegram ещё не настроен на сайте.",
             )
+        if settings.telegram_login_client_secret:
+            origin = request.headers.get("origin", "").rstrip("/")
+            allowed_origins = {item.rstrip("/") for item in settings.web_origins}
+            if origin not in allowed_origins:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Вход через Telegram недоступен для этого домена.",
+                )
+            redirect_uri = f"{origin}/app"
+            state, nonce = create_telegram_login_code_challenge(db, redirect_uri)
+            return {
+                "client_id": client_id,
+                "nonce": nonce,
+                "state": state,
+                "flow": "authorization_code",
+                "redirect_uri": redirect_uri,
+            }
         nonce = create_telegram_login_nonce(db)
-        return {"client_id": client_id, "nonce": nonce}
+        return {"client_id": client_id, "nonce": nonce, "flow": "popup"}
 
     @app.post("/api/v1/auth/telegram/oidc")
     def telegram_oidc_login(request: TelegramOidcLoginRequest) -> dict:
@@ -188,6 +215,64 @@ def create_app(
                 request.nonce,
             )
             consume_telegram_login_nonce(db, request.nonce)
+        except TelegramLoginProviderUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Сервис проверки Telegram временно недоступен.",
+            ) from exc
+        except InvalidTelegramAuth as exc:
+            raise HTTPException(
+                status_code=401,
+                detail="Не удалось подтвердить вход через Telegram.",
+            ) from exc
+        user = upsert_telegram_user(db, identity)
+        access_token, expires_at = issue_access_token(
+            user.id,
+            session_secret,
+            settings.access_token_ttl_s,
+        )
+        return {
+            "access_token": access_token,
+            "expires_at": expires_at,
+            "user": {"id": user.id, "telegram_user_id": identity.telegram_user_id},
+        }
+
+    @app.post("/api/v1/auth/telegram/oidc/exchange")
+    def telegram_oidc_code_login(request: Request, payload: TelegramOidcCodeLoginRequest) -> dict:
+        client_id = settings.telegram_login_client_id
+        client_secret = settings.telegram_login_client_secret
+        if not client_id or not client_secret:
+            raise HTTPException(
+                status_code=503,
+                detail="Вход через Telegram ещё не настроен на сайте.",
+            )
+        origin = request.headers.get("origin", "").rstrip("/")
+        allowed_origins = {item.rstrip("/") for item in settings.web_origins}
+        if origin not in allowed_origins:
+            raise HTTPException(
+                status_code=403,
+                detail="Вход через Telegram недоступен для этого домена.",
+            )
+        redirect_uri = f"{origin}/app"
+        try:
+            consume_telegram_login_code_challenge(
+                db,
+                payload.state,
+                payload.nonce,
+                redirect_uri,
+            )
+            id_token = exchange_telegram_oidc_code(
+                payload.code,
+                client_id,
+                client_secret,
+                redirect_uri,
+                payload.code_verifier,
+            )
+            identity = verify_telegram_oidc_id_token(
+                id_token,
+                client_id,
+                payload.nonce,
+            )
         except TelegramLoginProviderUnavailable as exc:
             raise HTTPException(
                 status_code=503,

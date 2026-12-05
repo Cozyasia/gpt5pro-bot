@@ -6,6 +6,20 @@ import { ModelHub } from '../models/ModelHub';
 import { TelegramScenarios } from '../scenarios/TelegramScenarios';
 import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 
+const TELEGRAM_LOGIN_PENDING_KEY = 'neyronix_telegram_login_pending';
+
+const encodeBase64Url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+
+const createPkcePair = async () => {
+  const codeVerifier = encodeBase64Url(window.crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
+  return { codeVerifier, codeChallenge: encodeBase64Url(new Uint8Array(digest)) };
+};
+
 function ReturnToCatalog() {
   if (!window.Telegram?.WebApp?.initData) return null;
   return <a className="medicine-back-link" href="/app">← Вернуться в WebApp</a>;
@@ -28,8 +42,9 @@ function AuthDialog({ open, loginReady, loginBusy, error, onLogin, onClose }: {
         <h2 id="auth-modal-title">Войти или создать аккаунт</h2>
         <p>Войдите через Telegram. При первом входе профиль NEYRONIX создастся автоматически — в кабинете будут ваши проекты, история и кредиты.</p>
         <button className="button primary auth-button" type="button" onClick={onLogin} disabled={!loginReady || loginBusy}>
-          {loginBusy ? 'Подтверждаем вход…' : loginReady ? 'Продолжить через Telegram' : 'Подготавливаем безопасный вход…'}
+          {loginBusy ? 'Ожидаем ответ Telegram…' : loginReady ? 'Продолжить через Telegram' : 'Подготавливаем безопасный вход…'}
         </button>
+        {loginBusy && <p className="auth-wait">Подтвердите вход в Telegram, затем вернитесь в эту вкладку.</p>}
         {error && <p className="auth-error" role="alert">{error}</p>}
         <small>Авторизация проходит на стороне Telegram. NEYRONIX получает основные данные профиля, но не получает доступ к номеру телефона или сообщениям.</small>
       </section>
@@ -50,7 +65,9 @@ export function Dashboard() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [prompt, setPrompt] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [authRequired, setAuthRequired] = useState(searchParams.get('auth') === '1');
+  const [authRequired, setAuthRequired] = useState(
+    searchParams.get('auth') === '1' || searchParams.has('code') || searchParams.has('error'),
+  );
   const [authReady, setAuthReady] = useState(false);
   const [loginChallenge, setLoginChallenge] = useState<TelegramLoginChallenge | null>(null);
   const [loginChallengeError, setLoginChallengeError] = useState<string | null>(null);
@@ -76,6 +93,58 @@ export function Dashboard() {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    const oauthError = params.get('error');
+    if (!code && !oauthError) return;
+
+    const cleanUrl = new URL(window.location.href);
+    ['code', 'state', 'error', 'error_description'].forEach((key) => cleanUrl.searchParams.delete(key));
+    cleanUrl.searchParams.set('auth', '1');
+    window.history.replaceState({}, '', `${cleanUrl.pathname}${cleanUrl.search}${cleanUrl.hash}`);
+    setAuthRequired(true);
+
+    if (oauthError) {
+      window.sessionStorage.removeItem(TELEGRAM_LOGIN_PENDING_KEY);
+      setLoginChallengeError('Вход через Telegram не был завершён. Попробуйте ещё раз.');
+      return;
+    }
+
+    let pending: { state: string; nonce: string; codeVerifier: string; expiresAt: number } | null = null;
+    try {
+      const saved = window.sessionStorage.getItem(TELEGRAM_LOGIN_PENDING_KEY);
+      pending = saved ? JSON.parse(saved) as typeof pending : null;
+    } catch { /* malformed or unavailable session storage */ }
+    window.sessionStorage.removeItem(TELEGRAM_LOGIN_PENDING_KEY);
+
+    if (!code || !state || !pending || pending.state !== state || pending.expiresAt < Date.now()) {
+      setLoginChallengeError('Подтверждение Telegram не вернулось. Запустите вход ещё раз.');
+      return;
+    }
+
+    setLoginBusy(true);
+    setLoginChallengeError(null);
+    void apiClient.loginWithTelegramCode({
+      code,
+      state,
+      nonce: pending.nonce,
+      code_verifier: pending.codeVerifier,
+    })
+      .then(loadCabinet)
+      .then(() => {
+        setIsAuthenticated(true);
+        setError(null);
+        closeAuthDialog();
+      })
+      .catch((reason) => {
+        clearSession();
+        setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось войти через Telegram.');
+      })
+      .finally(() => setLoginBusy(false));
+  }, []);
+
+  useEffect(() => {
     const initData = window.Telegram?.WebApp?.initData || getTelegramHandoff();
     if (!initData && !hasSession()) {
       setIsAuthenticated(false);
@@ -98,7 +167,7 @@ export function Dashboard() {
     if (!authRequired) return;
     let active = true;
     setLoginChallenge(null);
-    setLoginChallengeError(null);
+    if (!searchParams.has('code') && !searchParams.has('error')) setLoginChallengeError(null);
     void apiClient.createTelegramLoginChallenge()
       .then((challenge) => { if (active) setLoginChallenge(challenge); })
       .catch((reason) => {
@@ -124,10 +193,9 @@ export function Dashboard() {
     if (authReady && isAuthenticated && searchParams.get('auth') === '1') closeAuthDialog();
   }, [authReady, isAuthenticated]);
 
-  const startTelegramLogin = () => {
+  const startTelegramLogin = async () => {
     const challenge = loginChallenge;
-    const telegramLogin = window.Telegram?.Login;
-    if (!challenge || !telegramLogin) {
+    if (!challenge) {
       setLoginChallengeError('Форма входа Telegram ещё загружается. Обновите страницу через несколько секунд.');
       return;
     }
@@ -138,28 +206,77 @@ export function Dashboard() {
     }
     setLoginBusy(true);
     setLoginChallengeError(null);
-    telegramLogin.auth(
-      { client_id: clientId, scope: ['profile'], lang: 'ru', nonce: challenge.nonce },
-      (result) => {
-        if (!result.id_token) {
-          setLoginBusy(false);
-          setLoginChallengeError(result.error ? 'Вход через Telegram отменён.' : 'Telegram не вернул подтверждение входа.');
-          return;
+
+    if (challenge.flow === 'authorization_code') {
+      try {
+        if (!challenge.state || !challenge.redirect_uri) {
+          throw new Error('Не удалось подготовить безопасный возврат на сайт.');
         }
-        void apiClient.loginWithTelegramIdToken(result.id_token, challenge.nonce)
-          .then(loadCabinet)
-          .then(() => {
-            setIsAuthenticated(true);
-            setError(null);
-            closeAuthDialog();
-          })
-          .catch((reason) => {
-            clearSession();
-            setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось войти через Telegram.');
-          })
-          .finally(() => setLoginBusy(false));
-      },
-    );
+        const { codeVerifier, codeChallenge } = await createPkcePair();
+        window.sessionStorage.setItem(TELEGRAM_LOGIN_PENDING_KEY, JSON.stringify({
+          state: challenge.state,
+          nonce: challenge.nonce,
+          codeVerifier,
+          expiresAt: Date.now() + 5 * 60 * 1000,
+        }));
+        const authUrl = new URL('https://oauth.telegram.org/auth');
+        authUrl.searchParams.set('response_type', 'code');
+        authUrl.searchParams.set('client_id', String(clientId));
+        authUrl.searchParams.set('redirect_uri', challenge.redirect_uri);
+        authUrl.searchParams.set('scope', 'openid profile');
+        authUrl.searchParams.set('state', challenge.state);
+        authUrl.searchParams.set('nonce', challenge.nonce);
+        authUrl.searchParams.set('code_challenge', codeChallenge);
+        authUrl.searchParams.set('code_challenge_method', 'S256');
+        window.location.assign(authUrl.toString());
+      } catch (reason) {
+        window.sessionStorage.removeItem(TELEGRAM_LOGIN_PENDING_KEY);
+        setLoginBusy(false);
+        setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось начать вход через Telegram.');
+      }
+      return;
+    }
+
+    const telegramLogin = window.Telegram?.Login;
+    if (!telegramLogin) {
+      setLoginBusy(false);
+      setLoginChallengeError('Форма входа Telegram ещё загружается. Обновите страницу через несколько секунд.');
+      return;
+    }
+    const popupTimeout = window.setTimeout(() => {
+      telegramLogin.close?.();
+      setLoginBusy(false);
+      setLoginChallengeError('Telegram не вернул подтверждение за 2 минуты. Запустите вход ещё раз.');
+    }, 120_000);
+    try {
+      telegramLogin.auth(
+        { client_id: clientId, scope: ['profile'], lang: 'ru', nonce: challenge.nonce },
+        (result) => {
+          window.clearTimeout(popupTimeout);
+          if (!result.id_token) {
+            setLoginBusy(false);
+            setLoginChallengeError(result.error ? 'Вход через Telegram отменён.' : 'Telegram не вернул подтверждение входа.');
+            return;
+          }
+          void apiClient.loginWithTelegramIdToken(result.id_token, challenge.nonce)
+            .then(loadCabinet)
+            .then(() => {
+              setIsAuthenticated(true);
+              setError(null);
+              closeAuthDialog();
+            })
+            .catch((reason) => {
+              clearSession();
+              setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось войти через Telegram.');
+            })
+            .finally(() => setLoginBusy(false));
+        },
+      );
+    } catch (reason) {
+      window.clearTimeout(popupTimeout);
+      setLoginBusy(false);
+      setLoginChallengeError(reason instanceof Error ? reason.message : 'Не удалось открыть Telegram.');
+    }
   };
 
   const createText = async (event: FormEvent) => {

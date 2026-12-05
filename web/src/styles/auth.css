@@ -6,6 +6,7 @@
 .auth-modal>p{margin:0 0 20px;color:#66748d;font-size:15px;line-height:1.6}
 .auth-modal .auth-button{display:flex;width:100%;min-height:54px;border:0;border-radius:14px;background:linear-gradient(110deg,#76ead6,#54c7c8);color:#071927;font:inherit;font-weight:850;cursor:pointer}
 .auth-modal .auth-button:disabled{opacity:.65;cursor:wait}
+.auth-modal .auth-wait{margin:12px 0 0;color:#52637d;font-size:13px;line-height:1.5}
 .auth-modal>small{display:block;margin-top:16px;color:#718096;font-size:12px;line-height:1.55}
 .auth-modal .auth-error{margin:14px 0 0;padding:12px 14px;border:1px solid #f1c1c1;border-radius:12px;background:#fff0f0;color:#a32626;font-size:14px;line-height:1.45}
 .auth-modal-close{position:absolute;top:15px;right:15px;display:grid;width:36px;height:36px;place-items:center;border:1px solid #dbe4f2;border-radius:11px;background:#fff;color:#42516a;font-size:23px;line-height:1;cursor:pointer}

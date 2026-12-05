@@ -12,6 +12,7 @@ declare global {
           options: { client_id: number; scope?: string[]; lang?: string; nonce?: string },
           callback: (result: { id_token?: string; error?: string }) => void,
         ) => void;
+        close?: () => void;
       };
     };
   }

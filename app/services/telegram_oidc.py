@@ -22,6 +22,7 @@ from app.services.auth import InvalidTelegramAuth, TelegramIdentity
 
 
 JWKS_URL = "https://oauth.telegram.org/.well-known/jwks.json"
+TOKEN_URL = "https://oauth.telegram.org/token"
 ISSUER = "https://oauth.telegram.org"
 _NONCE_TTL_S = 300
 _JWKS_TTL_S = 3600
@@ -44,6 +45,22 @@ def _b64url_decode(value: str) -> bytes:
 def create_telegram_login_nonce(db: Database, ttl_s: int = _NONCE_TTL_S) -> str:
     nonce = secrets.token_urlsafe(32)
     digest = hashlib.sha256(nonce.encode()).hexdigest()
+    _store_login_challenge(db, digest, ttl_s)
+    return nonce
+
+
+def create_telegram_login_code_challenge(
+    db: Database,
+    redirect_uri: str,
+    ttl_s: int = _NONCE_TTL_S,
+) -> tuple[str, str]:
+    state = secrets.token_urlsafe(32)
+    nonce = secrets.token_urlsafe(32)
+    _store_login_challenge(db, _oidc_code_challenge_digest(state, nonce, redirect_uri), ttl_s)
+    return state, nonce
+
+
+def _store_login_challenge(db: Database, digest: str, ttl_s: int) -> None:
     now = datetime.now(timezone.utc)
     with db.session() as session:
         session.execute(
@@ -55,13 +72,9 @@ def create_telegram_login_nonce(db: Database, ttl_s: int = _NONCE_TTL_S) -> str:
                 expires_at=now + timedelta(seconds=ttl_s),
             )
         )
-    return nonce
 
 
-def consume_telegram_login_nonce(db: Database, nonce: str) -> None:
-    if not nonce or len(nonce) > 256:
-        raise InvalidTelegramAuth("Invalid login challenge")
-    digest = hashlib.sha256(nonce.encode()).hexdigest()
+def _consume_login_challenge(db: Database, digest: str) -> None:
     now = datetime.now(timezone.utc)
     with db.session() as session:
         challenge = session.scalar(
@@ -77,6 +90,83 @@ def consume_telegram_login_nonce(db: Database, nonce: str) -> None:
         session.delete(challenge)
         if expires_at <= now:
             raise InvalidTelegramAuth("Login challenge expired")
+
+
+def consume_telegram_login_nonce(db: Database, nonce: str) -> None:
+    if not nonce or len(nonce) > 256:
+        raise InvalidTelegramAuth("Invalid login challenge")
+    digest = hashlib.sha256(nonce.encode()).hexdigest()
+    _consume_login_challenge(db, digest)
+
+
+def _oidc_code_challenge_digest(state: str, nonce: str, redirect_uri: str) -> str:
+    if (
+        not state or len(state) > 256
+        or not nonce or len(nonce) > 256
+        or not redirect_uri or len(redirect_uri) > 512
+    ):
+        raise InvalidTelegramAuth("Invalid login challenge")
+    return hashlib.sha256(f"{state}\0{nonce}\0{redirect_uri}".encode()).hexdigest()
+
+
+def consume_telegram_login_code_challenge(
+    db: Database,
+    state: str,
+    nonce: str,
+    redirect_uri: str,
+) -> None:
+    _consume_login_challenge(db, _oidc_code_challenge_digest(state, nonce, redirect_uri))
+
+
+def exchange_telegram_oidc_code(
+    code: str,
+    client_id: str,
+    client_secret: str,
+    redirect_uri: str,
+    code_verifier: str,
+) -> str:
+    if (
+        not code or len(code) > 2048
+        or not client_id
+        or not client_secret
+        or not redirect_uri
+        or not 43 <= len(code_verifier) <= 128
+    ):
+        raise InvalidTelegramAuth("Malformed Telegram authorization response")
+    try:
+        response = httpx.post(
+            TOKEN_URL,
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": client_id,
+                "code_verifier": code_verifier,
+            },
+            auth=(client_id, client_secret),
+            timeout=10.0,
+            follow_redirects=False,
+        )
+        if response.status_code >= 500:
+            raise TelegramLoginProviderUnavailable(
+                "Telegram login service is temporarily unavailable"
+            )
+        response.raise_for_status()
+        payload = response.json()
+    except TelegramLoginProviderUnavailable:
+        raise
+    except httpx.HTTPStatusError as exc:
+        raise InvalidTelegramAuth(
+            "Telegram authorization code could not be exchanged"
+        ) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise TelegramLoginProviderUnavailable(
+            "Telegram login service is temporarily unavailable"
+        ) from exc
+    id_token = payload.get("id_token") if isinstance(payload, dict) else None
+    if not isinstance(id_token, str) or not id_token:
+        raise InvalidTelegramAuth("Telegram did not return an ID token")
+    return id_token
 
 
 def _load_jwks(*, refresh: bool = False) -> list[dict[str, Any]]:

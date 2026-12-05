@@ -101,6 +101,7 @@ class RuntimeConfig:
     bot_token: str
     bot_username: str
     telegram_login_client_id: str
+    telegram_login_client_secret: str
     session_secret: str
     database_url: str
     data_dir: str
@@ -145,6 +146,7 @@ class RuntimeConfig:
             bot_token=_env("BOT_TOKEN") or _env("TELEGRAM_BOT_TOKEN"),
             bot_username=_env("BOT_USERNAME", "neyronixbot"),
             telegram_login_client_id=_env("TELEGRAM_LOGIN_CLIENT_ID"),
+            telegram_login_client_secret=_env("TELEGRAM_LOGIN_CLIENT_SECRET"),
             session_secret=_env("SESSION_SECRET"),
             database_url=_env("DATABASE_URL", "sqlite:////data/neyronix-web.db"),
             data_dir=_env("DATA_DIR", "/tmp/neyronix-data"),
