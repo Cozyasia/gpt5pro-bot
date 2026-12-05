@@ -34,10 +34,13 @@ export function Landing() {
     return () => { active = false; };
   }, []);
 
-  const featuredModels = useMemo(() => models
-    .filter((model) => model.web_enabled && model.status === 'ready')
-    .sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name))
-    .slice(0, 8), [models]);
+  const featuredModels = useMemo(() => {
+    const readyModels = models.filter((model) => model.web_enabled && model.status === 'ready');
+    const catalogueModels = readyModels.length > 0 ? readyModels : models;
+    return [...catalogueModels]
+      .sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name))
+      .slice(0, 8);
+  }, [models]);
 
   return (
     <main className="landing-page">
@@ -116,7 +119,7 @@ export function Landing() {
               ))}
             </div>
           ) : (
-            <div className="landing-model-empty"><span>✦</span><p>Откройте каталог, чтобы увидеть модели, доступные сейчас.</p><a href="/app?section=models">Перейти к моделям →</a></div>
+            <div className="landing-model-empty"><span>✦</span><p>Модели появятся здесь, когда каталог загрузится. Откройте полный список моделей.</p><a href="/app?section=models">Перейти к моделям →</a></div>
           )}
           <div className="landing-model-note"><span>Каталог можно изучить без аккаунта</span><span>Перед генерацией сайт предложит войти через Telegram</span></div>
         </section>
