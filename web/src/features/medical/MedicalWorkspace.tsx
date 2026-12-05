@@ -8,32 +8,28 @@ import {
   MedicalRecord,
 } from '../../api/client';
 
-type Props = { demo?: boolean };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void };
 type Tab = 'chat' | 'card' | 'archive';
 
-const demoProfile: MedicalProfile = {
+const emptyProfile: MedicalProfile = {
   full_name: '', birth_date: '', blood_type: '', allergies: '',
   chronic_conditions: '', medications: '', notes: '',
 };
 
-const demoConversation: MedicalConversation = {
-  id: 'demo-medical', title: 'Первая медицинская беседа', created_at: null,
-};
-
-export function MedicalWorkspace({ demo = false }: Props) {
+export function MedicalWorkspace({ isAuthenticated = false, onRequireAuth }: Props) {
   const [tab, setTab] = useState<Tab>('chat');
-  const [projectId, setProjectId] = useState('demo-medical-project');
-  const [profile, setProfile] = useState<MedicalProfile>(demoProfile);
-  const [conversations, setConversations] = useState<MedicalConversation[]>(demo ? [demoConversation] : []);
+  const [projectId, setProjectId] = useState('');
+  const [profile, setProfile] = useState<MedicalProfile>(emptyProfile);
+  const [conversations, setConversations] = useState<MedicalConversation[]>([]);
   const [records, setRecords] = useState<MedicalRecord[]>([]);
   const [messages, setMessages] = useState<MedicalMessage[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState(demo ? demoConversation.id : '');
+  const [activeConversationId, setActiveConversationId] = useState('');
   const [input, setInput] = useState('');
   const [saveToArchive, setSaveToArchive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(isAuthenticated ? null : 'Изучите раздел. Войти нужно перед отправкой материалов или сохранением медкарты.');
 
   const applyOverview = (overview: MedicalOverview) => {
     setProjectId(overview.project_id);
@@ -44,16 +40,20 @@ export function MedicalWorkspace({ demo = false }: Props) {
   };
 
   const loadMessages = async (conversationId: string) => {
-    if (demo || !conversationId) return;
+    if (!isAuthenticated || !conversationId) return;
     setError(null);
     try { setMessages(await apiClient.getMedicalMessages(conversationId)); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось загрузить беседу'); }
   };
 
   useEffect(() => {
-    if (demo) {
+    if (!isAuthenticated) {
+      setConversations([]);
       setMessages([]);
-      return;
+      setActiveConversationId('');
+      setRecords([]);
+      setProfile(emptyProfile);
+      return undefined;
     }
     let cancelled = false;
     void apiClient.getMedicalOverview().then(async (overview) => {
@@ -72,28 +72,26 @@ export function MedicalWorkspace({ demo = false }: Props) {
       if (!cancelled) setError(reason instanceof Error ? reason.message : 'Не удалось открыть AI-Медицину');
     });
     return () => { cancelled = true; };
-  }, [demo]);
+  }, [isAuthenticated]);
 
   useEffect(() => {
-    if (activeConversationId && !demo) void loadMessages(activeConversationId);
-  }, [activeConversationId]);
+    if (activeConversationId && isAuthenticated) void loadMessages(activeConversationId);
+  }, [activeConversationId, isAuthenticated]);
 
   const refreshOverview = async () => {
-    if (demo) return;
+    if (!isAuthenticated) return;
     const overview = await apiClient.getMedicalOverview();
     applyOverview(overview);
   };
 
   const createConversation = async () => {
+    if (!isAuthenticated) {
+      setNotice('Войдите через Telegram, чтобы создать медицинскую беседу.');
+      onRequireAuth?.();
+      return;
+    }
     setError(null);
     try {
-      if (demo) {
-        const next = { ...demoConversation, id: `demo-${Date.now()}`, title: 'Новая медицинская беседа' };
-        setConversations((items) => [next, ...items]);
-        setActiveConversationId(next.id);
-        setMessages([]);
-        return;
-      }
       const conversation = await apiClient.createMedicalConversation();
       setConversations((items) => [conversation, ...items]);
       setActiveConversationId(conversation.id);
@@ -104,24 +102,24 @@ export function MedicalWorkspace({ demo = false }: Props) {
   const sendMessage = async (event: FormEvent) => {
     event.preventDefault();
     const content = input.trim();
-    if (!content || busy || !activeConversationId) return;
+    if (!content || busy) return;
+    if (!isAuthenticated) {
+      setNotice('Войдите через Telegram, чтобы отправить запрос. Текст останется в форме.');
+      onRequireAuth?.();
+      return;
+    }
+    if (!activeConversationId) {
+      setNotice('Подготавливаем медицинскую беседу. Повторите отправку через мгновение.');
+      return;
+    }
     setBusy(true); setError(null); setNotice(null); setInput('');
     const userMessage: MedicalMessage = { id: `local-user-${Date.now()}`, role: 'user', content };
     setMessages((items) => [...items, userMessage]);
     try {
-      if (demo) {
-        const assistant: MedicalMessage = {
-          id: `local-assistant-${Date.now()}`,
-          role: 'assistant',
-          content: 'Демо-режим готов. В рабочем кабинете я сохраню беседу, учту медкарту и подготовлю справочный разбор с вопросами врачу.\n\n⚠️ Это не диагноз и не замена консультации врача.',
-        };
-        setMessages((items) => [...items, assistant]);
-      } else {
-        const response = await apiClient.sendMedicalMessage(activeConversationId, content, saveToArchive);
-        setMessages((items) => [...items, response.assistant_message]);
-        if (response.record) setRecords((items) => [response.record as MedicalRecord, ...items]);
-        setNotice(saveToArchive ? 'Ответ сохранён в архиве.' : 'Ответ добавлен в беседу.');
-      }
+      const response = await apiClient.sendMedicalMessage(activeConversationId, content, saveToArchive);
+      setMessages((items) => [...items, response.assistant_message]);
+      if (response.record) setRecords((items) => [response.record as MedicalRecord, ...items]);
+      setNotice(saveToArchive ? 'Ответ сохранён в архиве.' : 'Ответ добавлен в беседу.');
     } catch (reason) {
       setMessages((items) => items.filter((item) => item.id !== userMessage.id));
       setError(reason instanceof Error ? reason.message : 'Не удалось получить медицинский разбор');
@@ -130,7 +128,11 @@ export function MedicalWorkspace({ demo = false }: Props) {
 
   const saveProfile = async (event: FormEvent) => {
     event.preventDefault();
-    if (demo) { setNotice('В демо-режиме изменения видны только до обновления страницы.'); return; }
+    if (!isAuthenticated) {
+      setNotice('Войдите через Telegram, чтобы сохранить медкарту.');
+      onRequireAuth?.();
+      return;
+    }
     setBusy(true); setError(null);
     try { await apiClient.updateMedicalProfile(profile); setNotice('Медкарта сохранена.'); }
     catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось сохранить медкарту'); }
@@ -140,8 +142,16 @@ export function MedicalWorkspace({ demo = false }: Props) {
   const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file || uploading || !activeConversationId) return;
-    if (demo) { setNotice('В демо-режиме загрузка файлов отключена.'); return; }
+    if (!file || uploading) return;
+    if (!isAuthenticated) {
+      setNotice('Войдите через Telegram, затем выберите файл. Файл останется на устройстве.');
+      onRequireAuth?.();
+      return;
+    }
+    if (!activeConversationId) {
+      setNotice('Сначала дождитесь открытия медицинской беседы.');
+      return;
+    }
     setUploading(true); setError(null); setNotice(null);
     try {
       const asset = await apiClient.createAsset(projectId, file);
