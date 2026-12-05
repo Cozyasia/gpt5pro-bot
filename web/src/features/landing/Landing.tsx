@@ -1,4 +1,4 @@
-import { MouseEvent as ReactMouseEvent, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { apiClient, ModelDefinition } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
 
@@ -23,18 +23,8 @@ const examples = [
   { category: 'audio', icon: '◉', title: 'Работать с голосом', prompt: 'Надиктовать идею, распознать речь или подготовить озвучку' },
 ];
 
-function openInBrowser(event: ReactMouseEvent<HTMLAnchorElement>, url: string) {
-  const webApp = window.Telegram?.WebApp;
-  if (webApp?.initData && webApp.openLink) {
-    event.preventDefault();
-    webApp.openLink(url, { try_instant_view: false });
-  }
-}
-
 export function Landing() {
   const [models, setModels] = useState<ModelDefinition[]>([]);
-  const appUrl = `${window.location.origin}/app?section=models`;
-  const scenariosUrl = `${window.location.origin}/app?section=scenarios`;
 
   useEffect(() => {
     let active = true;
@@ -61,8 +51,8 @@ export function Landing() {
             <h1>Сильные AI-инструменты. В одном понятном пространстве.</h1>
             <p>Выберите нейросеть под задачу, посмотрите возможности и начните с готового примера. Каталог открыт для знакомства — Telegram-вход понадобится, когда вы решите запустить генерацию.</p>
             <div className="landing-hero-actions">
-              <a className="landing-button landing-button--primary" href="/app?section=models" onClick={(event) => openInBrowser(event, appUrl)}>Смотреть модели <span>↗</span></a>
-              <a className="landing-button landing-button--secondary" href="/app?section=scenarios" onClick={(event) => openInBrowser(event, scenariosUrl)}>Готовые сценарии</a>
+              <a className="landing-button landing-button--primary" href="/app?section=models">Смотреть модели <span>↗</span></a>
+              <a className="landing-button landing-button--secondary" href="/app?section=scenarios">Готовые сценарии</a>
             </div>
             <div className="landing-trust-row"><span><i>✓</i> Просмотр без регистрации</span><span><i>✓</i> Вход только перед запуском</span></div>
           </div>
