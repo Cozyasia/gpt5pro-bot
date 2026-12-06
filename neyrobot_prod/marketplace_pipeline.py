@@ -24,11 +24,19 @@ _SHOT_PLANS = {
         ("main", "главное изображение товара с свободной областью справа для инфографики"),
     ),
     Output.COMPLETE: (
-        ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре"),
+        ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре; товар расположен левее центра, справа оставлена чистая область для инфографики"),
         ("angle", "дополнительный естественный ракурс сбоку"),
         ("detail", "крупный план важной видимой детали и фактуры"),
         ("lifestyle", "товар в уместной реалистичной сцене использования"),
     ),
+}
+
+_OUTPUT_LABELS = {
+    "main": "главное фото",
+    "angle": "дополнительный ракурс",
+    "detail": "крупная деталь",
+    "lifestyle": "товар в сцене использования",
+    "infographic": "инфографика",
 }
 
 
@@ -154,7 +162,8 @@ async def generate_and_deliver(
                     chat_id=chat_id,
                     document=document,
                     caption=(
-                        f"AI-карточка товара {index + 1}/{len(artifacts)} — {name}. "
+                        f"AI-карточка товара {index + 1}/{len(artifacts)} — "
+                        f"{_OUTPUT_LABELS.get(name, name)}. "
                         "Проверьте соответствие оригиналу."
                     ),
                 )
@@ -201,12 +210,14 @@ async def recover_deliveries(*, bot, ledger) -> int:
                     continue
                 path = Path(output.path)
                 with path.open("rb") as document:
+                    output_name = path.stem.split("-", 1)[-1]
                     message = await bot.send_document(
                         chat_id=chat_id,
                         document=document,
                         caption=(
                             f"Восстановленная AI-карточка товара "
-                            f"{output.index + 1}/{len(job.outputs)}."
+                            f"{output.index + 1}/{len(job.outputs)} — "
+                            f"{_OUTPUT_LABELS.get(output_name, output_name)}."
                         ),
                     )
                 telegram_document = getattr(message, "document", None)
