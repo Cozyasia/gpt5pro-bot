@@ -104,10 +104,9 @@ def generate_product_image(
             request, shot_instruction=shot_instruction
         ),
         size="1024x1024",
-        response_format="b64_json",
         # openai==1.x does not expose this newer field in its typed signature,
         # but forwards extra_body to the current Images API.
-        extra_body={"quality": quality},
+        extra_body={"quality": quality, "output_format": "png"},
     )
     data = getattr(response, "data", None)
     encoded = getattr(data[0], "b64_json", None) if data else None

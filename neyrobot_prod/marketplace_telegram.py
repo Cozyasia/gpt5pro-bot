@@ -592,17 +592,17 @@ async def generate_callback(update, context, project):
             from .marketplace_pipeline import generate_and_deliver
             user_id = update.effective_user.id
             previous_job_id = context.user_data.get('mp_generation_job_id')
-            retrying_local_file_error = False
+            retrying_known_pre_generation_failure = False
             if (
                 isinstance(previous_job_id, str)
-                and await ledger.can_retry_local_image_serialization_failure(
+                and await ledger.can_retry_known_pre_generation_failure(
                     user_id=user_id,
                     idempotency_key=f'marketplace:{user_id}:{previous_job_id}',
                 )
             ):
                 job_id = uuid.uuid4().hex
                 context.user_data['mp_generation_job_id'] = job_id
-                retrying_local_file_error = True
+                retrying_known_pre_generation_failure = True
             else:
                 job_id = context.user_data.setdefault(
                     'mp_generation_job_id', uuid.uuid4().hex
@@ -619,10 +619,10 @@ async def generate_callback(update, context, project):
                     f'Подтверждённая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD). '
                     'Начинаю обработку.'
                 )
-            if retrying_local_file_error:
+            if retrying_known_pre_generation_failure:
                 start_message = (
-                    'Предыдущий запуск остановился до отправки фотографий генератору. '
-                    'Повторяю попытку.\n\n' + start_message
+                    'Предыдущая попытка завершилась до создания изображения. '
+                    'Запускаю повторно.\n\n' + start_message
                 )
             await message.reply_text(start_message)
             await generate_and_deliver(

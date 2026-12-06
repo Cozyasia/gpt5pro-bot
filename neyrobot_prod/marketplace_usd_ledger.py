@@ -298,10 +298,10 @@ class SQLiteUSDWalletLedger:
             )
             return changed.rowcount == 1
 
-    async def can_retry_local_image_serialization_failure(
+    async def can_retry_known_pre_generation_failure(
         self, *, user_id: int, idempotency_key: str
     ) -> bool:
-        """Allow a fresh attempt only when SDK file validation failed before any output."""
+        """Allow retry only for a rejected request that produced no output."""
         with self._connect() as con:
             row = con.execute(
                 "SELECT status,error_text,user_id FROM marketplace_jobs "
@@ -312,10 +312,17 @@ class SQLiteUSDWalletLedger:
                 not row
                 or row[0] != "failed"
                 or int(row[2]) != int(user_id)
-                or not str(row[1] or "").startswith(
-                    "Expected entry at `image` to be bytes"
-                )
             ):
+                return False
+            error = str(row[1] or "")
+            known_failure = (
+                error.startswith("Expected entry at `image` to be bytes")
+                or (
+                    "Error code: 400" in error
+                    and "Unknown parameter: 'response_format'" in error
+                )
+            )
+            if not known_failure:
                 return False
             outputs = con.execute(
                 "SELECT COUNT(*) FROM marketplace_outputs WHERE idempotency_key=?",
