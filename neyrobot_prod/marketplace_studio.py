@@ -33,6 +33,14 @@ class Stage(str, Enum):
     APPROVAL = "approval"
 
 
+BRIEF_FIELD_LABELS = (
+    "Товар",
+    "Точные характеристики",
+    "Дополнительные сведения",
+    "Визуальный стиль и ограничения",
+)
+
+
 @dataclass(frozen=True)
 class ProductProject:
     output: Output | None = None
@@ -42,12 +50,27 @@ class ProductProject:
     brief: str = ""
     attributes_confirmed: bool = False
     approved: bool = False
+    brief_answers: tuple[str, ...] = ()
+    brief_step: int = 0
+
+
+def compose_brief(answers: tuple[str, ...] | list[str]) -> str:
+    """Keep seller-confirmed fields labeled for image prompts and infographic text."""
+    lines = []
+    for label, answer in zip(BRIEF_FIELD_LABELS, answers):
+        value = str(answer or "").strip()
+        if value:
+            lines.append(f"{label}: {value}")
+    return "\n".join(lines)
 
 
 def select_output(project: ProductProject, output: Output) -> ProductProject:
     if project.stage != Stage.OUTPUT:
         raise ValueError("Output selection is not expected")
-    return replace(project, output=Output(output), stage=Stage.MARKETPLACE)
+    selected = Output(output)
+    if selected == Output.VIDEO:
+        raise ValueError("Видео товара пока не подключено. Выберите комплект фотографий.")
+    return replace(project, output=selected, stage=Stage.MARKETPLACE)
 
 
 def select_marketplace(project: ProductProject, marketplace: Marketplace) -> ProductProject:
@@ -74,11 +97,87 @@ def continue_after_references(project: ProductProject) -> ProductProject:
 
 
 def set_brief(project: ProductProject, text: str) -> ProductProject:
+    """Compatibility path for existing projects with one previously collected brief."""
     if project.stage != Stage.BRIEF:
         raise ValueError("Brief is not expected")
     if not text.strip():
         raise ValueError("Brief cannot be empty")
-    return replace(project, brief=text.strip(), stage=Stage.REVIEW)
+    return replace(
+        project,
+        brief=text.strip(),
+        brief_answers=(),
+        brief_step=0,
+        stage=Stage.REVIEW,
+        attributes_confirmed=False,
+        approved=False,
+    )
+
+
+def set_brief_answer(project: ProductProject, text: str) -> ProductProject:
+    """Save one answer in the four-step seller brief."""
+    if project.stage != Stage.BRIEF:
+        raise ValueError("Brief is not expected")
+    step = project.brief_step
+    if not 0 <= step < len(BRIEF_FIELD_LABELS):
+        raise ValueError("Brief step is not expected")
+    answer = str(text or "").strip()
+    if not answer:
+        if step == 0:
+            raise ValueError("Укажите название или категорию товара.")
+        raise ValueError("Напишите ответ или нажмите «Пропустить вопрос».")
+    answers = list(project.brief_answers[:len(BRIEF_FIELD_LABELS)])
+    answers.extend([""] * (len(BRIEF_FIELD_LABELS) - len(answers)))
+    answers[step] = answer
+    next_step = step + 1
+    return replace(
+        project,
+        brief=compose_brief(answers),
+        brief_answers=tuple(answers),
+        brief_step=next_step,
+        stage=Stage.REVIEW if next_step == len(BRIEF_FIELD_LABELS) else Stage.BRIEF,
+        attributes_confirmed=False,
+        approved=False,
+    )
+
+
+def skip_brief_answer(project: ProductProject) -> ProductProject:
+    """Skip an optional fact/style question without inventing product claims."""
+    if project.stage != Stage.BRIEF:
+        raise ValueError("Brief is not expected")
+    step = project.brief_step
+    if not 1 <= step < len(BRIEF_FIELD_LABELS):
+        raise ValueError("Первый вопрос о товаре пропустить нельзя.")
+    answers = list(project.brief_answers[:len(BRIEF_FIELD_LABELS)])
+    answers.extend([""] * (len(BRIEF_FIELD_LABELS) - len(answers)))
+    answers[step] = ""
+    next_step = step + 1
+    return replace(
+        project,
+        brief=compose_brief(answers),
+        brief_answers=tuple(answers),
+        brief_step=next_step,
+        stage=Stage.REVIEW if next_step == len(BRIEF_FIELD_LABELS) else Stage.BRIEF,
+        attributes_confirmed=False,
+        approved=False,
+    )
+
+
+def previous_brief_answer(project: ProductProject) -> ProductProject:
+    """Return to the previous prompt and clear its answer so it can be corrected."""
+    if project.stage != Stage.BRIEF or project.brief_step <= 0:
+        raise ValueError("Previous brief question is not available")
+    step = project.brief_step - 1
+    answers = list(project.brief_answers[:len(BRIEF_FIELD_LABELS)])
+    answers.extend([""] * (len(BRIEF_FIELD_LABELS) - len(answers)))
+    answers[step:] = [""] * (len(BRIEF_FIELD_LABELS) - step)
+    return replace(
+        project,
+        brief=compose_brief(answers),
+        brief_answers=tuple(answers),
+        brief_step=step,
+        attributes_confirmed=False,
+        approved=False,
+    )
 
 
 def confirm_attributes(project: ProductProject) -> ProductProject:
