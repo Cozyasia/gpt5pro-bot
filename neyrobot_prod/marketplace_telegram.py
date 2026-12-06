@@ -19,7 +19,9 @@ def load(data):
                           reference_ids=tuple(value.get('reference_ids', ())),
                           brief=value.get('brief', ''),
                           attributes_confirmed=bool(value.get('attributes_confirmed', False)),
-                          approved=bool(value.get('approved', False)))
+                          approved=bool(value.get('approved', False)),
+                          brief_answers=tuple(str(item) for item in (value.get('brief_answers') or ())[:4]),
+                          brief_step=int(value.get('brief_step', 0) or 0))
 
 
 def save(data, project):
@@ -27,7 +29,9 @@ def save(data, project):
                            marketplace=project.marketplace.value if project.marketplace else None,
                            stage=project.stage.value, reference_ids=list(project.reference_ids),
                            brief=project.brief, attributes_confirmed=project.attributes_confirmed,
-                           approved=project.approved)
+                           approved=project.approved,
+                           brief_answers=list(project.brief_answers),
+                           brief_step=project.brief_step)
 
 
 def _write_draft(db_path, user_id, project):
@@ -74,12 +78,22 @@ def _persist_context_draft(update, context, project):
         log.warning("Marketplace draft persist failed user_id=%s: %s", user_id, type(exc).__name__)
 
 
-def _restore_context_draft(update, context):
-    if STATE_KEY in context.user_data:
-        return True
+def _restore_context_draft(update, context, *, expected_stage=None):
+    """Restore a missing draft, or refresh a stale in-memory stage from SQLite."""
+    state_present = STATE_KEY in context.user_data
+    current_valid = False
+    if state_present:
+        try:
+            current = load(context.user_data)
+            current_valid = True
+            if expected_stage is None or current.stage == expected_stage:
+                return True
+        except Exception as exc:
+            log.warning("Marketplace in-memory draft rejected: %s", type(exc).__name__)
+
     user_id, db_path = _draft_identity(update, context)
     if not db_path or not user_id:
-        return False
+        return current_valid
     try:
         with sqlite3.connect(db_path, timeout=20) as con:
             row = con.execute(
@@ -87,25 +101,32 @@ def _restore_context_draft(update, context):
                 (user_id,),
             ).fetchone()
         if not row:
-            return False
+            return current_valid
         value = json.loads(row[0])
         project = load({STATE_KEY: value})
+        if expected_stage is not None and project.stage != expected_stage:
+            return current_valid
+        previous_stage = load(context.user_data).stage.value if current_valid else None
         save(context.user_data, project)
-        log.info("Marketplace draft restored user_id=%s stage=%s", user_id, project.stage.value)
+        event = "refreshed" if current_valid else "restored"
+        log.info(
+            "Marketplace draft %s from SQLite stage=%s previous_stage=%s",
+            event, project.stage.value, previous_stage,
+        )
         return True
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
-            log.warning("Marketplace draft restore failed user_id=%s: %s", user_id, type(exc).__name__)
-        return False
+            log.warning("Marketplace draft restore failed: %s", type(exc).__name__)
+        return current_valid
     except Exception as exc:
-        log.warning("Marketplace draft restore rejected user_id=%s: %s", user_id, type(exc).__name__)
-        return False
+        log.warning("Marketplace draft restore rejected: %s", type(exc).__name__)
+        return current_valid
 
 
 def buttons(project):
     if project.stage == Stage.OUTPUT:
         return [('Студийные фото', 'mp:output:photos'), ('Главное фото + инфографика', 'mp:output:infographics'),
-                ('Видео товара', 'mp:output:video'), ('Полный комплект', 'mp:output:complete')]
+('Полный комплект', 'mp:output:complete')]
     if project.stage == Stage.MARKETPLACE:
         return [(name, 'mp:market:' + value) for name, value in
                 [('Wildberries', 'wildberries'), ('Ozon', 'ozon'), ('Яндекс Маркет', 'yandex'),
@@ -113,12 +134,30 @@ def buttons(project):
     if project.stage == Stage.REFERENCES:
         return [('Добавить фото', 'mp:more'), ('Продолжить', 'mp:continue'),
                 ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
+    if project.stage == Stage.BRIEF:
+        controls = []
+        if project.brief_step > 0:
+            controls.append(('Предыдущий вопрос', 'mp:brief:previous'))
+            if project.brief_step < 4:
+                controls.append(('Пропустить вопрос', 'mp:brief:skip'))
+        else:
+            controls.append(('Назад к фотографиям', 'mp:back'))
+        controls.append(('Отмена', 'mp:cancel'))
+        return controls
     if project.stage == Stage.REVIEW:
-        return [('Характеристики верны', 'mp:confirm'), ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
+        return [('Характеристики верны', 'mp:confirm'), ('Исправить последний ответ', 'mp:back'), ('Отмена', 'mp:cancel')]
     if project.stage == Stage.APPROVAL:
         return [('Проверить задание', 'mp:preview'), ('Рассчитать стоимость', 'mp:quote'),
                 ('Создать за указанную стоимость', 'mp:generate'), ('Отмена', 'mp:cancel')]
     return [('Отмена', 'mp:cancel')]
+
+
+_BRIEF_PROMPTS = (
+    "📝 Шаг 1/4 — товар. Как называется товар? Укажите категорию и бренд/модель, если известны. Если не уверены — опишите предмет своими словами, мы не будем угадывать скрытые сведения.",
+    "📋 Шаг 2/4 — характеристики. Какие точные данные известны: размер или объём, материал, цвет, комплектация, совместимость? Укажите только то, что подтверждено; неизвестные сведения можно пропустить.",
+    "⭐ Шаг 3/4 — факты для инфографики. Назовите до трёх подтверждённых преимуществ или характеристик, которые можно показать на карточке. Не добавляем обещания, сертификаты и свойства, которых вы не подтвердили.",
+    "🎨 Шаг 4/4 — оформление. Какой фон и настроение нужны: светлая студия, премиальный тёмный фон или сцена использования? Укажите, что в товаре и упаковке нельзя менять."
+)
 
 
 def prompt(project):
@@ -129,11 +168,15 @@ def prompt(project):
     if project.stage == Stage.REFERENCES:
         return upload_message(project)
     if project.stage == Stage.BRIEF:
-        return 'Опишите товар текстом или голосом. Подтвердите его характеристики.'
+        step = min(max(int(project.brief_step), 0), len(_BRIEF_PROMPTS) - 1)
+        if step == 2 and project.output == Output.PHOTOS:
+            return ("🎯 Шаг 3/4 — сценарий съёмки. Кто обычно покупает товар и как его используют? "
+                    "Какие детали стоит выделить в ракурсах? Это поможет выбрать сцены, но не станет текстом на фото.")
+        return _BRIEF_PROMPTS[step]
     if project.stage == Stage.REVIEW:
-        return ('Проверьте описание товара:\n\n' + project.brief +
+        return ('Проверьте бриф товара:\n\n' + (project.brief or '—') +
                 '\n\nФотографий: ' + str(len(project.reference_ids)) +
-                '\nПодтвердите характеристики или вернитесь для исправления.')
+                '\nПодтвердите характеристики или вернитесь к последнему ответу.')
     return ('Характеристики подтверждены. Проверьте задание, получите точную стоимость '
             'и только затем подтвердите создание комплекта.')
 
@@ -145,6 +188,12 @@ def apply_action(project, action):
         return back(project)
     if action == 'more' and project.stage == Stage.REFERENCES:
         return project
+    if action == 'brief:skip':
+        from .marketplace_studio import skip_brief_answer
+        return skip_brief_answer(project)
+    if action == 'brief:previous':
+        from .marketplace_studio import previous_brief_answer
+        return previous_brief_answer(project)
     if action == 'confirm':
         from .marketplace_studio import confirm_attributes
         return confirm_attributes(project)
@@ -237,11 +286,16 @@ async def callback(update, context):
 async def receive_photo(update, context):
     """Return False when this update belongs to another bot workflow."""
     from .marketplace_studio import add_references
-    _restore_context_draft(update, context)
+    _restore_context_draft(update, context, expected_stage=Stage.REFERENCES)
     if STATE_KEY not in context.user_data or not update.message or not update.message.photo:
         return False
-    project = load(context.user_data)
+    try:
+        project = load(context.user_data)
+    except Exception as exc:
+        log.warning("Marketplace photo ignored; invalid draft: %s", type(exc).__name__)
+        return False
     if project.stage != Stage.REFERENCES:
+        log.info("Marketplace photo not consumed: draft stage=%s", project.stage.value)
         return False
     try:
         project = add_references(project, (update.message.photo[-1].file_id,))
@@ -286,15 +340,15 @@ async def receive_transcript(update, context, transcript):
     Speech-to-text remains the host application's responsibility; this function
     must be called only after a successful transcription.
     """
-    from .marketplace_studio import set_brief
-    _restore_context_draft(update, context)
+    from .marketplace_studio import set_brief_answer
+    _restore_context_draft(update, context, expected_stage=Stage.BRIEF)
     if STATE_KEY not in context.user_data or not update.message:
         return False
     project = load(context.user_data)
     if project.stage != Stage.BRIEF:
         return False
     try:
-        project = set_brief(project, transcript)
+        project = set_brief_answer(project, transcript)
     except ValueError as error:
         await update.message.reply_text(str(error))
         return True
