@@ -10,6 +10,7 @@ import io
 from dataclasses import dataclass
 
 from .marketplace_generation import GenerationRequest, build_product_image_prompt
+from .marketplace_profiles import marketplace_profile
 
 
 @dataclass(frozen=True)
@@ -103,7 +104,7 @@ def generate_product_image(
         prompt=build_product_image_prompt(
             request, shot_instruction=shot_instruction
         ),
-        size="1024x1024",
+        size=marketplace_profile(request.marketplace).provider_size,
         # openai==1.x does not expose this newer field in its typed signature,
         # but forwards extra_body to the current Images API.
         extra_body={"quality": quality, "output_format": "png"},

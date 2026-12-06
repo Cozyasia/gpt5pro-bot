@@ -13,6 +13,7 @@ from typing import Callable
 
 from .marketplace_generation import GenerationRequest
 from .marketplace_studio import Output
+from .marketplace_profiles import marketplace_profile
 
 
 _OUTPUT_COUNTS = {
@@ -81,7 +82,12 @@ def build_marketplace_quote_service(
         if counts is None:
             raise ValueError("Для видео нужен отдельный видеоконвейер.")
         provider_count, delivered_count = counts
-        provider_cost = unit_cost * provider_count
+        profile = marketplace_profile(request.marketplace)
+        width, height = (int(part) for part in profile.provider_size.split("x", 1))
+        # The configured unit budget is based on a 1024x1024 image. Scale the
+        # conservative provider allowance with generated pixel area.
+        area_multiplier = Decimal(width * height) / Decimal(1024 * 1024)
+        provider_cost = unit_cost * area_multiplier * provider_count
         provider_cost_float = float(provider_cost)
         retail = Decimal(str(retail_usd(provider_cost_float)))
         if not retail.is_finite() or retail <= 0:

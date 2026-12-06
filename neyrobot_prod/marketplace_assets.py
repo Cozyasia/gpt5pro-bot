@@ -4,7 +4,9 @@ from __future__ import annotations
 import io
 import re
 
-from PIL import Image, ImageDraw, ImageFont, ImageStat
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
+
+from .marketplace_profiles import marketplace_profile
 
 
 _FONT_PATHS = (
@@ -76,12 +78,13 @@ def _split_facts(value: str) -> list[str]:
 
 
 def _brief_content(brief: str) -> tuple[str, list[str], str]:
-    """Return title, seller-confirmed facts and a product-colour hint."""
+    """Return a title, up to three print-safe facts, and product-colour hints."""
     recognized = {}
     labels = {
         "Товар",
         "Точные характеристики",
         "Дополнительные сведения",
+        "Факты для инфографики",
     }
     for raw_line in str(brief or "").splitlines():
         label, separator, value = raw_line.partition(":")
@@ -90,12 +93,14 @@ def _brief_content(brief: str) -> tuple[str, list[str], str]:
 
     if recognized:
         title = _clean(recognized.get("Товар", ""))
-        facts = []
-        for label in ("Точные характеристики", "Дополнительные сведения"):
-            facts.extend(_split_facts(recognized.get(label, "")))
-        palette_hint = " ".join(
-            [title, recognized.get("Точные характеристики", ""), recognized.get("Дополнительные сведения", "")]
-        )
+        exact = _split_facts(recognized.get("Точные характеристики", ""))
+        extra_text = recognized.get("Факты для инфографики", "") or recognized.get("Дополнительные сведения", "")
+        extra = _split_facts(extra_text)
+        palette_hint = " ".join((title, recognized.get("Точные характеристики", "")))
+        # Seller-selected benefits lead; fill remaining space with exact specs.
+        facts = extra[:3]
+        if len(facts) < 3:
+            facts.extend(exact[: 3 - len(facts)])
     else:
         entries = [_clean(line) for line in str(brief or "").splitlines() if _clean(line)]
         title = entries[0] if entries else ""
@@ -108,14 +113,14 @@ def _brief_content(brief: str) -> tuple[str, list[str], str]:
     seen = set()
     for fact in facts:
         key = fact.casefold()
-        if key not in seen:
+        if key and key not in seen and key not in _clean(title).casefold():
             seen.add(key)
             unique.append(fact)
     if not title and unique:
         title, unique = unique[0], unique[1:]
     if not title and not unique:
         raise ValueError("Для инфографики нужен подтверждённый текст.")
-    return title, unique, palette_hint or title
+    return title, unique[:3], palette_hint or title
 
 
 def _product_accent(text: str) -> tuple[int, int, int, int]:
@@ -127,16 +132,8 @@ def _product_accent(text: str) -> tuple[int, int, int, int]:
 
 
 def _marketplace_accent(marketplace: str | None, product_accent):
-    key = str(marketplace or "").casefold().replace(" ", "").replace("-", "")
-    aliases = {
-        "wildberries": "wildberries",
-        "wb": "wildberries",
-        "ozon": "ozon",
-        "yandex": "yandex",
-        "яндекс": "yandex",
-        "amazon": "amazon",
-    }
-    return _MARKETPLACE_ACCENTS.get(aliases.get(key), product_accent)
+    profile = marketplace_profile(marketplace)
+    return profile.accent or product_accent
 
 
 def _relative_luminance(rgb) -> float:
@@ -179,33 +176,81 @@ def _wrap_to_width(text: str, font, max_width: int) -> list[str]:
     return lines
 
 
+def format_marketplace_image(source_png: bytes, marketplace: str | None) -> bytes:
+    """Create the target canvas without cropping or stretching the product."""
+    try:
+        with Image.open(io.BytesIO(source_png)) as original:
+            source = ImageOps.exif_transpose(original).convert("RGB")
+    except Exception as exc:
+        raise ValueError("Не удалось прочитать изображение товара.") from exc
+
+    profile = marketplace_profile(marketplace)
+    target_size = profile.canvas_size
+    if target_size is None:
+        output = io.BytesIO()
+        source.save(output, format="PNG", optimize=True)
+        return output.getvalue()
+
+    if source.size == target_size:
+        canvas = source
+    else:
+        foreground = ImageOps.contain(source, target_size, method=Image.Resampling.LANCZOS)
+        if foreground.size == target_size:
+            canvas = foreground
+        else:
+            cover = ImageOps.fit(source, target_size, method=Image.Resampling.LANCZOS)
+            blur_radius = max(18, min(target_size) // 28)
+            canvas = cover.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+            neutral = Image.new("RGB", target_size, (248, 248, 246))
+            canvas = Image.blend(canvas, neutral, 0.22)
+            x = (target_size[0] - foreground.width) // 2
+            y = (target_size[1] - foreground.height) // 2
+            canvas.paste(foreground, (x, y))
+
+    output = io.BytesIO()
+    canvas.save(output, format="PNG", optimize=True)
+    return output.getvalue()
+
+
 def build_infographic(
     source_png: bytes,
     confirmed_brief: str,
     *,
     marketplace: str | None = None,
 ) -> bytes:
-    """Overlay exact seller-confirmed Russian facts with measured word wrapping."""
+    """Overlay exact, seller-confirmed text in a legible platform-aware layout."""
     try:
-        source = Image.open(io.BytesIO(source_png)).convert("RGBA")
+        formatted = format_marketplace_image(source_png, marketplace)
+        source = Image.open(io.BytesIO(formatted)).convert("RGBA")
     except Exception as exc:
         raise ValueError("Не удалось подготовить основу инфографики.") from exc
 
-    source = source.resize((1024, 1024), Image.Resampling.LANCZOS)
+    width, height = source.size
+    scale = min(width, height) / 1200
     title, facts, palette_hint = _brief_content(confirmed_brief)
     product_accent = _product_accent(palette_hint)
     platform_accent = _marketplace_accent(marketplace, product_accent)
 
     overlay = Image.new("RGBA", source.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
+    # Keep the main cover clean; use a fine marketplace-colour frame only on
+    # the separate infographic slide.
+    frame_pad = max(5, int(12 * scale))
+    draw.rounded_rectangle(
+        (frame_pad, frame_pad, width - frame_pad - 1, height - frame_pad - 1),
+        radius=int(20 * scale),
+        outline=(*platform_accent[:3], 150),
+        width=max(2, int(4 * scale)),
+    )
 
-    # Use direct text on calm backgrounds and a compact card when contrast needs help.
-    panel = (674, 66, 997, 958)
-    left = panel[0] + 34
-    right = panel[2] - 27
-    text_width = right - left
+    # Keep the accent and optional contrast card local to the text area.
+    panel = (int(width * 0.59), int(height * 0.035), int(width * 0.98), int(height * 0.965))
+    left = panel[0] + int(38 * scale)
+    right = panel[2] - int(30 * scale)
+    text_width = max(1, right - left)
     mean_rgb, background_variation = _background_summary(
-        source, (panel[0] + 20, panel[1] + 20, panel[2] - 15, panel[3] - 20)
+        source, (panel[0] + int(20 * scale), panel[1] + int(20 * scale),
+                 panel[2] - int(14 * scale), panel[3] - int(20 * scale))
     )
     mean_luminance = _relative_luminance(mean_rgb)
     product_contrast = _contrast_ratio(product_accent[:3], mean_rgb)
@@ -216,85 +261,93 @@ def build_infographic(
     if use_panel:
         light_panel = mean_luminance >= 0.5
         draw.rounded_rectangle(
-            (panel[0] + 7, panel[1] + 9, panel[2] + 7, panel[3] + 9),
-            radius=28,
-            fill=(18, 30, 35, 24),
+            (panel[0] + int(5 * scale), panel[1] + int(7 * scale),
+             panel[2] + int(5 * scale), panel[3] + int(7 * scale)),
+            radius=int(28 * scale),
+            fill=(18, 30, 35, 20),
         )
         draw.rounded_rectangle(
             panel,
-            radius=28,
-            fill=(255, 254, 250, 235) if light_panel else (15, 25, 33, 215),
-            outline=(*platform_accent[:3], 118),
-            width=2,
+            radius=int(26 * scale),
+            fill=(255, 254, 250, 226) if light_panel else (15, 25, 33, 218),
+            outline=(*platform_accent[:3], 115),
+            width=max(1, int(2 * scale)),
         )
         draw.rounded_rectangle(
-            (panel[0] + 2, panel[1] + 20, panel[0] + 8, panel[3] - 20),
-            radius=4,
+            (panel[0] + int(2 * scale), panel[1] + int(24 * scale),
+             panel[0] + int(8 * scale), panel[3] - int(24 * scale)),
+            radius=max(1, int(3 * scale)),
             fill=product_accent,
         )
         ink_color = (25, 34, 39) if light_panel else (248, 249, 246)
     else:
         draw.rounded_rectangle(
-            (left, panel[1] + 2, right, panel[1] + 5),
-            radius=2,
-            fill=(*platform_accent[:3], 205),
+            (left, panel[1] + int(4 * scale), right, panel[1] + int(9 * scale)),
+            radius=max(1, int(3 * scale)),
+            fill=(*platform_accent[:3], 210),
         )
 
     bullet_color = product_accent[:3] if product_contrast >= 3 else ink_color
-    kicker = _font(15, bold=True)
-    draw.text((left, 100), "КАРТОЧКА ТОВАРА", font=kicker, fill=(*ink_color, 255))
+    kicker_size = max(18, int(22 * scale))
+    kicker = _font(kicker_size, bold=True)
+    draw.text((left, panel[1] + int(36 * scale)), "ВАЖНОЕ О ТОВАРЕ",
+              font=kicker, fill=(*ink_color, 245))
 
-    title_font = _font(27, bold=True)
+    title_size = max(36, int(52 * scale))
+    title_font = _font(title_size, bold=True)
     title_lines = _wrap_to_width(title, title_font, text_width)
-    while len(title_lines) > 3 and title_font.size > 20:
-        title_font = _font(title_font.size - 2, bold=True)
+    while len(title_lines) > 3 and title_font.size > max(26, int(34 * scale)):
+        title_font = _font(title_font.size - max(1, int(2 * scale)), bold=True)
         title_lines = _wrap_to_width(title, title_font, text_width)
 
-    y = 139
-    title_line_height = title_font.size + 10
-    for line in title_lines:
+    y = panel[1] + int(92 * scale)
+    title_line_height = title_font.size + int(11 * scale)
+    for line in title_lines[:3]:
         draw.text((left, y), line, font=title_font, fill=(*ink_color, 255))
         y += title_line_height
 
-    divider_y = y + 11
+    divider_y = y + int(16 * scale)
     draw.rounded_rectangle(
-        (left, divider_y, min(right, left + 92), divider_y + 5),
-        radius=2,
+        (left, divider_y, min(right, left + int(110 * scale)), divider_y + max(4, int(6 * scale))),
+        radius=max(1, int(3 * scale)),
         fill=product_accent,
     )
-    section_y = divider_y + 31
-    section_font = _font(15, bold=True)
-    draw.text((left, section_y), "ФАКТЫ О ТОВАРЕ", font=section_font, fill=(*ink_color, 220))
+    section_y = divider_y + int(32 * scale)
+    section_font = _font(max(14, int(16 * scale)), bold=True)
+    draw.text((left, section_y), "ПОДТВЕРЖДЁННЫЕ ФАКТЫ",
+              font=section_font, fill=(*ink_color, 225))
 
     if facts:
-        facts_start = section_y + 43
-        bottom = panel[3] - 35
-        body_size = 21
-        while body_size > 15:
+        facts_start = section_y + int(58 * scale)
+        bottom = panel[3] - int(38 * scale)
+        body_size = max(34, int(46 * scale))
+        minimum_size = max(30, int(36 * scale))
+        while body_size > minimum_size:
             body_font = _font(body_size)
-            wrapped = [_wrap_to_width(fact, body_font, text_width - 27) for fact in facts]
-            line_height = body_size + 8
-            required_height = sum(max(1, len(lines)) * line_height for lines in wrapped) + max(0, len(facts) - 1) * 12
+            wrapped = [_wrap_to_width(fact, body_font, text_width - int(38 * scale)) for fact in facts]
+            line_height = body_size + int(11 * scale)
+            required_height = sum(max(1, len(lines)) * line_height for lines in wrapped)
+            required_height += max(0, len(facts) - 1) * int(28 * scale)
             if required_height <= bottom - facts_start:
                 break
-            body_size -= 1
+            body_size -= max(1, int(1 * scale))
         body_font = _font(body_size)
-        wrapped = [_wrap_to_width(fact, body_font, text_width - 27) for fact in facts]
-        line_height = body_size + 8
-        used_height = sum(max(1, len(lines)) * line_height for lines in wrapped)
-        available_gap = (bottom - facts_start - used_height) / max(1, len(facts) - 1)
-        row_gap = min(36, max(12, int(available_gap)))
+        wrapped = [_wrap_to_width(fact, body_font, text_width - int(38 * scale)) for fact in facts]
+        line_height = body_size + int(11 * scale)
+        row_gap = int(28 * scale)
 
         y = facts_start
-        bullet_x = left + 1
-        text_x = left + 25
-        for lines in wrapped:
+        bullet_x = left
+        text_x = left + int(28 * scale)
+        for lines in wrapped[:3]:
             draw.ellipse(
-                (bullet_x, y + max(5, body_size // 3), bullet_x + 9, y + max(14, body_size // 3 + 9)),
+                (bullet_x, y + max(int(7 * scale), body_size // 3),
+                 bullet_x + int(11 * scale), y + max(int(18 * scale), body_size // 3 + int(11 * scale))),
                 fill=bullet_color,
             )
             for line_index, line in enumerate(lines):
-                draw.text((text_x, y + line_index * line_height), line, font=body_font, fill=(*ink_color, 255))
+                draw.text((text_x, y + line_index * line_height), line,
+                          font=body_font, fill=(*ink_color, 255))
             y += max(1, len(lines)) * line_height + row_gap
 
     result = Image.alpha_composite(source, overlay).convert("RGB")

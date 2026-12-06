@@ -10,6 +10,7 @@ from .marketplace_studio import (
     shot_role_options, required_shot_roles, toggle_shot_role, confirm_shotlist,
 )
 from .marketplace_navigation import back, cancel
+from .marketplace_profiles import marketplace_profile
 
 STATE_KEY = 'marketplace_product_project'
 log = logging.getLogger(__name__)
@@ -154,7 +155,7 @@ def buttons(project, *, unlimited=False):
     if project.stage == Stage.MARKETPLACE:
         return [(name, 'mp:market:' + value) for name, value in
                 [('Wildberries', 'wildberries'), ('Ozon', 'ozon'), ('Яндекс Маркет', 'yandex'),
-                 ('Amazon', 'amazon'), ('Универсальный', 'generic')]]
+                 ('Avito', 'avito'), ('Amazon', 'amazon'), ('Универсальный', 'generic')]]
     if project.stage == Stage.REFERENCES:
         return [('Добавить фото', 'mp:more'), ('Продолжить', 'mp:continue'),
                 ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
@@ -202,15 +203,26 @@ def prompt(project):
         return upload_message(project)
     if project.stage == Stage.BRIEF:
         step = min(max(int(project.brief_step), 0), len(_BRIEF_PROMPTS) - 1)
-        if step == 2 and project.output in (Output.PHOTOS, Output.COMPLETE):
+        profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
+        if step == 0:
+            return (f"📝 Шаг 1/4 — товар для {profile.name}. Как он называется? Укажите категорию "
+                    "и бренд/модель, если известны; если нет — просто опишите предмет.")
+        if step == 2 and project.output == Output.PHOTOS:
             return ("🎯 Шаг 3/4 — покупатель и сценарий. Кто обычно покупает товар и где/как его используют? "
-                    "Какую подтверждённую особенность стоит показать заметнее? Ответ поможет подобрать кадры, "
-                    "но сам по себе не станет рекламной надписью на фото.")
+                    "Какую подтверждённую особенность показать заметнее? Это поможет выбрать кадры, "
+                    "но не станет рекламной надписью или неподтверждённым фактом.")
+        if step == 3:
+            return (_BRIEF_PROMPTS[step] + " "
+                    f"Профиль {profile.name}: {profile.ratio_label}; {profile.summary}. "
+                    "Пожелания к стилю будут учтены в этих рамках.")
         return _BRIEF_PROMPTS[step]
     if project.stage == Stage.REVIEW:
-        return ('Проверьте бриф товара:\n\n' + (project.brief or '—') +
-                '\n\nФотографий: ' + str(len(project.reference_ids)) +
-                '\nПодтвердите характеристики или вернитесь к последнему ответу.')
+        profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
+        return (f'Проверьте бриф для {profile.name} ({profile.ratio_label}):\n\n'
+                + (project.brief or '—')
+                + '\n\nФотографий: ' + str(len(project.reference_ids))
+                + '\nПравила макета: ' + profile.summary
+                + '\nПодтвердите характеристики или вернитесь к последнему ответу.')
     if project.stage == Stage.SHOTLIST:
         required = required_shot_roles(project)
         selected_names = [SHOT_ROLE_NAMES[role] for role in project.shot_roles]
@@ -222,7 +234,13 @@ def prompt(project):
             'Выбрано:\n' + selected_text +
             '\n\nОтметьте подходящие сцены. Число генераций и стоимость фиксированы для выбранного комплекта.'
         )
-    return ('Характеристики и план кадров подтверждены. Проверьте задание, получите точную стоимость '
+    profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
+    if project.output == Output.PHOTOS:
+        output_note = 'Все студийные фотографии будут без текста и рекламных элементов.'
+    else:
+        output_note = 'Главное фото остаётся без надписей; инфографика содержит максимум три крупных подтверждённых факта.'
+    return (f'Площадка: {profile.name} · формат {profile.ratio_label}. '
+            + output_note + ' Проверьте задание, получите точную стоимость '
             'и только затем подтвердите создание комплекта.')
 
 
@@ -532,6 +550,7 @@ async def quote_callback(update, context, project):
             Output.INFOGRAPHICS: 'Главное фото + инфографика · 2 файла',
             Output.COMPLETE: 'Полный комплект · 4 фото + инфографика',
         }
+        profile = marketplace_profile(request.marketplace)
         refs_note = (
             f'Основных референсов: {quote.selected_reference_count} '
             f'из {len(request.reference_file_ids)}.\n'
@@ -552,6 +571,7 @@ async def quote_callback(update, context, project):
         await update.callback_query.message.reply_text(
             'Расчёт готов:\n'
             f'Результат: {result_names[request.output]}.\n'
+            f'Площадка: {profile.name}; формат: {profile.ratio_label}.\n'
             f'Файлов в комплекте: {quote.delivered_image_count}.\n'
             + refs_note
             + pricing_note
@@ -608,15 +628,16 @@ async def generate_callback(update, context, project):
                     'mp_generation_job_id', uuid.uuid4().hex
                 )
             unlimited = _has_unlimited_access(update)
+            profile = marketplace_profile(request.marketplace)
             if unlimited:
                 start_message = (
-                    f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
+                    f'Запрос принят для {profile.name}. Будет создано изображений: {quote.delivered_image_count}. '
                     'Безлимитный доступ активен: баланс не списывается. Начинаю обработку.'
                 )
             else:
                 start_message = (
-                    f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
-                    f'Подтверждённая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD). '
+                    f'Запрос принят для {profile.name}. Будет создано изображений: {quote.delivered_image_count}. '
+                    f'Подтверждённая стоимость: {quote.credits} кр. ({quote.retail_usd:.2f} USD). '
                     'Начинаю обработку.'
                 )
             if retrying_known_pre_generation_failure:

@@ -22,6 +22,7 @@ class Marketplace(str, Enum):
     YANDEX = "yandex"
     AMAZON = "amazon"
     GENERIC = "generic"
+    AVITO = "avito"
 
 
 class Stage(str, Enum):
@@ -56,10 +57,18 @@ class ProductProject:
     shot_roles: tuple[str, ...] = ()
 
 
-def compose_brief(answers: tuple[str, ...] | list[str]) -> str:
+def compose_brief(
+    answers: tuple[str, ...] | list[str],
+    *,
+    output: Output | str | None = None,
+) -> str:
     """Keep seller-confirmed fields labeled for image prompts and infographic text."""
+    labels = list(BRIEF_FIELD_LABELS)
+    if output is not None and Output(output) == Output.PHOTOS:
+        # This answer helps choose scenes; it is not a product feature to print.
+        labels[2] = "Покупатель и сценарий"
     lines = []
-    for label, answer in zip(BRIEF_FIELD_LABELS, answers):
+    for label, answer in zip(labels, answers):
         value = str(answer or "").strip()
         if value:
             lines.append(f"{label}: {value}")
@@ -238,7 +247,7 @@ def set_brief_answer(project: ProductProject, text: str) -> ProductProject:
     next_step = step + 1
     return replace(
         project,
-        brief=compose_brief(answers),
+        brief=compose_brief(answers, output=project.output),
         brief_answers=tuple(answers),
         brief_step=next_step,
         stage=Stage.REVIEW if next_step == len(BRIEF_FIELD_LABELS) else Stage.BRIEF,
@@ -261,7 +270,7 @@ def skip_brief_answer(project: ProductProject) -> ProductProject:
     next_step = step + 1
     return replace(
         project,
-        brief=compose_brief(answers),
+        brief=compose_brief(answers, output=project.output),
         brief_answers=tuple(answers),
         brief_step=next_step,
         stage=Stage.REVIEW if next_step == len(BRIEF_FIELD_LABELS) else Stage.BRIEF,
@@ -281,7 +290,7 @@ def previous_brief_answer(project: ProductProject) -> ProductProject:
     answers[step:] = [""] * (len(BRIEF_FIELD_LABELS) - step)
     return replace(
         project,
-        brief=compose_brief(answers),
+        brief=compose_brief(answers, output=project.output),
         brief_answers=tuple(answers),
         brief_step=step,
         attributes_confirmed=False,

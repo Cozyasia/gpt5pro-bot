@@ -5,11 +5,12 @@ import asyncio
 import time
 from pathlib import Path
 
-from .marketplace_assets import build_infographic
+from .marketplace_assets import build_infographic, format_marketplace_image
 from .marketplace_generation import ensure_paid_generation_ready, prepare_generation
 from .marketplace_image_provider import generate_product_image
 from .marketplace_pricing import MarketplaceQuote
 from .marketplace_studio import Output, SHOT_ROLE_INSTRUCTIONS, SHOT_ROLE_NAMES
+from .marketplace_profiles import marketplace_profile
 from .marketplace_telegram_media import download_reference_images
 from .marketplace_usd_ledger import Reservation
 
@@ -141,6 +142,9 @@ async def generate_and_deliver(
                 quality=quote.quality,
                 shot_instruction=instruction,
             )
+            content = await asyncio.to_thread(
+                format_marketplace_image, content, request.marketplace
+            )
             path = _write_artifact(job_directory, index, name, content)
             await credit_ledger.record_output(
                 reservation, index=index, path=str(path)
@@ -170,6 +174,7 @@ async def generate_and_deliver(
                     document=document,
                     caption=(
                         f"AI-карточка товара {index + 1}/{len(artifacts)} — "
+                        f"{marketplace_profile(request.marketplace).name} · "
                         f"{_OUTPUT_LABELS.get(name, name)}. "
                         "Проверьте соответствие оригиналу."
                     ),
@@ -224,6 +229,7 @@ async def recover_deliveries(*, bot, ledger) -> int:
                         caption=(
                             f"Восстановленная AI-карточка товара "
                             f"{output.index + 1}/{len(job.outputs)} — "
+                            f"{marketplace_profile(job.metadata.get('marketplace')).name} · "
                             f"{_OUTPUT_LABELS.get(output_name, output_name)}."
                         ),
                     )
