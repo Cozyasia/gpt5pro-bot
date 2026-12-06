@@ -319,27 +319,74 @@ async def callback(update, context):
 
 
 async def receive_photo(update, context):
-    """Return False when this update belongs to another bot workflow."""
+    """Consume product images only while the marketplace wizard awaits references.
+
+    Telegram can deliver gallery images as PhotoSize entries or as image documents.
+    Return False for unrelated messages so the other bot workflows keep ownership.
+    """
     from .marketplace_studio import add_references
+
+    message = getattr(update, 'effective_message', None) or getattr(update, 'message', None)
+    if message is None:
+        return False
+
+    photos = getattr(message, 'photo', None) or ()
+    document = getattr(message, 'document', None)
+    file_id = None
+    media_kind = None
+    document_mime = ''
+    document_ext = ''
+
+    if photos:
+        file_id = getattr(photos[-1], 'file_id', None)
+        media_kind = 'photo'
+    elif document:
+        document_mime = (getattr(document, 'mime_type', None) or '').lower().strip()
+        filename = (getattr(document, 'file_name', None) or '').lower()
+        import os
+        document_ext = os.path.splitext(filename)[1]
+        image_exts = {'.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'}
+        if not document_mime.startswith('image/') and document_ext not in image_exts:
+            return False
+        file_id = getattr(document, 'file_id', None)
+        media_kind = 'document'
+    else:
+        return False
+
     _restore_context_draft(update, context, expected_stage=Stage.REFERENCES)
-    if STATE_KEY not in context.user_data or not update.message or not update.message.photo:
+    if STATE_KEY not in context.user_data:
+        log.info("Marketplace image not consumed: no active reference draft media=%s", media_kind)
         return False
     try:
         project = load(context.user_data)
     except Exception as exc:
-        log.warning("Marketplace photo ignored; invalid draft: %s", type(exc).__name__)
+        log.warning("Marketplace image ignored; invalid draft: %s", type(exc).__name__)
         return False
     if project.stage != Stage.REFERENCES:
-        log.info("Marketplace photo not consumed: draft stage=%s", project.stage.value)
+        log.info("Marketplace image not consumed: draft stage=%s media=%s", project.stage.value, media_kind)
         return False
+
+    if media_kind == 'document':
+        supported_mimes = {'image/jpeg', 'image/png', 'image/webp'}
+        supported_exts = {'.jpg', '.jpeg', '.png', '.webp'}
+        if document_mime not in supported_mimes and document_ext not in supported_exts:
+            await message.reply_text(
+                'Для карточки пришлите изображение в формате JPG, PNG или WebP. '
+                'Этот файл останется вне проекта карточки.'
+            )
+            return True
+
+    if not file_id:
+        await message.reply_text('Не удалось прочитать файл изображения. Отправьте фотографию ещё раз.')
+        return True
     try:
-        project = add_references(project, (update.message.photo[-1].file_id,))
+        project = add_references(project, (file_id,))
     except ValueError as error:
-        await update.message.reply_text(str(error))
+        await message.reply_text(str(error))
         return True
     save(context.user_data, project)
     _persist_context_draft(update, context, project)
-    album = getattr(update.message, 'media_group_id', None)
+    album = getattr(message, 'media_group_id', None)
     if album:
         import time
         context.user_data['mp_album_last_photo_at'] = time.monotonic()
@@ -348,15 +395,27 @@ async def receive_photo(update, context):
         if status_id:
             from telegram import InlineKeyboardButton, InlineKeyboardMarkup
             try:
-                await context.bot.edit_message_text(chat_id=update.effective_chat.id, message_id=status_id, text=prompt(project), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + action)] for label, action in buttons(project)]))
+                await context.bot.edit_message_text(
+                    chat_id=update.effective_chat.id,
+                    message_id=status_id,
+                    text=prompt(project),
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton(label, callback_data='ent:brief:' + action)]
+                        for label, action in buttons(project)
+                    ]),
+                )
             except Exception:
                 pass
         return True
     if album:
         context.user_data['mp_last_album_id'] = album
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + action)] for label, action in buttons(project)])
-    sent = await update.message.reply_text(prompt(project), reply_markup=markup)
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data='ent:brief:' + action)]
+        for label, action in buttons(project)
+    ])
+    sent = await message.reply_text(prompt(project), reply_markup=markup)
+    log.info("Marketplace reference accepted media=%s count=%s", media_kind, len(project.reference_ids))
     if album and sent:
         context.user_data['mp_album_status_message'] = sent.message_id
     return True
