@@ -1,12 +1,14 @@
 class OpenAITextClient:
-    def __init__(self, client, model: str):
+    def __init__(self, client, model: str, timeout_s: float = 90.0):
         self.client = client
         self.model = model
+        self.timeout_s = timeout_s
 
     def generate(self, prompt: str) -> str:
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": prompt}],
+            timeout=self.timeout_s,
         )
         return response.choices[0].message.content or ""
 
