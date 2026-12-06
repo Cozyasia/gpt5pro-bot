@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react';
-import { apiClient, clearSession, getTelegramHandoff, hasSession, Project, Task, TelegramLoginChallenge } from '../../api/client';
+import { useCallback, useEffect, useState } from 'react';
+import { apiClient, apiMediaUrl, clearSession, getTelegramHandoff, hasSession, Project, Task, TelegramLoginChallenge } from '../../api/client';
 import { TopBar } from '../../components/TopBar';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
 import { ModelHub } from '../models/ModelHub';
@@ -20,6 +20,151 @@ const createPkcePair = async () => {
   const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
   return { codeVerifier, codeChallenge: encodeBase64Url(new Uint8Array(digest)) };
 };
+
+
+const ACTIVE_TASK_STATES = new Set(['draft', 'ready_for_confirmation', 'queued', 'running', 'partial_success', 'assembling']);
+
+function taskKindLabel(kind: string) {
+  const labels: Record<string, string> = {
+    text: 'Текст',
+    image: 'Изображение',
+    video: 'Видео',
+    audio: 'Аудио',
+    selfie: 'Селфи со звездой',
+  };
+  return labels[kind] || 'AI-задача';
+}
+
+function taskStateLabel(state: string) {
+  if (state === 'completed') return 'Готово';
+  if (state === 'retryable') return 'Не завершено · можно повторить';
+  if (state === 'failed') return 'Ошибка';
+  if (state === 'cancelled') return 'Отменено';
+  if (state === 'refunded') return 'Кредиты возвращены';
+  return 'В обработке';
+}
+
+function taskResultText(result: unknown): string | null {
+  if (typeof result === 'string') return result;
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null;
+  const value = result as Record<string, unknown>;
+  for (const key of ['text', 'content', 'output_text', 'message']) {
+    if (typeof value[key] === 'string') return value[key] as string;
+  }
+  return null;
+}
+
+function TaskResult({ task }: { task: Task }) {
+  const value = task.result && typeof task.result === 'object' && !Array.isArray(task.result)
+    ? task.result as Record<string, unknown>
+    : {};
+  const videoUrl = typeof value.video_url === 'string'
+    ? value.video_url
+    : task.kind === 'video' && typeof value.url === 'string' ? value.url : null;
+  const imageUrl = typeof value.image_url === 'string'
+    ? value.image_url
+    : typeof value.url === 'string' && !videoUrl ? value.url : null;
+  const protectedVideo = Boolean(videoUrl?.startsWith('/api/v1/tasks/'));
+  const protectedSelfie = task.kind === 'selfie' && Boolean(imageUrl?.startsWith('/api/v1/selfie/tasks/'));
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let disposed = false;
+    let objectUrl: string | null = null;
+    setMediaUrl(null);
+    setMediaError(null);
+    if (!protectedVideo && !protectedSelfie) return undefined;
+    const request = protectedVideo ? apiClient.downloadVideo(task.id) : apiClient.downloadSelfieImage(task.id);
+    void request
+      .then((url) => {
+        objectUrl = url;
+        if (disposed) URL.revokeObjectURL(url);
+        else setMediaUrl(url);
+      })
+      .catch((reason) => {
+        if (!disposed) setMediaError(reason instanceof Error ? reason.message : 'Не удалось загрузить результат.');
+      });
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [protectedVideo, protectedSelfie, task.id]);
+
+  const text = taskResultText(task.result);
+  if (text !== null) {
+    if (!text.trim()) return <p className="task-history-error">Задача завершилась без текстового результата.</p>;
+    const preview = text.length > 900 ? text.slice(0, 900) + '…' : text;
+    return (
+      <div className="task-result-block">
+        <pre className="task-result-preview">{preview}</pre>
+        {text.length > 900 && <details className="task-result-full"><summary>Читать полностью</summary><pre>{text}</pre></details>}
+      </div>
+    );
+  }
+
+  if (videoUrl) {
+    const url = protectedVideo ? mediaUrl : apiMediaUrl(videoUrl);
+    if (!url) return <p>{mediaError || 'Загружаем видео…'}</p>;
+    return (
+      <div className="task-result-media">
+        <video src={url} controls playsInline />
+        <a className="task-result-link" href={url} download={'neyronix-' + task.id + '.mp4'}>Скачать видео</a>
+      </div>
+    );
+  }
+
+  if (imageUrl) {
+    const url = protectedSelfie ? mediaUrl : apiMediaUrl(imageUrl);
+    if (!url) return <p>{mediaError || 'Загружаем изображение…'}</p>;
+    return (
+      <div className="task-result-media">
+        <img src={url} alt="Результат генерации" />
+        <a className="task-result-link" href={url} download={'neyronix-' + task.id + '.png'}>Скачать изображение</a>
+      </div>
+    );
+  }
+
+  if (task.result == null) return <p className="task-history-error">Задача завершилась, но результат не вернулся.</p>;
+  return <pre className="task-result-preview">{JSON.stringify(task.result, null, 2)}</pre>;
+}
+
+function TaskHistoryItem({ task }: { task: Task }) {
+  const [showMedia, setShowMedia] = useState(false);
+  const isMedia = task.kind === 'video' || task.kind === 'image' || task.kind === 'selfie';
+  const date = task.created_at
+    ? new Date(task.created_at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+    : null;
+
+  return (
+    <article className={'task-row task-row-' + task.state}>
+      <div className="task-row-heading">
+        <div className="task-row-title">
+          <strong>{taskKindLabel(task.kind)}</strong>
+          {task.prompt && <p title={task.prompt}>{task.prompt}</p>}
+        </div>
+        <div className="task-row-meta">
+          <span className={'task-state-pill task-state-' + task.state}>{taskStateLabel(task.state)}</span>
+          {date && <time>{date}</time>}
+        </div>
+      </div>
+      {task.state === 'completed' && task.result != null && (
+        isMedia ? (
+          <div className="task-result-controls">
+            <button className="task-result-toggle" type="button" aria-expanded={showMedia} onClick={() => setShowMedia((shown) => !shown)}>
+              {showMedia ? 'Скрыть результат' : 'Посмотреть результат'}
+            </button>
+            {showMedia && <TaskResult task={task} />}
+          </div>
+        ) : <TaskResult task={task} />
+      )}
+      {task.state === 'completed' && task.result == null && <TaskResult task={task} />}
+      {ACTIVE_TASK_STATES.has(task.state) && <p className="task-history-note">Кредиты зарезервированы на время генерации. Если задача завершится с ошибкой, они автоматически вернутся.</p>}
+      {task.state === 'retryable' && <p className="task-history-note">Кредиты возвращены. Запустите новую задачу из каталога моделей.</p>}
+      {task.error && <p className="task-history-error">{task.error}</p>}
+    </article>
+  );
+}
 
 function ReturnToCatalog() {
   if (!window.Telegram?.WebApp?.initData) return null;
@@ -64,7 +209,6 @@ export function Dashboard() {
   const [credits, setCredits] = useState<number | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [prompt, setPrompt] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(
     searchParams.get('auth') === '1' || searchParams.has('code') || searchParams.has('error'),
@@ -73,7 +217,6 @@ export function Dashboard() {
   const [loginChallenge, setLoginChallenge] = useState<TelegramLoginChallenge | null>(null);
   const [loginChallengeError, setLoginChallengeError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   const closeAuthDialog = () => {
     setAuthRequired(false);
@@ -84,14 +227,29 @@ export function Dashboard() {
     }
   };
 
-  const loadCabinet = async () => {
+  const loadCabinet = useCallback(async () => {
     const [balance, loadedProjects, loadedTasks] = await Promise.all([
       apiClient.getBalance(), apiClient.getProjects(), apiClient.getTasks(),
     ]);
     setCredits(balance.credits);
     setProjects(loadedProjects);
     setTasks(loadedTasks);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || !tasks.some((task) => ACTIVE_TASK_STATES.has(task.state))) return undefined;
+    let cancelled = false;
+    let timer: number;
+    const refresh = async () => {
+      try { await loadCabinet(); } catch { /* keep checking while this task is active */ }
+      if (!cancelled) timer = window.setTimeout(refresh, 2500);
+    };
+    timer = window.setTimeout(refresh, 1800);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isAuthenticated, tasks, loadCabinet]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -280,19 +438,6 @@ export function Dashboard() {
     }
   };
 
-  const createText = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!prompt.trim()) return;
-    setBusy(true); setError(null);
-    try {
-      const payload = { prompt: prompt.trim() };
-      const estimate = await apiClient.estimate('text', payload);
-      await apiClient.confirm({ kind: 'text', payload, idempotency_key: `web-${crypto.randomUUID()}`, estimated_credits: estimate.credits, estimate_token: estimate.estimate_token });
-      setPrompt(''); await loadCabinet();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось создать задачу'); }
-    finally { setBusy(false); }
-  };
-
   const authDialog = (
     <AuthDialog
       open={authRequired}
@@ -370,19 +515,19 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="#chat">Чат</a><a href="#create">Создать</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="#projects">Проекты</a><a href="#billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
-          <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="#create">+ Создать</a></div>
+          <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="/app?section=models">+ Новая задача</a></div>
           {error && <div className="alert" role="alert">{error}</div>}
           <div className="stats-row"><div className="stat-card"><span>Баланс</span><strong>{credits === null ? '—' : `${credits} кредитов`}</strong><small>Доступно сейчас</small></div><div className="stat-card"><span>Проекты</span><strong>{projects.length}</strong><small>Рабочих пространств</small></div><div className="stat-card accent"><span>История</span><strong>{tasks.length}</strong><small>Последних задач</small></div></div>
-          <section className="workspace-card" id="chat"><div><div className="eyebrow">Универсальный чат</div><h2>Что создаём сегодня?</h2><p>Опишите задачу обычными словами, а NEYRONIX сохранит её в истории.</p></div><a className="button primary" href="#create">Начать</a></section>
-          <section id="create" className="create-panel"><div className="section-title"><h2>Создать текст</h2><span>от 1 кредита</span></div><form onSubmit={createText}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Например: составь краткое коммерческое предложение..." rows={4} /><button className="button primary" disabled={busy || !prompt.trim()}>{busy ? 'Запускаем…' : 'Оценить и создать'}</button></form></section>
-          <section id="projects" className="projects-section"><div className="section-title"><h2>Последние проекты</h2></div>{projects.length === 0 ? <div className="empty-card">Проектов пока нет — начните с первой задачи.</div> : <div className="project-list">{projects.map(project => <a className="project-card" key={project.id} href={`#project-${project.id}`}><span className="project-icon">✦</span><span><strong>{project.name}</strong><small>Открыть проект</small></span><span>→</span></a>)}</div>}</section>
-          <section id="billing" className="projects-section"><div className="section-title"><h2>История задач</h2></div>{tasks.length === 0 ? <div className="empty-card">Здесь появятся созданные тексты, изображения и документы.</div> : <div className="task-list">{tasks.map(task => <div className="task-row" key={task.id}><strong>{task.kind}</strong><span>{task.state}</span>{task.error && <small>{task.error}</small>}</div>)}</div>}</section>
+          <section className="workspace-card" id="chat"><div><div className="eyebrow">Выбор AI-модели</div><h2>Что создаём сегодня?</h2><p>Выберите нейросеть в каталоге, изучите её возможности и получите результат в истории задач.</p></div><a className="button primary" href="/app?section=models">Выбрать нейросеть</a></section>
+          
+          <section id="projects" className="projects-section"><div className="section-title"><h2>Последние проекты</h2></div>{projects.length === 0 ? <div className="empty-card">Проектов пока нет. Результаты генераций сохраняются в истории задач ниже.</div> : <div className="project-list">{projects.map(project => <a className="project-card" key={project.id} href={`#project-${project.id}`}><span className="project-icon">✦</span><span><strong>{project.name}</strong><small>Открыть проект</small></span><span>→</span></a>)}</div>}</section>
+          <section id="billing" className="projects-section"><div className="section-title"><h2>История задач</h2></div>{tasks.length === 0 ? <div className="empty-card">Здесь появятся созданные тексты, изображения и документы.</div> : <div className="task-list">{tasks.map(task => <TaskHistoryItem key={task.id} task={task} />)}</div>}</section>
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="create" href="#create">+</a><a href="#billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="create" href="/app?section=models">+</a><a href="#billing">Профиль</a></nav>
       {authDialog}
     </main>
   );

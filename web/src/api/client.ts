@@ -1,5 +1,5 @@
 export type Project = { id: string; name: string };
-export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null };
+export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null; prompt?: string | null; model_id?: string | null; created_at?: string | null };
 export type ModelDefinition = {
   id: string;
   name: string;

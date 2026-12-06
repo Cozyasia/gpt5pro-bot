@@ -251,12 +251,25 @@ def confirm_generation(
     return {"id": task.id, "state": task.state.value, "kind": task.kind}
 
 
+def public_task_history(task: GenerationTask) -> dict:
+    payload = task.payload if isinstance(task.payload, dict) else {}
+    prompt = payload.get("prompt")
+    model_id = payload.get("model_id")
+    return {
+        "id": task.id,
+        "kind": task.kind,
+        "state": task.state.value,
+        "result": public_task_result(task),
+        "error": task.error,
+        "prompt": prompt if isinstance(prompt, str) else None,
+        "model_id": model_id if isinstance(model_id, str) else None,
+        "created_at": task.created_at.isoformat() if task.created_at else None,
+    }
+
+
 @router.get("/tasks")
 def list_tasks(user: User = Depends(get_current_user), db: Database = Depends(get_database)):
-    return [
-        {"id": task.id, "kind": task.kind, "state": task.state.value, "result": public_task_result(task), "error": task.error}
-        for task in TaskService(db).list_tasks(user.id)
-    ]
+    return [public_task_history(task) for task in TaskService(db).list_tasks(user.id)]
 
 
 @router.get("/tasks/{task_id}")
@@ -270,11 +283,8 @@ def get_task(
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Task not found") from exc
     return {
-        "id": task.id,
-        "state": task.state.value,
-        "result": public_task_result(task),
+        **public_task_history(task),
         "provider": task.provider,
-        "error": task.error,
     }
 
 
