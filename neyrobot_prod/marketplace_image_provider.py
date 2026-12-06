@@ -31,14 +31,45 @@ def _validate_references(references: tuple[ReferenceImage, ...]) -> None:
             raise ValueError("Поддерживаются только JPEG, PNG и WebP.")
 
 
-def _image_files(references: tuple[ReferenceImage, ...]):
-    files = []
-    for i, ref in enumerate(references):
+def _image_file(references: tuple[ReferenceImage, ...]):
+    """Return one SDK-compatible file, combining multiple views into a contact sheet."""
+    if len(references) == 1:
+        ref = references[0]
         extension = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[ref.mime_type]
         stream = io.BytesIO(ref.content)
-        stream.name = f"reference_{i + 1}.{extension}"
-        files.append(stream)
-    return files
+        stream.name = f"reference_1.{extension}"
+        return stream
+
+    from PIL import Image, ImageOps
+
+    count = len(references)
+    columns = 2 if count <= 4 else 3 if count <= 9 else 4
+    cell_size = 768 if count <= 4 else 640 if count <= 9 else 512
+    rows = (count + columns - 1) // columns
+    canvas = Image.new(
+        "RGB",
+        (columns * cell_size, rows * cell_size),
+        (239, 244, 248),
+    )
+    inset = 16
+
+    for index, ref in enumerate(references):
+        with Image.open(io.BytesIO(ref.content)) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail(
+                (cell_size - inset * 2, cell_size - inset * 2),
+                Image.Resampling.LANCZOS,
+            )
+        column, row = index % columns, index // columns
+        x = column * cell_size + (cell_size - image.width) // 2
+        y = row * cell_size + (cell_size - image.height) // 2
+        canvas.paste(image, (x, y))
+
+    stream = io.BytesIO()
+    canvas.save(stream, format="JPEG", quality=90, optimize=True)
+    stream.seek(0)
+    stream.name = "product_reference_sheet.jpg"
+    return stream
 
 
 def generate_product_image(
@@ -68,7 +99,7 @@ def generate_product_image(
     primary_references = references[:16]
     response = client.images.edit(
         model=model,
-        image=_image_files(primary_references),
+        image=_image_file(primary_references),
         prompt=build_product_image_prompt(
             request, shot_instruction=shot_instruction
         ),
