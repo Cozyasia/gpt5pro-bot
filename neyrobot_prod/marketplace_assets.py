@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import re
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageStat
 
 
 _FONT_PATHS = (
@@ -139,6 +139,28 @@ def _marketplace_accent(marketplace: str | None, product_accent):
     return _MARKETPLACE_ACCENTS.get(aliases.get(key), product_accent)
 
 
+def _relative_luminance(rgb) -> float:
+    def channel(value):
+        value = value / 255.0
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = (channel(value) for value in rgb)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast_ratio(first, second) -> float:
+    high, low = sorted((_relative_luminance(first), _relative_luminance(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+def _background_summary(source: Image.Image, box) -> tuple[tuple[int, int, int], float]:
+    sample = source.convert("RGB").crop(box).resize((20, 20), Image.Resampling.BILINEAR)
+    stats = ImageStat.Stat(sample)
+    mean = tuple(int(value) for value in stats.mean[:3])
+    variation = sum(stats.stddev[:3]) / 3
+    return mean, variation
+
+
 def _wrap_to_width(text: str, font, max_width: int) -> list[str]:
     """Wrap only between words, preserving each fact as one semantic bullet."""
     words = str(text or "").split()
@@ -177,32 +199,50 @@ def build_infographic(
     overlay = Image.new("RGBA", source.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
-    # Keep the text card inside the reserved right-side background and let the
-    # product remain the visual focus.
+    # Use direct text on calm backgrounds and a compact card when contrast needs help.
     panel = (674, 66, 997, 958)
-    draw.rounded_rectangle(
-        (panel[0] + 7, panel[1] + 9, panel[2] + 7, panel[3] + 9),
-        radius=28,
-        fill=(18, 30, 35, 24),
-    )
-    draw.rounded_rectangle(
-        panel,
-        radius=28,
-        fill=(255, 254, 250, 239),
-        outline=(*platform_accent[:3], 118),
-        width=2,
-    )
-    draw.rounded_rectangle(
-        (panel[0] + 2, panel[1] + 20, panel[0] + 8, panel[3] - 20),
-        radius=4,
-        fill=product_accent,
-    )
-
     left = panel[0] + 34
     right = panel[2] - 27
     text_width = right - left
+    mean_rgb, background_variation = _background_summary(
+        source, (panel[0] + 20, panel[1] + 20, panel[2] - 15, panel[3] - 20)
+    )
+    mean_luminance = _relative_luminance(mean_rgb)
+    product_contrast = _contrast_ratio(product_accent[:3], mean_rgb)
+    safe_ink = (24, 34, 39) if mean_luminance >= 0.5 else (248, 249, 246)
+    ink_color = product_accent[:3] if product_contrast >= 4.5 else safe_ink
+    use_panel = background_variation > 38 or _contrast_ratio(ink_color, mean_rgb) < 4.5
+
+    if use_panel:
+        light_panel = mean_luminance >= 0.5
+        draw.rounded_rectangle(
+            (panel[0] + 7, panel[1] + 9, panel[2] + 7, panel[3] + 9),
+            radius=28,
+            fill=(18, 30, 35, 24),
+        )
+        draw.rounded_rectangle(
+            panel,
+            radius=28,
+            fill=(255, 254, 250, 235) if light_panel else (15, 25, 33, 215),
+            outline=(*platform_accent[:3], 118),
+            width=2,
+        )
+        draw.rounded_rectangle(
+            (panel[0] + 2, panel[1] + 20, panel[0] + 8, panel[3] - 20),
+            radius=4,
+            fill=product_accent,
+        )
+        ink_color = (25, 34, 39) if light_panel else (248, 249, 246)
+    else:
+        draw.rounded_rectangle(
+            (left, panel[1] + 2, right, panel[1] + 5),
+            radius=2,
+            fill=(*platform_accent[:3], 205),
+        )
+
+    bullet_color = product_accent[:3] if product_contrast >= 3 else ink_color
     kicker = _font(15, bold=True)
-    draw.text((left, 100), "КАРТОЧКА ТОВАРА", font=kicker, fill=product_accent)
+    draw.text((left, 100), "КАРТОЧКА ТОВАРА", font=kicker, fill=(*ink_color, 255))
 
     title_font = _font(27, bold=True)
     title_lines = _wrap_to_width(title, title_font, text_width)
@@ -213,7 +253,7 @@ def build_infographic(
     y = 139
     title_line_height = title_font.size + 10
     for line in title_lines:
-        draw.text((left, y), line, font=title_font, fill=(25, 34, 39, 255))
+        draw.text((left, y), line, font=title_font, fill=(*ink_color, 255))
         y += title_line_height
 
     divider_y = y + 11
@@ -224,7 +264,7 @@ def build_infographic(
     )
     section_y = divider_y + 31
     section_font = _font(15, bold=True)
-    draw.text((left, section_y), "ФАКТЫ О ТОВАРЕ", font=section_font, fill=(88, 98, 102, 255))
+    draw.text((left, section_y), "ФАКТЫ О ТОВАРЕ", font=section_font, fill=(*ink_color, 220))
 
     if facts:
         facts_start = section_y + 43
@@ -251,10 +291,10 @@ def build_infographic(
         for lines in wrapped:
             draw.ellipse(
                 (bullet_x, y + max(5, body_size // 3), bullet_x + 9, y + max(14, body_size // 3 + 9)),
-                fill=product_accent,
+                fill=bullet_color,
             )
             for line_index, line in enumerate(lines):
-                draw.text((text_x, y + line_index * line_height), line, font=body_font, fill=(35, 43, 46, 255))
+                draw.text((text_x, y + line_index * line_height), line, font=body_font, fill=(*ink_color, 255))
             y += max(1, len(lines)) * line_height + row_gap
 
     result = Image.alpha_composite(source, overlay).convert("RGB")
