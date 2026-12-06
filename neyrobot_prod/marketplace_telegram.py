@@ -15,6 +15,24 @@ STATE_KEY = 'marketplace_product_project'
 log = logging.getLogger(__name__)
 
 
+def _has_unlimited_access(update):
+    """Use the host application's canonical account access rule."""
+    user = getattr(update, 'effective_user', None)
+    if user is None:
+        return False
+    import sys
+    for module_name in ('__main__', 'main'):
+        runtime = sys.modules.get(module_name)
+        checker = getattr(runtime, 'is_unlimited', None) if runtime is not None else None
+        if callable(checker):
+            try:
+                return bool(checker(int(user.id), getattr(user, 'username', None) or ''))
+            except Exception as exc:
+                log.warning("Marketplace unlimited access check failed: %s", type(exc).__name__)
+                return False
+    return False
+
+
 def load(data):
     value = data.get(STATE_KEY) or {}
     return ProductProject(output=Output(value['output']) if value.get('output') else None,
@@ -129,7 +147,7 @@ def _restore_context_draft(update, context, *, expected_stage=None):
         return current_valid
 
 
-def buttons(project):
+def buttons(project, *, unlimited=False):
     if project.stage == Stage.OUTPUT:
         return [('Студийные фото', 'mp:output:photos'), ('Главное фото + инфографика', 'mp:output:infographics'),
 ('Полный комплект', 'mp:output:complete')]
@@ -161,8 +179,9 @@ def buttons(project):
         controls.extend([('Подтвердить план кадров', 'mp:shot:confirm'), ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')])
         return controls
     if project.stage == Stage.APPROVAL:
+        create_label = 'Создать без списания' if unlimited else 'Создать за указанную стоимость'
         return [('Проверить задание', 'mp:preview'), ('Рассчитать стоимость', 'mp:quote'),
-                ('Создать за указанную стоимость', 'mp:generate'), ('Отмена', 'mp:cancel')]
+                (create_label, 'mp:generate'), ('Отмена', 'mp:cancel')]
     return [('Отмена', 'mp:cancel')]
 
 
@@ -314,7 +333,10 @@ async def callback(update, context):
             for key in ('mp_last_album_id', 'mp_album_status_message', 'mp_album_last_photo_at', 'mp_quoted_usd_cents', 'mp_quote_fingerprint', 'mp_quote_details', 'mp_quote_created_ts', 'mp_generation_job_id'):
                 context.user_data.pop(key, None)
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + data)] for label, data in buttons(project)])
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data='ent:brief:' + data)]
+        for label, data in buttons(project, unlimited=_has_unlimited_access(update))
+    ])
     await query.message.reply_text(prompt(project), reply_markup=keyboard)
 
 
@@ -514,15 +536,26 @@ async def quote_callback(update, context, project):
             f'Основных референсов: {quote.selected_reference_count} '
             f'из {len(request.reference_file_ids)}.\n'
         )
+        unlimited = _has_unlimited_access(update)
+        if unlimited:
+            pricing_note = (
+                f'Обычная стоимость комплекта: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
+                'По вашему безлимитному доступу с баланса будет списано: 0 кр.\n\n'
+            )
+            launch_note = 'Для запуска нажмите «Создать без списания».'
+        else:
+            pricing_note = (
+                f'Итоговая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
+                f'Сумма списания после доставки: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n\n'
+            )
+            launch_note = 'Для запуска нажмите «Создать за указанную стоимость».'
         await update.callback_query.message.reply_text(
             'Расчёт готов:\n'
             f'Результат: {result_names[request.output]}.\n'
             f'Изображений в результате: {quote.delivered_image_count}.\n'
             + refs_note
-            + f'Итоговая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
-            f'Сумма списания после доставки: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n\n'
-            'Для запуска нажмите «Создать за указанную стоимость». '
-            'До успешной доставки списания не будет.'
+            + pricing_note
+            + launch_note + ' До успешной доставки результата списаний не будет.'
         )
     except (ValueError, RuntimeError) as error:
         await update.callback_query.message.reply_text(str(error))
@@ -558,16 +591,25 @@ async def generate_callback(update, context, project):
         async with lock:
             from .marketplace_pipeline import generate_and_deliver
             job_id = context.user_data.setdefault('mp_generation_job_id', uuid.uuid4().hex)
-            await message.reply_text(
-                f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
-                f'Подтверждённая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD). '
-                'Начинаю обработку.'
-            )
+            unlimited = _has_unlimited_access(update)
+            if unlimited:
+                start_message = (
+                    f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
+                    'Безлимитный доступ активен: баланс не списывается. Начинаю обработку.'
+                )
+            else:
+                start_message = (
+                    f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
+                    f'Подтверждённая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD). '
+                    'Начинаю обработку.'
+                )
+            await message.reply_text(start_message)
             await generate_and_deliver(
                 project=project, bot=context.bot, chat_id=update.effective_chat.id,
                 provider_client=provider, credit_ledger=ledger,
                 user_id=update.effective_user.id, quote=quote,
                 quote_accepted=True, provider_enabled=True,
+                billing_exempt=unlimited,
                 job_id=job_id,
                 artifact_dir=context.bot_data.get(
                     'marketplace_artifact_dir', '/data/marketplace_jobs'

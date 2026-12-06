@@ -128,14 +128,21 @@ class SQLiteUSDWalletLedger:
         self, *, user_id: int, amount: int, idempotency_key: str,
         provider_cost_usd: float = 0.0, credits: float | None = None,
         expected_outputs: int = 1, metadata: dict[str, Any] | None = None,
+        billing_exempt: bool = False,
     ) -> Reservation | None:
         self._validate_amount(amount)
+        if not isinstance(billing_exempt, bool):
+            raise ValueError("Billing exemption flag must be boolean")
         if not idempotency_key:
             raise ValueError("Idempotency key required")
         if not isinstance(expected_outputs, int) or expected_outputs <= 0:
             raise ValueError("Expected output count must be a positive integer")
         retail_usd = amount / 100.0
         job_metadata = dict(metadata or {})
+        job_metadata["billing_exempt"] = billing_exempt
+        job_metadata["quoted_retail_usd"] = retail_usd
+        charged_usd = 0.0 if billing_exempt else retail_usd
+        charged_credits = 0.0 if billing_exempt else float(amount if credits is None else credits)
         engine = str(job_metadata.get("model") or "gpt-image-2")
         con = self._connect()
         try:
@@ -160,7 +167,7 @@ class SQLiteUSDWalletLedger:
                 "WHERE user_id=? AND status='reserved'", (int(user_id),),
             ).fetchone()
             reserved = float((reserved_row or (0.0,))[0] or 0.0)
-            if balance - reserved + 1e-9 < retail_usd:
+            if not billing_exempt and balance - reserved + 1e-9 < retail_usd:
                 con.rollback()
                 return None
 
@@ -173,8 +180,8 @@ class SQLiteUSDWalletLedger:
                     credits,status,metadata_json,created_ts,updated_ts
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (tx_id, int(user_id), "marketplace_cards", engine,
-                 float(provider_cost_usd), retail_usd,
-                 float(amount if credits is None else credits), "reserved",
+                 float(provider_cost_usd), charged_usd,
+                 charged_credits, "reserved",
                  metadata_json, now, now),
             )
             con.execute(
