@@ -4,6 +4,8 @@ from .marketplace_studio import ProductProject, Stage, BRIEF_FIELD_LABELS, compo
 
 
 def back(project: ProductProject) -> ProductProject:
+    if project.stage == Stage.SHOTLIST:
+        return replace(project, stage=Stage.REVIEW, attributes_confirmed=False, approved=False)
     if project.stage == Stage.MARKETPLACE:
         return ProductProject()
     if project.stage == Stage.REFERENCES:

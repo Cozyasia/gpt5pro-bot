@@ -14,6 +14,7 @@ def fingerprint(request) -> str:
         "marketplace": request.marketplace,
         "reference_file_ids": list(request.reference_file_ids),
         "brief": request.brief,
+        "shot_roles": list(getattr(request, "shot_roles", ())),
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()

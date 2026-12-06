@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .marketplace_studio import Output, ProductProject, Stage
+from .marketplace_studio import (
+    Output, ProductProject, Stage, shot_role_options, required_shot_roles, default_shot_roles,
+)
 
 
 @dataclass(frozen=True)
@@ -16,6 +18,7 @@ class GenerationRequest:
     marketplace: str
     reference_file_ids: tuple[str, ...]
     brief: str
+    shot_roles: tuple[str, ...] = ()
 
 
 def prepare_generation(project: ProductProject) -> GenerationRequest:
@@ -28,11 +31,25 @@ def prepare_generation(project: ProductProject) -> GenerationRequest:
         raise ValueError("Загрузите фотографии товара.")
     if not project.brief.strip():
         raise ValueError("Добавьте описание товара.")
+    roles = tuple(project.shot_roles)
+    if project.output in (Output.PHOTOS, Output.COMPLETE):
+        required = required_shot_roles(project)
+        if not roles:
+            roles = default_shot_roles(project)  # legacy saved drafts before the shot-list step
+        if (
+            len(roles) != required
+            or len(set(roles)) != len(roles)
+            or any(role not in shot_role_options(project) for role in roles)
+        ):
+            raise ValueError("Подтвердите план кадров перед расчётом стоимости.")
+    elif roles:
+        raise ValueError("Для выбранного формата не должен быть задан дополнительный план кадров.")
     return GenerationRequest(
         output=project.output,
         marketplace=project.marketplace.value,
         reference_file_ids=project.reference_ids,
         brief=project.brief,
+        shot_roles=roles,
     )
 
 

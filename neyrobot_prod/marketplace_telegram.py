@@ -4,7 +4,11 @@ import logging
 import sqlite3
 import time
 
-from .marketplace_studio import ProductProject, Stage, Output, Marketplace, select_output, select_marketplace, continue_after_references, upload_message
+from .marketplace_studio import (
+    ProductProject, Stage, Output, Marketplace, SHOT_ROLE_NAMES,
+    select_output, select_marketplace, continue_after_references, upload_message,
+    shot_role_options, required_shot_roles, toggle_shot_role, confirm_shotlist,
+)
 from .marketplace_navigation import back, cancel
 
 STATE_KEY = 'marketplace_product_project'
@@ -21,7 +25,8 @@ def load(data):
                           attributes_confirmed=bool(value.get('attributes_confirmed', False)),
                           approved=bool(value.get('approved', False)),
                           brief_answers=tuple(str(item) for item in (value.get('brief_answers') or ())[:4]),
-                          brief_step=int(value.get('brief_step', 0) or 0))
+                          brief_step=int(value.get('brief_step', 0) or 0),
+                          shot_roles=tuple(str(item) for item in (value.get('shot_roles') or ())))
 
 
 def save(data, project):
@@ -31,7 +36,8 @@ def save(data, project):
                            brief=project.brief, attributes_confirmed=project.attributes_confirmed,
                            approved=project.approved,
                            brief_answers=list(project.brief_answers),
-                           brief_step=project.brief_step)
+                           brief_step=project.brief_step,
+                           shot_roles=list(project.shot_roles))
 
 
 def _write_draft(db_path, user_id, project):
@@ -146,6 +152,14 @@ def buttons(project):
         return controls
     if project.stage == Stage.REVIEW:
         return [('Характеристики верны', 'mp:confirm'), ('Исправить последний ответ', 'mp:back'), ('Отмена', 'mp:cancel')]
+    if project.stage == Stage.SHOTLIST:
+        selected = set(project.shot_roles)
+        controls = [
+            (('✅ ' if role in selected else '▫️ ') + SHOT_ROLE_NAMES[role], 'mp:shot:toggle:' + role)
+            for role in shot_role_options(project)
+        ]
+        controls.extend([('Подтвердить план кадров', 'mp:shot:confirm'), ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')])
+        return controls
     if project.stage == Stage.APPROVAL:
         return [('Проверить задание', 'mp:preview'), ('Рассчитать стоимость', 'mp:quote'),
                 ('Создать за указанную стоимость', 'mp:generate'), ('Отмена', 'mp:cancel')]
@@ -169,15 +183,27 @@ def prompt(project):
         return upload_message(project)
     if project.stage == Stage.BRIEF:
         step = min(max(int(project.brief_step), 0), len(_BRIEF_PROMPTS) - 1)
-        if step == 2 and project.output == Output.PHOTOS:
-            return ("🎯 Шаг 3/4 — сценарий съёмки. Кто обычно покупает товар и как его используют? "
-                    "Какие детали стоит выделить в ракурсах? Это поможет выбрать сцены, но не станет текстом на фото.")
+        if step == 2 and project.output in (Output.PHOTOS, Output.COMPLETE):
+            return ("🎯 Шаг 3/4 — покупатель и сценарий. Кто обычно покупает товар и где/как его используют? "
+                    "Какую подтверждённую особенность стоит показать заметнее? Ответ поможет подобрать кадры, "
+                    "но сам по себе не станет рекламной надписью на фото.")
         return _BRIEF_PROMPTS[step]
     if project.stage == Stage.REVIEW:
         return ('Проверьте бриф товара:\n\n' + (project.brief or '—') +
                 '\n\nФотографий: ' + str(len(project.reference_ids)) +
                 '\nПодтвердите характеристики или вернитесь к последнему ответу.')
-    return ('Характеристики подтверждены. Проверьте задание, получите точную стоимость '
+    if project.stage == Stage.SHOTLIST:
+        required = required_shot_roles(project)
+        selected_names = [SHOT_ROLE_NAMES[role] for role in project.shot_roles]
+        selected_text = '\n'.join('• ' + name for name in selected_names) or '• Пока ни одного'
+        infographic_note = ' Инфографика также включена в полный комплект.' if project.output == Output.COMPLETE else ''
+        return (
+            '📸 План съёмки под категорию товара. Главное фото уже включено.' + infographic_note + ' Выберите '
+            f'ровно {required} дополнительных кадра. Выбрано: {len(project.shot_roles)} из {required}.\n\n'
+            'Выбрано:\n' + selected_text +
+            '\n\nОтметьте подходящие сцены. Число генераций и стоимость фиксированы для выбранного комплекта.'
+        )
+    return ('Характеристики и план кадров подтверждены. Проверьте задание, получите точную стоимость '
             'и только затем подтвердите создание комплекта.')
 
 
@@ -197,6 +223,10 @@ def apply_action(project, action):
     if action == 'confirm':
         from .marketplace_studio import confirm_attributes
         return confirm_attributes(project)
+    if action == 'shot:confirm':
+        return confirm_shotlist(project)
+    if action.startswith('shot:toggle:'):
+        return toggle_shot_role(project, action.rsplit(':', 1)[-1])
     if action in ('preview', 'quote', 'generate') and project.stage == Stage.APPROVAL:
         return project
     if action == 'finish' and project.stage == Stage.APPROVAL:
@@ -251,10 +281,15 @@ async def callback(update, context):
         else:
             try:
                 preview = build_product_image_prompt(request)
+                if request.shot_roles:
+                    shot_names = [SHOT_ROLE_NAMES[role] for role in request.shot_roles]
+                    preview += '\n\nПлан комплекта: главное фото; ' + '; '.join(shot_names)
+                    if request.output == Output.COMPLETE:
+                        preview += '; инфографика'
             except ValueError as error:
                 await query.message.reply_text(str(error))
                 return
-            await query.message.reply_text('Предпросмотр задания для генератора (без запуска и списания):\\n\\n' + preview)
+            await query.message.reply_text('Предпросмотр задания для генератора (без запуска и списания):\n\n' + preview)
         return
     if action not in ('preview', 'quote'):
         context.user_data.pop('mp_quoted_usd_cents', None)

@@ -9,43 +9,46 @@ from .marketplace_assets import build_infographic
 from .marketplace_generation import ensure_paid_generation_ready, prepare_generation
 from .marketplace_image_provider import generate_product_image
 from .marketplace_pricing import MarketplaceQuote
-from .marketplace_studio import Output
+from .marketplace_studio import Output, SHOT_ROLE_INSTRUCTIONS, SHOT_ROLE_NAMES
 from .marketplace_telegram_media import download_reference_images
 from .marketplace_usd_ledger import Reservation
 
 
-_SHOT_PLANS = {
-    Output.PHOTOS: (
-        ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре"),
-        ("angle", "дополнительный естественный ракурс сбоку"),
-        ("detail", "крупный план важной видимой детали и фактуры"),
-    ),
-    Output.INFOGRAPHICS: (
-        ("main", "главное изображение товара с свободной областью справа для инфографики"),
-    ),
-    Output.COMPLETE: (
-        ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре; товар расположен левее центра, справа оставлена чистая область для инфографики"),
-        ("angle", "дополнительный естественный ракурс сбоку"),
-        ("detail", "крупный план важной видимой детали и фактуры"),
-        ("lifestyle", "товар в уместной реалистичной сцене использования"),
-    ),
-}
-
 _OUTPUT_LABELS = {
     "main": "главное фото",
-    "angle": "дополнительный ракурс",
-    "detail": "крупная деталь",
-    "lifestyle": "товар в сцене использования",
+    **SHOT_ROLE_NAMES,
     "infographic": "инфографика",
 }
+
+
+def _shot_plan(request) -> tuple[tuple[str, str], ...]:
+    """Build the fixed-size product set from the seller-confirmed shot choices."""
+    if request.output == Output.PHOTOS:
+        main = ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре")
+        required, legacy_roles = 2, ("angle", "detail")
+    elif request.output == Output.INFOGRAPHICS:
+        main = ("main", "главное изображение товара с свободной областью справа для инфографики")
+        required, legacy_roles = 0, ()
+    elif request.output == Output.COMPLETE:
+        main = ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре; товар расположен левее центра, справа оставлена чистая область для инфографики")
+        required, legacy_roles = 3, ("angle", "detail", "lifestyle")
+    else:
+        raise ValueError("Для видео нужен отдельный видеоконвейер.")
+
+    roles = tuple(getattr(request, "shot_roles", ()) or legacy_roles)
+    if len(roles) != required or len(set(roles)) != len(roles):
+        raise ValueError("План кадров не соответствует выбранному комплекту.")
+    if any(role not in SHOT_ROLE_INSTRUCTIONS for role in roles):
+        raise ValueError("В плане есть неподдерживаемый тип кадра.")
+    if request.output == Output.INFOGRAPHICS and roles:
+        raise ValueError("Для инфографики дополнительные кадры не предусмотрены.")
+    return (main, *((role, SHOT_ROLE_INSTRUCTIONS[role]) for role in roles))
 
 
 def _validate_quote(request, quote: MarketplaceQuote) -> tuple[tuple[str, str], ...]:
     if not isinstance(quote, MarketplaceQuote):
         raise ValueError("Нет подтверждённого расчёта стоимости.")
-    shots = _SHOT_PLANS.get(request.output)
-    if shots is None:
-        raise ValueError("Для видео нужен отдельный видеоконвейер.")
+    shots = _shot_plan(request)
     expected_delivered = len(shots) + (1 if request.output in {Output.INFOGRAPHICS, Output.COMPLETE} else 0)
     if (
         quote.amount_cents <= 0
@@ -107,6 +110,7 @@ async def generate_and_deliver(
             "quality": quote.quality,
             "output": request.output.value,
             "marketplace": request.marketplace,
+            "shot_roles": list(request.shot_roles),
         },
     )
     if reservation is None:

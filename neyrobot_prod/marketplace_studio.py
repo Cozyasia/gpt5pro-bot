@@ -30,6 +30,7 @@ class Stage(str, Enum):
     REFERENCES = "references"
     BRIEF = "brief"
     REVIEW = "review"
+    SHOTLIST = "shotlist"
     APPROVAL = "approval"
 
 
@@ -52,6 +53,7 @@ class ProductProject:
     approved: bool = False
     brief_answers: tuple[str, ...] = ()
     brief_step: int = 0
+    shot_roles: tuple[str, ...] = ()
 
 
 def compose_brief(answers: tuple[str, ...] | list[str]) -> str:
@@ -62,6 +64,110 @@ def compose_brief(answers: tuple[str, ...] | list[str]) -> str:
         if value:
             lines.append(f"{label}: {value}")
     return "\n".join(lines)
+
+
+SHOT_ROLE_NAMES = {
+    "angle": "Дополнительный ракурс",
+    "detail": "Крупная деталь",
+    "lifestyle": "Сцена использования",
+    "packaging": "Товар и упаковка",
+    "contents": "Комплектация",
+}
+
+SHOT_ROLE_INSTRUCTIONS = {
+    "angle": "дополнительный естественный ракурс сбоку или сзади; сохраняй видимые детали и маркировку",
+    "detail": "крупный план важной видимой детали и фактуры товара",
+    "lifestyle": "товар в уместной реалистичной сцене использования; сохрани товар и упаковку без изменений",
+    "packaging": "товар рядом с упаковкой, только если эта упаковка видна на исходных фотографиях",
+    "contents": "фактическая комплектация из предметов, видимых на исходных фотографиях; не добавляй новые предметы",
+}
+
+_CATEGORY_SHOT_OPTIONS = {
+    "beauty": ("detail", "lifestyle", "packaging", "angle", "contents"),
+    "electronics": ("detail", "contents", "angle", "lifestyle", "packaging"),
+    "clothing": ("lifestyle", "detail", "angle", "packaging", "contents"),
+    "food": ("detail", "packaging", "lifestyle", "contents", "angle"),
+    "home": ("lifestyle", "detail", "contents", "angle", "packaging"),
+    "generic": ("angle", "detail", "lifestyle", "packaging", "contents"),
+}
+
+_CATEGORY_SHOT_DEFAULTS = {
+    "beauty": {"photos": ("detail", "lifestyle"), "complete": ("detail", "packaging", "lifestyle")},
+    "electronics": {"photos": ("detail", "contents"), "complete": ("detail", "contents", "angle")},
+    "clothing": {"photos": ("lifestyle", "detail"), "complete": ("lifestyle", "detail", "angle")},
+    "food": {"photos": ("detail", "packaging"), "complete": ("detail", "packaging", "lifestyle")},
+    "home": {"photos": ("lifestyle", "detail"), "complete": ("lifestyle", "detail", "contents")},
+    "generic": {"photos": ("angle", "detail"), "complete": ("angle", "detail", "lifestyle")},
+}
+
+
+def _product_category(project: ProductProject) -> str:
+    title = (project.brief_answers[0] if project.brief_answers else "").lower()
+    groups = (
+        ("beauty", ("парфюм", "духи", "космет", "крем", "сыворот", "помад", "шампун", "бальзам", "маска для лица", "тушь", "дезодорант")),
+        ("clothing", ("одежд", "футбол", "плать", "куртк", "обув", "кроссов", "сумк", "брюк", "рубаш", "джинс", "шапк", "костюм", "белье")),
+        ("electronics", ("электрон", "телефон", "смартфон", "наушник", "планшет", "камера", "заряд", "гаджет", "мышь", "клавиатур", "колонк", "блендер", "чайник")),
+        ("food", ("пищев", "продукт питания", "еда", "кофе", "чай", "шоколад", "напит", "масло", "сахар", "сыр", "печенье", "круп", "специ", "сок")),
+        ("home", ("мебель", "посуда", "интерьер", "светильник", "кухон", "декор", "текстиль", "полотен", "ваза", "стол", "стул", "круж")),
+    )
+    for category, keywords in groups:
+        if any(keyword in title for keyword in keywords):
+            return category
+    return "generic"
+
+
+def shot_role_options(project: ProductProject) -> tuple[str, ...]:
+    """Return a simple category-based shortlist; the seller can choose the shots."""
+    return _CATEGORY_SHOT_OPTIONS[_product_category(project)]
+
+
+def required_shot_roles(project: ProductProject) -> int:
+    if project.output == Output.PHOTOS:
+        return 2
+    if project.output == Output.COMPLETE:
+        return 3
+    return 0
+
+
+def default_shot_roles(project: ProductProject) -> tuple[str, ...]:
+    count = required_shot_roles(project)
+    if not count:
+        return ()
+    category = _product_category(project)
+    package = "photos" if project.output == Output.PHOTOS else "complete"
+    selected = _CATEGORY_SHOT_DEFAULTS[category][package]
+    options = shot_role_options(project)
+    roles = tuple(role for role in options if role in selected)
+    if len(roles) < count:
+        roles += tuple(role for role in options if role not in roles)[:count - len(roles)]
+    return roles[:count]
+
+
+def toggle_shot_role(project: ProductProject, role: str) -> ProductProject:
+    if project.stage != Stage.SHOTLIST:
+        raise ValueError("План кадров сейчас недоступен.")
+    options = shot_role_options(project)
+    if role not in options:
+        raise ValueError("Этот кадр не подходит для выбранной категории товара.")
+    selected = set(project.shot_roles)
+    if role in selected:
+        selected.remove(role)
+    else:
+        if len(selected) >= required_shot_roles(project):
+            raise ValueError(f"Выберите ровно {required_shot_roles(project)} дополнительных кадра.")
+        selected.add(role)
+    return replace(project, shot_roles=tuple(item for item in options if item in selected), approved=False)
+
+
+def confirm_shotlist(project: ProductProject) -> ProductProject:
+    if project.stage != Stage.SHOTLIST or not project.attributes_confirmed:
+        raise ValueError("Сначала подтвердите характеристики товара.")
+    required = required_shot_roles(project)
+    if len(project.shot_roles) != required:
+        raise ValueError(f"Выберите ровно {required} дополнительных кадра, затем подтвердите план.")
+    if len(set(project.shot_roles)) != len(project.shot_roles) or any(role not in shot_role_options(project) for role in project.shot_roles):
+        raise ValueError("В плане есть неподдерживаемый тип кадра. Выберите кадры заново.")
+    return replace(project, stage=Stage.APPROVAL, approved=False)
 
 
 def select_output(project: ProductProject, output: Output) -> ProductProject:
@@ -110,6 +216,7 @@ def set_brief(project: ProductProject, text: str) -> ProductProject:
         stage=Stage.REVIEW,
         attributes_confirmed=False,
         approved=False,
+        shot_roles=(),
     )
 
 
@@ -137,6 +244,7 @@ def set_brief_answer(project: ProductProject, text: str) -> ProductProject:
         stage=Stage.REVIEW if next_step == len(BRIEF_FIELD_LABELS) else Stage.BRIEF,
         attributes_confirmed=False,
         approved=False,
+        shot_roles=(),
     )
 
 
@@ -159,6 +267,7 @@ def skip_brief_answer(project: ProductProject) -> ProductProject:
         stage=Stage.REVIEW if next_step == len(BRIEF_FIELD_LABELS) else Stage.BRIEF,
         attributes_confirmed=False,
         approved=False,
+        shot_roles=(),
     )
 
 
@@ -177,13 +286,30 @@ def previous_brief_answer(project: ProductProject) -> ProductProject:
         brief_step=step,
         attributes_confirmed=False,
         approved=False,
+        shot_roles=(),
     )
 
 
 def confirm_attributes(project: ProductProject) -> ProductProject:
     if project.stage != Stage.REVIEW:
         raise ValueError("Review is not expected")
-    return replace(project, attributes_confirmed=True, stage=Stage.APPROVAL)
+    if project.output in (Output.PHOTOS, Output.COMPLETE):
+        required = required_shot_roles(project)
+        roles = tuple(project.shot_roles)
+        if (
+            len(roles) != required
+            or len(set(roles)) != len(roles)
+            or any(role not in shot_role_options(project) for role in roles)
+        ):
+            roles = default_shot_roles(project)
+        return replace(
+            project,
+            attributes_confirmed=True,
+            stage=Stage.SHOTLIST,
+            shot_roles=roles,
+            approved=False,
+        )
+    return replace(project, attributes_confirmed=True, stage=Stage.APPROVAL, shot_roles=())
 
 
 def approve(project: ProductProject, *, quote_accepted: bool) -> ProductProject:
