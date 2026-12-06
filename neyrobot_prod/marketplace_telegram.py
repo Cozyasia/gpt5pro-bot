@@ -590,7 +590,23 @@ async def generate_callback(update, context, project):
             raise ValueError('Генерация уже выполняется. Дождитесь результата.')
         async with lock:
             from .marketplace_pipeline import generate_and_deliver
-            job_id = context.user_data.setdefault('mp_generation_job_id', uuid.uuid4().hex)
+            user_id = update.effective_user.id
+            previous_job_id = context.user_data.get('mp_generation_job_id')
+            retrying_local_file_error = False
+            if (
+                isinstance(previous_job_id, str)
+                and await ledger.can_retry_local_image_serialization_failure(
+                    user_id=user_id,
+                    idempotency_key=f'marketplace:{user_id}:{previous_job_id}',
+                )
+            ):
+                job_id = uuid.uuid4().hex
+                context.user_data['mp_generation_job_id'] = job_id
+                retrying_local_file_error = True
+            else:
+                job_id = context.user_data.setdefault(
+                    'mp_generation_job_id', uuid.uuid4().hex
+                )
             unlimited = _has_unlimited_access(update)
             if unlimited:
                 start_message = (
@@ -602,6 +618,11 @@ async def generate_callback(update, context, project):
                     f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
                     f'Подтверждённая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD). '
                     'Начинаю обработку.'
+                )
+            if retrying_local_file_error:
+                start_message = (
+                    'Предыдущий запуск остановился до отправки фотографий генератору. '
+                    'Повторяю попытку.\n\n' + start_message
                 )
             await message.reply_text(start_message)
             await generate_and_deliver(

@@ -298,6 +298,31 @@ class SQLiteUSDWalletLedger:
             )
             return changed.rowcount == 1
 
+    async def can_retry_local_image_serialization_failure(
+        self, *, user_id: int, idempotency_key: str
+    ) -> bool:
+        """Allow a fresh attempt only when SDK file validation failed before any output."""
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT status,error_text,user_id FROM marketplace_jobs "
+                "WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if (
+                not row
+                or row[0] != "failed"
+                or int(row[2]) != int(user_id)
+                or not str(row[1] or "").startswith(
+                    "Expected entry at `image` to be bytes"
+                )
+            ):
+                return False
+            outputs = con.execute(
+                "SELECT COUNT(*) FROM marketplace_outputs WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            return int((outputs or (0,))[0]) == 0
+
     async def mark_delivery_unknown(self, reservation: Reservation, *, error: str) -> bool:
         with self._connect() as con:
             changed = con.execute(
