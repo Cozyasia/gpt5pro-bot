@@ -149,8 +149,8 @@ def _restore_context_draft(update, context, *, expected_stage=None):
 
 def buttons(project, *, unlimited=False):
     if project.stage == Stage.OUTPUT:
-        return [('Студийные фото', 'mp:output:photos'), ('Главное фото + инфографика', 'mp:output:infographics'),
-('Полный комплект', 'mp:output:complete')]
+        return [('Студийные фото · 3 кадра', 'mp:output:photos'), ('Главное фото + инфографика · 2 файла', 'mp:output:infographics'),
+('Полный комплект · 4 фото + инфографика', 'mp:output:complete')]
     if project.stage == Stage.MARKETPLACE:
         return [(name, 'mp:market:' + value) for name, value in
                 [('Wildberries', 'wildberries'), ('Ozon', 'ozon'), ('Яндекс Маркет', 'yandex'),
@@ -195,7 +195,7 @@ _BRIEF_PROMPTS = (
 
 def prompt(project):
     if project.stage == Stage.OUTPUT:
-        return '🛍 AI-карточка товара. Выберите результат.'
+        return '🛍 AI-карточка товара. Выберите комплект; число файлов указано на кнопках.'
     if project.stage == Stage.MARKETPLACE:
         return 'Выберите маркетплейс.'
     if project.stage == Stage.REFERENCES:
@@ -528,9 +528,9 @@ async def quote_callback(update, context, project):
         context.user_data['mp_quote_details'] = quote.to_dict()
         context.user_data['mp_quote_created_ts'] = time.time()
         result_names = {
-            Output.PHOTOS: 'Студийные фото',
-            Output.INFOGRAPHICS: 'Главное фото + инфографика',
-            Output.COMPLETE: 'Полный комплект',
+            Output.PHOTOS: 'Студийные фото · 3 кадра',
+            Output.INFOGRAPHICS: 'Главное фото + инфографика · 2 файла',
+            Output.COMPLETE: 'Полный комплект · 4 фото + инфографика',
         }
         refs_note = (
             f'Основных референсов: {quote.selected_reference_count} '
@@ -552,7 +552,7 @@ async def quote_callback(update, context, project):
         await update.callback_query.message.reply_text(
             'Расчёт готов:\n'
             f'Результат: {result_names[request.output]}.\n'
-            f'Изображений в результате: {quote.delivered_image_count}.\n'
+            f'Файлов в комплекте: {quote.delivered_image_count}.\n'
             + refs_note
             + pricing_note
             + launch_note + ' До успешной доставки результата списаний не будет.'

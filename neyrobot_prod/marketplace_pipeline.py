@@ -27,7 +27,7 @@ def _shot_plan(request) -> tuple[tuple[str, str], ...]:
         main = ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре")
         required, legacy_roles = 2, ("angle", "detail")
     elif request.output == Output.INFOGRAPHICS:
-        main = ("main", "главное изображение товара с свободной областью справа для инфографики")
+        main = ("main", "главное изображение товара слева от центра; справа оставь свободную область около 35% кадра под инфографику")
         required, legacy_roles = 0, ()
     elif request.output == Output.COMPLETE:
         main = ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре; товар расположен левее центра, справа оставлена чистая область для инфографики")
@@ -149,7 +149,7 @@ async def generate_and_deliver(
 
         if request.output in {Output.INFOGRAPHICS, Output.COMPLETE}:
             infographic = await asyncio.to_thread(
-                build_infographic, artifacts[0][0].read_bytes(), request.brief
+                build_infographic, artifacts[0][0].read_bytes(), request.brief, marketplace=request.marketplace
             )
             index = len(artifacts)
             path = _write_artifact(job_directory, index, "infographic", infographic)
