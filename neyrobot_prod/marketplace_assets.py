@@ -23,15 +23,37 @@ def _font(size: int):
 
 
 def _brief_lines(brief: str) -> list[str]:
-    """Use only seller-confirmed text; normalize and cap it for readability."""
-    normalized = " ".join(str(brief or "").split())
+    """Overlay only product facts the seller supplied; omit visual directions."""
+    recognized = {}
+    for raw_line in str(brief or "").splitlines():
+        label, separator, value = raw_line.partition(":")
+        if separator and label.strip() in {
+            "Товар",
+            "Точные характеристики",
+            "Дополнительные сведения",
+        }:
+            recognized[label.strip()] = value.strip()
+    if recognized:
+        values = [
+            recognized.get(label, "")
+            for label in (
+                "Товар",
+                "Точные характеристики",
+                "Дополнительные сведения",
+            )
+        ]
+        normalized = " · ".join(value for value in values if value)
+    else:
+        normalized = " ".join(str(brief or "").split())
     if not normalized:
         raise ValueError("Для инфографики нужен подтверждённый текст.")
-    return textwrap.wrap(normalized, width=32, break_long_words=False)[:7]
+    return textwrap.wrap(
+        normalized, width=22, break_long_words=False, break_on_hyphens=False
+    )[:7]
 
 
 def build_infographic(source_png: bytes, confirmed_brief: str) -> bytes:
-    """Overlay Cyrillic text locally so the image model cannot mistranscribe it."""
+    """Overlay seller-confirmed Russian facts locally, never AI-generated text."""
     try:
         source = Image.open(io.BytesIO(source_png)).convert("RGBA")
     except Exception as exc:
@@ -40,7 +62,7 @@ def build_infographic(source_png: bytes, confirmed_brief: str) -> bytes:
     overlay = Image.new("RGBA", source.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     draw.rounded_rectangle((500, 70, 980, 954), radius=32, fill=(255, 255, 255, 235))
-    draw.text((548, 120), "Характеристики", font=_font(38), fill=(24, 24, 28, 255))
+    draw.text((548, 120), "Подтверждённые факты", font=_font(34), fill=(24, 24, 28, 255))
     y = 205
     body = _font(30)
     for line in _brief_lines(confirmed_brief):
