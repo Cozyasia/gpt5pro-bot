@@ -265,6 +265,16 @@ async def _priority_marketplace_image(update: Any, context: Any) -> None:
         raise ApplicationHandlerStop
 
 
+
+async def _priority_marketplace_text(update: Any, context: Any) -> None:
+    """Let the product-card brief own seller answers before generic text routes."""
+    from telegram.ext import ApplicationHandlerStop
+    from .marketplace_telegram import receive_text
+
+    if await receive_text(update, context):
+        raise ApplicationHandlerStop
+
+
 def _install_builder_hook() -> None:
     global _BUILDER_HOOKED
     if _BUILDER_HOOKED:
@@ -290,6 +300,10 @@ def _install_builder_hook() -> None:
         if not getattr(app, "_neyrobot_prod_v119_handlers", False):
             app.add_handler(
                 MessageHandler(filters.PHOTO | filters.Document.ALL, _priority_marketplace_image),
+                group=-6,
+            )
+            app.add_handler(
+                MessageHandler(filters.TEXT & ~filters.COMMAND, _priority_marketplace_text),
                 group=-6,
             )
             app.add_handler(PreCheckoutQueryHandler(_priority_precheckout), group=-100)
