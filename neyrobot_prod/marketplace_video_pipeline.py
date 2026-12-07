@@ -200,10 +200,11 @@ async def generate_video_and_deliver(
     quote: MarketplaceQuote,
     quote_accepted: bool,
     provider_enabled: bool = False,
+    billing_exempt: bool = False,
     job_id: str,
     artifact_dir: str = "/data/marketplace_jobs",
 ):
-    """Generate one quoted video, persist it, deliver it, and charge once."""
+    """Generate one quoted video and charge only non-exempt accounts."""
     request = prepare_generation(project)
     ensure_paid_generation_ready(
         provider_enabled=provider_enabled,
@@ -244,6 +245,7 @@ async def generate_video_and_deliver(
         provider_cost_usd=quote.provider_cost_usd,
         credits=quote.credits,
         expected_outputs=1,
+        billing_exempt=billing_exempt,
         metadata={
             "chat_id": int(chat_id),
             "job_id": job_id,
@@ -254,6 +256,7 @@ async def generate_video_and_deliver(
             "duration_seconds": quote.duration_seconds,
             "aspect_ratio": request.aspect_ratio,
             "marketplace": request.marketplace,
+            "billing_exempt": billing_exempt,
         },
     )
     if reservation is None:

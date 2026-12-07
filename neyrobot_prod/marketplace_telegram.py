@@ -229,8 +229,7 @@ def buttons(project, *, video_enabled=None, unlimited=False):
                     ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
         create_label = (
             'Создать за указанную стоимость'
-            if project.output == Output.VIDEO or not unlimited
-            else 'Создать без списания'
+            if not unlimited else 'Создать без списания'
         )
         return [('Проверить задание', 'mp:preview'), ('Рассчитать стоимость', 'mp:quote'),
                 (create_label, 'mp:generate'),
@@ -775,14 +774,14 @@ async def quote_callback(update, context, project):
                 f'Основных референсов: {quote.selected_reference_count} '
                 f'из {len(request.reference_file_ids)}.\n'
             )
-        unlimited = _has_unlimited_access(update) and quote.media_type != 'video'
+        unlimited = _has_unlimited_access(update)
         format_label = (
             'вертикальный 9:16' if quote.media_type == 'video' else profile.ratio_label
         )
         if unlimited:
             pricing_note = (
-                f'Обычная стоимость комплекта: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
-                'По вашему безлимитному доступу с баланса будет списано: 0 кр.\n\n'
+                f'Обычная стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
+                'Безлимитный режим тестирования: к списанию 0 кр.\n\n'
             )
             launch_note = 'Для запуска нажмите «Создать без списания». '
         else:
@@ -791,12 +790,24 @@ async def quote_callback(update, context, project):
                 f'Сумма списания после доставки: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n\n'
             )
             launch_note = 'Для запуска нажмите «Создать за указанную стоимость». '
+        from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+        create_label = (
+            'Создать без списания' if unlimited
+            else 'Создать за указанную стоимость'
+        )
         await update.callback_query.message.reply_text(
             'Расчёт готов:\n'
             f'Результат: {result_names[request.output]}.\n'
             f'Площадка: {profile.name}; формат: {format_label}.\n'
             + details + pricing_note + launch_note
-            + 'До успешной доставки результата списаний не будет.'
+            + (
+                'Видеоролик будет создан без списания по безлимитному режиму.'
+                if unlimited
+                else 'До успешной доставки результата списаний не будет.'
+            ),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton(create_label, callback_data='ent:brief:mp:generate')
+            ]]),
         )
     except (ValueError, RuntimeError) as error:
         await update.callback_query.message.reply_text(str(error))
@@ -820,6 +831,7 @@ async def generate_callback(update, context, project):
             raise ValueError('Платёжный модуль не настроен. Средства не списаны.')
 
         is_video = request.output == Output.VIDEO
+        unlimited = _has_unlimited_access(update)
         if is_video:
             if not _video_enabled(context):
                 raise ValueError('Видеореклама пока не включена администратором. Средства не списаны.')
@@ -857,11 +869,20 @@ async def generate_callback(update, context, project):
                 project = set_generation_job_id(project, job_id)
                 save(context.user_data, project)
                 _persist_context_draft(update, context, project)
-                await message.reply_text(
-                    f'Запрос принят. Ролик: {quote.duration_seconds} сек, 9:16. '
-                    f'Подтверждённая стоимость: {quote.credits} кр. '
-                    f'(${quote.retail_usd:.2f} USD). Запускаю Seedance.'
-                )
+                if unlimited:
+                    start_message = (
+                        f'Запрос принят. Ролик: {quote.duration_seconds} сек, 9:16. '
+                        f'Обычная стоимость: {quote.credits} кр. '
+                        f'(${quote.retail_usd:.2f} USD). Безлимитный режим: '
+                        'к списанию 0 кр. Запускаю Seedance.'
+                    )
+                else:
+                    start_message = (
+                        f'Запрос принят. Ролик: {quote.duration_seconds} сек, 9:16. '
+                        f'Подтверждённая стоимость: {quote.credits} кр. '
+                        f'(${quote.retail_usd:.2f} USD). Запускаю Seedance.'
+                    )
+                await message.reply_text(start_message)
                 await generate_video_and_deliver(
                     project=project,
                     bot=context.bot,
@@ -872,6 +893,7 @@ async def generate_callback(update, context, project):
                     quote=quote,
                     quote_accepted=True,
                     provider_enabled=True,
+                    billing_exempt=unlimited,
                     job_id=job_id,
                     artifact_dir=context.bot_data.get(
                         'marketplace_artifact_dir', '/data/marketplace_jobs'
@@ -896,7 +918,6 @@ async def generate_callback(update, context, project):
                     job_id = context.user_data.setdefault(
                         'mp_generation_job_id', uuid.uuid4().hex
                     )
-                unlimited = _has_unlimited_access(update)
                 profile = marketplace_profile(request.marketplace)
                 if unlimited:
                     start_message = (
@@ -946,7 +967,10 @@ async def generate_callback(update, context, project):
             ):
                 context.user_data.pop(key, None)
             await message.reply_text(
-                'Готово. MP4-ролик отправлен в чат.' if is_video
+                (
+                    'Готово. MP4-ролик отправлен в чат. По безлимитному режиму '
+                    'списано: 0 кр.' if unlimited else 'Готово. MP4-ролик отправлен в чат.'
+                ) if is_video
                 else 'Готово. Комплект отправлен файлами без сжатия.'
             )
     except Exception as error:
