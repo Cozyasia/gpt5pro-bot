@@ -25,6 +25,12 @@ from .marketplace_usd_ledger import Reservation
 log = logging.getLogger(__name__)
 
 
+def _billing_notice(metadata: dict) -> str:
+    if bool((metadata or {}).get("billing_exempt")):
+        return "По безлимитному режиму с баланса не списывается: 0 кр."
+    return "Сумма остаётся зарезервированной до сверки."
+
+
 class VideoGenerationUncertainError(RuntimeError):
     """The provider or Telegram may have accepted work; never start a duplicate."""
 
@@ -381,10 +387,15 @@ async def generate_video_and_deliver(
         with suppress(Exception):
             _write_json_atomic(manifest_path, manifest)
         await credit_ledger.mark_delivery_unknown(reservation, error=str(exc))
+        log.error(
+            "Marketplace video result uncertain job=%s task_id_saved=%s billing_exempt=%s error_type=%s",
+            job_id, bool(manifest.get("task_id")), billing_exempt, type(exc).__name__,
+        )
         raise VideoGenerationUncertainError(
             "Comet мог принять задачу, но готовый MP4 пока не подтверждён. Повторный запуск "
-            "заблокирован, сумма остаётся в резерве. После перезапуска бот продолжит по "
-            "сохранённому ID Comet; новый платный запрос автоматически не отправляется."
+            "заблокирован. " + _billing_notice({"billing_exempt": billing_exempt})
+            + " После перезапуска бот продолжит по сохранённому ID Comet; "
+            "новый запрос автоматически не отправляется."
         ) from exc
 
     try:
@@ -446,7 +457,12 @@ async def recover_video_deliveries(
                             chat_id=chat_id,
                             text=(
                                 "Создание ролика прервалось до отправки задания в Comet. "
-                                "Резерв средств отменён; можно получить новый расчёт и запустить ролик снова."
+                                + (
+                                    "По безлимитному режиму списания не было: 0 кр. "
+                                    "Можно получить новый расчёт и запустить ролик снова."
+                                    if job.metadata.get("billing_exempt")
+                                    else "Резерв средств отменён; можно получить новый расчёт и запустить ролик снова."
+                                )
                             ),
                         )
                 _update_recovered_draft(
@@ -496,9 +512,11 @@ async def recover_video_deliveries(
                         await bot.send_message(
                             chat_id=chat_id,
                             text=(
-                                "Задача видеорекламы была прервана до сохранения ID Comet. "
-                                "Бот не отправляет повторный платный запрос автоматически; "
-                                "сумма остаётся зарезервированной до сверки статуса."
+                                "Comet мог принять задание, но его ID не сохранился. "
+                                "Бот не отправляет запрос повторно, чтобы не создать дубликат. "
+                                + _billing_notice(job.metadata)
+                                + " Без ID Comet автоматическое восстановление невозможно; "
+                                "нужно сверить статус задания."
                             ),
                         )
                         manifest["recovery_notice_sent"] = True
@@ -514,8 +532,9 @@ async def recover_video_deliveries(
                             chat_id=chat_id,
                             text=(
                                 "ID задачи Comet сохранён, но восстановление Seedance сейчас "
-                                "не настроено. Повторный запуск заблокирован; резерв средств "
-                                "сохранён до восстановления доступа к Comet."
+                                "не настроено. Повторный запуск заблокирован. "
+                                + _billing_notice(job.metadata)
+                                + " После восстановления доступа бот продолжит эту задачу."
                             ),
                         )
                         manifest["recovery_notice_sent"] = True

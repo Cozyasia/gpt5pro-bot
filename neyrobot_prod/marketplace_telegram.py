@@ -987,7 +987,15 @@ async def generate_callback(update, context, project):
                 await message.reply_text(str(error))
                 return
             if isinstance(error, VideoGenerationUncertainError):
-                await message.reply_text(str(error))
+                error_text = str(error)
+                if unlimited:
+                    error_text = (
+                        'Не удалось подтвердить статус видеозадания. По безлимитному '
+                        'режиму списание составляет 0 кр. Чтобы не создать дубликат, '
+                        'бот не отправляет запрос повторно автоматически; при перезапуске '
+                        'он проверит сохранённый MP4 или ID задачи Comet.'
+                    )
+                await message.reply_text(error_text)
                 return
         if isinstance(error, (ValueError, RuntimeError)):
             await message.reply_text(str(error))
