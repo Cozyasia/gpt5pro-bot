@@ -83,6 +83,34 @@ def _provider_config(provider_config: dict) -> dict:
     return config
 
 
+def validate_video_quote(request, quote: MarketplaceQuote, provider_config: dict) -> dict:
+    """Check quoted video dimensions before telling the user or reserving funds.
+
+    Seedance aliases share the same per-second pricing rule, so a change between
+    the quoted alias and the active alias must not invalidate an otherwise
+    identical quote.
+    """
+    config = _provider_config(provider_config)
+    checks = {
+        "output": request.output == Output.VIDEO,
+        "reference": bool(request.reference_file_ids),
+        "provider_image_count": quote.provider_image_count == 1,
+        "delivered_image_count": quote.delivered_image_count == 1,
+        "selected_reference_count": quote.selected_reference_count == 1,
+        "duration_seconds": quote.duration_seconds == request.video_duration_seconds,
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    if quote.model.strip() != config["model"]:
+        log.info("Marketplace video quote uses a different Seedance model alias than runtime")
+    if failed:
+        log.error("Marketplace video quote preflight rejected fields=%s", ",".join(failed))
+        raise ValueError(
+            "Параметры ролика изменились после расчёта. Средства не списаны. "
+            "Нажмите «Рассчитать стоимость» ещё раз, затем подтвердите запуск."
+        )
+    return config
+
+
 def _reservation(job) -> Reservation:
     return Reservation(
         key=job.key,
@@ -184,16 +212,7 @@ async def generate_video_and_deliver(
     )
     if not isinstance(quote, MarketplaceQuote) or quote.media_type != "video":
         raise ValueError("Нет подтверждённого расчёта стоимости видеоролика.")
-    config = _provider_config(provider_config)
-    if (
-        request.output != Output.VIDEO
-        or quote.provider_image_count != 1
-        or quote.delivered_image_count != 1
-        or quote.selected_reference_count != 1
-        or quote.duration_seconds != request.video_duration_seconds
-        or quote.model.strip() != config["model"]
-    ):
-        raise ValueError("Расчёт стоимости не соответствует текущему видеозаданию.")
+    config = validate_video_quote(request, quote, provider_config)
     if not isinstance(job_id, str) or not job_id.strip():
         raise ValueError("Для платной видеогенерации необходим уникальный ID задания.")
 

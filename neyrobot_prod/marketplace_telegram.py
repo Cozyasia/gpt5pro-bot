@@ -198,7 +198,10 @@ def buttons(project, *, video_enabled=None, unlimited=False):
                 [('Wildberries', 'wildberries'), ('Ozon', 'ozon'), ('Яндекс Маркет', 'yandex'),
                  ('Avito', 'avito'), ('Amazon', 'amazon'), ('Универсальный', 'generic')]]
     if project.stage == Stage.REFERENCES:
-        return [('Добавить фото', 'mp:more'), ('Продолжить', 'mp:continue'),
+        add_photo_label = (
+            '📎 Добавить ещё фото' if project.reference_ids else '📎 Как загрузить фото'
+        )
+        return [(add_photo_label, 'mp:more'), ('Продолжить', 'mp:continue'),
                 ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
     if project.stage == Stage.BRIEF:
         controls = []
@@ -257,9 +260,11 @@ def prompt(project):
     if project.stage == Stage.REFERENCES:
         if project.output == Output.VIDEO:
             return (
-                'Загрузите фото товара. Для первой версии видеорекламы Seedance использует '
-                'первое загруженное изображение как визуальный референс, поэтому отправьте '
-                'главный ракурс первым. После загрузки нажмите «Продолжить».\n\n'
+                'Загрузите фото товара: нажмите на скрепку 📎 рядом с полем ввода, '
+                'выберите фото и отправьте его в чат. Для первой версии видеорекламы '
+                'Seedance использует первое загруженное изображение как визуальный '
+                'референс, поэтому отправьте главный ракурс первым. Когда закончите, '
+                'нажмите «Продолжить».\n\n'
                 + upload_message(project)
             )
         return upload_message(project)
@@ -382,6 +387,20 @@ async def callback(update, context):
         await query.message.reply_text(
             'Создание видео-рекламы пока отключено. Средства не списаны.'
         )
+        return
+    if action == 'more' and project.stage == Stage.REFERENCES:
+        count = len(project.reference_ids)
+        if count:
+            text = (
+                'Чтобы добавить ещё фото, нажмите на скрепку 📎 рядом с полем ввода, '
+                'выберите изображение и отправьте его в чат.'
+            )
+        else:
+            text = (
+                'Нажмите на скрепку 📎 рядом с полем ввода, выберите изображение '
+                'и отправьте его в чат.'
+            )
+        await query.answer(text=text, show_alert=True)
         return
     if action == 'continue' and context.user_data.get('mp_album_last_photo_at'):
         import time
@@ -747,7 +766,6 @@ async def quote_callback(update, context, project):
         if quote.media_type == 'video':
             details = (
                 f'Длительность: {quote.duration_seconds} сек.\n'
-                'Формат: вертикальный 9:16.\n'
                 'Визуальный референс: первое загруженное фото товара.\n'
             )
         else:
@@ -758,6 +776,9 @@ async def quote_callback(update, context, project):
                 f'из {len(request.reference_file_ids)}.\n'
             )
         unlimited = _has_unlimited_access(update) and quote.media_type != 'video'
+        format_label = (
+            'вертикальный 9:16' if quote.media_type == 'video' else profile.ratio_label
+        )
         if unlimited:
             pricing_note = (
                 f'Обычная стоимость комплекта: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
@@ -773,7 +794,7 @@ async def quote_callback(update, context, project):
         await update.callback_query.message.reply_text(
             'Расчёт готов:\n'
             f'Результат: {result_names[request.output]}.\n'
-            f'Площадка: {profile.name}; формат: {profile.ratio_label}.\n'
+            f'Площадка: {profile.name}; формат: {format_label}.\n'
             + details + pricing_note + launch_note
             + 'До успешной доставки результата списаний не будет.'
         )
@@ -827,7 +848,11 @@ async def generate_callback(update, context, project):
         async with lock:
             if is_video:
                 from .marketplace_studio import set_generation_job_id
-                from .marketplace_video_pipeline import generate_video_and_deliver
+                from .marketplace_video_pipeline import (
+                    generate_video_and_deliver,
+                    validate_video_quote,
+                )
+                validate_video_quote(request, quote, provider)
                 job_id = project.generation_job_id or uuid.uuid4().hex
                 project = set_generation_job_id(project, job_id)
                 save(context.user_data, project)

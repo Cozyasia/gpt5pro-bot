@@ -395,4 +395,9 @@ def approve(project: ProductProject, *, quote_accepted: bool) -> ProductProject:
 
 def upload_message(project: ProductProject) -> str:
     count = len(project.reference_ids)
-    return f"Загружено фотографий: {count}/30. Добавить ещё или продолжить?"
+    next_step = (
+        'Прикрепите ещё через скрепку 📎 или нажмите «Продолжить».'
+        if count
+        else 'Прикрепите фото через скрепку 📎 или нажмите «Продолжить».'
+    )
+    return f'Загружено фотографий: {count}/30. {next_step}'
