@@ -19,6 +19,14 @@ Three ad variants becomes an option, not a separate workflow. Reuse existing pro
 9. Preview itemized provider cost and credits before explicit confirmation. Charge using existing ledger, idempotency keys and refund/failed-task semantics. No silent debits.
 10. Export validated JPG/PNG/MP4, description and ZIP package; preserve source references and project history.
 
+## First product-ad video MVP
+- Add a separate "Video ad with AI avatar" output to the existing Marketplace wizard.
+- Accept the existing product photo uploads and text/voice brief; draft and show editable Russian presenter speech using only seller-confirmed facts.
+- Require the seller to approve the speech, obtain a duration-based Seedance-through-Comet price, then press the explicit create button.
+- Generate one vertical 9:16 MP4 with one product photo as the visual reference. The initial configured duration is 15 seconds; provider-supported duration is 4–30 seconds.
+- Use the existing USD wallet reservation and credit ledger. Charge only after Telegram confirms MP4 delivery. Persist the Comet task ID and resume that task after a restart; never submit a duplicate create request when provider state is uncertain.
+- Keep `MARKETPLACE_VIDEO_GENERATION_ENABLED=0` until the feature is explicitly enabled after review. This first cut does not promise exact 360-degree product geometry, a fixed human-like avatar identity, or perfect speech/lip synchronization; these require a live quality trial.
+
 ## Acceptance criteria
 - Same existing Telegram bot; no duplicate token poller.
 - No regressions in existing property walkthrough, product ad, other business workflows.

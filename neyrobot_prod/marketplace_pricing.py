@@ -33,6 +33,8 @@ class MarketplaceQuote:
     selected_reference_count: int
     model: str
     quality: str
+    media_type: str = "image"
+    duration_seconds: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -42,7 +44,10 @@ class MarketplaceQuote:
         if not isinstance(value, dict):
             raise ValueError("Нет сохранённого расчёта стоимости.")
         try:
-            quote = cls(**{field: value[field] for field in cls.__dataclass_fields__})
+            fields = dict(value)
+            fields.setdefault("media_type", "image")
+            fields.setdefault("duration_seconds", 0)
+            quote = cls(**{field: fields[field] for field in cls.__dataclass_fields__})
         except (KeyError, TypeError) as exc:
             raise ValueError("Сохранённый расчёт стоимости повреждён.") from exc
         if (
@@ -52,12 +57,22 @@ class MarketplaceQuote:
             or quote.credits <= 0
             or quote.provider_cost_usd <= 0
             or quote.retail_usd <= 0
-            or quote.provider_image_count <= 0
+            or quote.provider_image_count < 0
             or quote.delivered_image_count <= 0
             or not quote.model
-            or quote.quality not in {"low", "medium", "high"}
+            or quote.media_type not in {"image", "video"}
         ):
             raise ValueError("Сохранённый расчёт стоимости недействителен.")
+        if quote.media_type == "image":
+            if quote.provider_image_count <= 0 or quote.quality not in {"low", "medium", "high"} or quote.duration_seconds != 0:
+                raise ValueError("Сохранённый расчёт изображения недействителен.")
+        elif (
+            quote.provider_image_count != 1
+            or quote.delivered_image_count != 1
+            or not 4 <= quote.duration_seconds <= 30
+            or quote.quality != "medium"
+        ):
+            raise ValueError("Сохранённый расчёт видео недействителен.")
         return quote
 
 
@@ -68,6 +83,8 @@ def build_marketplace_quote_service(
     provider_cost_per_image_usd: float,
     model: str,
     quality: str,
+    video_provider_cost_usd: Callable[[int], float] | None = None,
+    video_model: str = "seedance",
 ):
     unit_cost = Decimal(str(provider_cost_per_image_usd))
     if not unit_cost.is_finite() or unit_cost <= 0:
@@ -77,11 +94,30 @@ def build_marketplace_quote_service(
 
     async def quote_service(*, request: GenerationRequest, user_id: int) -> MarketplaceQuote:
         del user_id  # price does not vary by user
-        counts = _OUTPUT_COUNTS.get(request.output)
-        if counts is None:
-            raise ValueError("Для видео нужен отдельный видеоконвейер.")
-        provider_count, delivered_count = counts
-        provider_cost = unit_cost * provider_count
+        media_type = "image"
+        duration_seconds = 0
+        quote_model = model.strip()
+        quote_quality = quality
+        if request.output == Output.VIDEO:
+            if video_provider_cost_usd is None or not video_model.strip():
+                raise ValueError("Расчёт видеогенерации пока не настроен.")
+            duration_seconds = int(request.video_duration_seconds)
+            try:
+                provider_cost = Decimal(str(video_provider_cost_usd(duration_seconds)))
+            except Exception as exc:
+                raise ValueError("Не удалось рассчитать стоимость видео.") from exc
+            if not provider_cost.is_finite() or provider_cost <= 0:
+                raise ValueError("Стоимость видеогенерации недоступна.")
+            provider_count, delivered_count = 1, 1
+            media_type = "video"
+            quote_model = video_model.strip()
+            quote_quality = "medium"
+        else:
+            counts = _OUTPUT_COUNTS.get(request.output)
+            if counts is None:
+                raise ValueError("Неизвестный формат комплекта.")
+            provider_count, delivered_count = counts
+            provider_cost = unit_cost * provider_count
         provider_cost_float = float(provider_cost)
         retail = Decimal(str(retail_usd(provider_cost_float)))
         if not retail.is_finite() or retail <= 0:
@@ -94,9 +130,15 @@ def build_marketplace_quote_service(
             retail_usd=amount_cents / 100,
             provider_image_count=provider_count,
             delivered_image_count=delivered_count,
-            selected_reference_count=min(16, len(request.reference_file_ids)),
-            model=model.strip(),
-            quality=quality,
+            selected_reference_count=(
+                min(1, len(request.reference_file_ids))
+                if media_type == "video"
+                else min(16, len(request.reference_file_ids))
+            ),
+            model=quote_model,
+            quality=quote_quality,
+            media_type=media_type,
+            duration_seconds=duration_seconds,
         )
 
     return quote_service

@@ -30,6 +30,8 @@ class Stage(str, Enum):
     REFERENCES = "references"
     BRIEF = "brief"
     REVIEW = "review"
+    SCRIPT_REVIEW = "script_review"
+    SCRIPT_EDIT = "script_edit"
     APPROVAL = "approval"
 
 
@@ -40,6 +42,10 @@ class ProductProject:
     stage: Stage = Stage.OUTPUT
     reference_ids: tuple[str, ...] = ()
     brief: str = ""
+    video_script: str = ""
+    video_script_confirmed: bool = False
+    video_duration_seconds: int = 15
+    generation_job_id: str = ""
     attributes_confirmed: bool = False
     approved: bool = False
 
@@ -78,7 +84,58 @@ def set_brief(project: ProductProject, text: str) -> ProductProject:
         raise ValueError("Brief is not expected")
     if not text.strip():
         raise ValueError("Brief cannot be empty")
-    return replace(project, brief=text.strip(), stage=Stage.REVIEW)
+    return replace(
+        project, brief=text.strip(), stage=Stage.REVIEW, video_script="",
+        video_script_confirmed=False, generation_job_id="",
+    )
+
+
+def set_video_script_preview(project: ProductProject, text: str) -> ProductProject:
+    if project.stage != Stage.APPROVAL or project.output != Output.VIDEO:
+        raise ValueError("Video script preview is not expected")
+    script = str(text or "").strip()
+    if not script or len(script) > 1200:
+        raise ValueError("Сценарий должен содержать от 1 до 1200 символов.")
+    return replace(
+        project, video_script=script, video_script_confirmed=False,
+        stage=Stage.SCRIPT_REVIEW, generation_job_id="",
+    )
+
+
+def begin_video_script_edit(project: ProductProject) -> ProductProject:
+    if project.stage != Stage.SCRIPT_REVIEW or project.output != Output.VIDEO:
+        raise ValueError("Сценарий нельзя редактировать на этом шаге")
+    return replace(project, stage=Stage.SCRIPT_EDIT, video_script_confirmed=False)
+
+
+def edit_video_script(project: ProductProject, text: str) -> ProductProject:
+    if project.stage != Stage.SCRIPT_EDIT or project.output != Output.VIDEO:
+        raise ValueError("Сценарий нельзя редактировать на этом шаге")
+    script = str(text or "").strip()
+    if not script or len(script) > 1200:
+        raise ValueError("Сценарий должен содержать от 1 до 1200 символов.")
+    return replace(
+        project, video_script=script, video_script_confirmed=False,
+        stage=Stage.SCRIPT_REVIEW, generation_job_id="",
+    )
+
+
+def approve_video_script(project: ProductProject) -> ProductProject:
+    if project.stage != Stage.SCRIPT_REVIEW or project.output != Output.VIDEO:
+        raise ValueError("Нет сценария для подтверждения")
+    if not project.video_script.strip():
+        raise ValueError("Сначала подготовьте текст для ролика")
+    return replace(
+        project, stage=Stage.APPROVAL, video_script_confirmed=True,
+        generation_job_id="",
+    )
+
+
+def set_generation_job_id(project: ProductProject, job_id: str) -> ProductProject:
+    value = str(job_id or "").strip()
+    if not value:
+        raise ValueError("Не задан идентификатор задания")
+    return replace(project, generation_job_id=value)
 
 
 def confirm_attributes(project: ProductProject) -> ProductProject:

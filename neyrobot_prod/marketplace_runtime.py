@@ -31,6 +31,8 @@ def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
     bot_data.pop("marketplace_usd_ledger", None)
     bot_data.pop("marketplace_quote_service", None)
     bot_data.pop("marketplace_image_client", None)
+    bot_data.pop("marketplace_video_provider", None)
+    bot_data["marketplace_video_enabled"] = False
 
     if os.getenv("MARKETPLACE_PAID_GENERATION_ENABLED") != "1":
         return False
@@ -57,6 +59,33 @@ def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
     bot_data["marketplace_artifact_dir"] = (
         os.getenv("MARKETPLACE_ARTIFACT_DIR") or "/data/marketplace_jobs"
     ).strip()
+    seedance_enabled = os.getenv("SEEDANCE_ENABLED", "1").strip().lower() not in {
+        "0", "false", "no", "off"
+    }
+    # Keep provider credentials available to restart recovery even while new
+    # video jobs are disabled. The separate runtime flag controls only UI and
+    # new paid submissions.
+    if seedance_enabled:
+        comet_key = (os.getenv("COMET_API_KEY") or "").strip()
+        if comet_key:
+            fallbacks = [
+                item.strip()
+                for item in (os.getenv("SEEDANCE_MODEL_FALLBACKS") or "").split(",")
+                if item.strip()
+            ]
+            model = (os.getenv("SEEDANCE_MODEL") or "").strip() or "seedance-2-5-260628"
+            if model and model not in fallbacks:
+                fallbacks.insert(0, model)
+            bot_data["marketplace_video_provider"] = {
+                "api_key": comet_key,
+                "base_url": (os.getenv("COMET_BASE_URL") or "https://api.cometapi.com").strip(),
+                "model": model,
+                "model_fallbacks": fallbacks,
+                "create_path": (os.getenv("SEEDANCE_CREATE_PATH") or "/v1/videos").strip(),
+            }
+            bot_data["marketplace_video_enabled"] = (
+                os.getenv("MARKETPLACE_VIDEO_GENERATION_ENABLED", "0").strip() == "1"
+            )
     return True
 
 
@@ -66,6 +95,8 @@ def initialize_marketplace_runtime(
     db_path: str,
     retail_usd,
     usd_to_credits,
+    video_provider_cost_usd=None,
+    video_model: str = "seedance-2-5-260628",
 ):
     """Build and inject production dependencies using host pricing functions."""
     # Draft persistence is independent from paid generation and keeps the wizard
@@ -84,12 +115,23 @@ def initialize_marketplace_runtime(
 
     ledger = SQLiteUSDWalletLedger(db_path)
     ledger.initialize()
+    video_ready = (
+        os.getenv("MARKETPLACE_VIDEO_GENERATION_ENABLED", "0").strip() == "1"
+        and bool((os.getenv("COMET_API_KEY") or "").strip())
+        and os.getenv("SEEDANCE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+    )
     quote_service = build_marketplace_quote_service(
         retail_usd=retail_usd,
         usd_to_credits=usd_to_credits,
         provider_cost_per_image_usd=unit_cost,
         model=model,
         quality=quality,
+        video_provider_cost_usd=(
+            video_provider_cost_usd
+            if video_ready
+            else None
+        ),
+        video_model=video_model,
     )
     return configure_marketplace_runtime(
         bot_data,

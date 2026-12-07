@@ -39,7 +39,10 @@ async def handle_production_brief(update, context):
             user_id=q.from_user.id,
             db_path=(getattr(context, "bot_data", None) or {}).get("marketplace_db_path"),
         )
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data="ent:brief:" + data)] for label, data in buttons(project)])
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data="ent:brief:" + data)] for label, data in buttons(
+            project,
+            video_enabled=bool((getattr(context, "bot_data", None) or {}).get("marketplace_video_enabled")),
+        )])
         await q.message.reply_text(prompt(project), reply_markup=markup)
         return
     if mode not in BRIEFS:

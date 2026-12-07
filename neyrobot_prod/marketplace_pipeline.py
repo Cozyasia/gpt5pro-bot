@@ -181,6 +181,10 @@ async def recover_deliveries(*, bot, ledger) -> int:
     """Redeliver persisted outputs after a restart without a provider retry."""
     recovered = 0
     for job in await ledger.recoverable_jobs():
+        if job.metadata.get("media_type") == "video":
+            continue
+        if job.status not in {"ready", "delivery_unknown"}:
+            continue
         reservation = Reservation(
             key=job.key,
             user_id=job.user_id,

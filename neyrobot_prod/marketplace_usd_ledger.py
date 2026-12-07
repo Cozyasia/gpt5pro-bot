@@ -223,7 +223,7 @@ class SQLiteUSDWalletLedger:
                 "SELECT status,expected_outputs FROM marketplace_jobs WHERE idempotency_key=?",
                 (reservation.key,),
             ).fetchone()
-            if not row or row[0] not in {"provider_started", "ready", "delivery_unknown"}:
+            if not row or row[0] not in {"reserved", "provider_started", "ready", "delivery_unknown"}:
                 return False
             if index >= int(row[1]):
                 raise ValueError("Output index exceeds the quoted output count")
@@ -241,7 +241,10 @@ class SQLiteUSDWalletLedger:
                 "SELECT COUNT(*) FROM marketplace_outputs WHERE idempotency_key=?",
                 (reservation.key,),
             ).fetchone()[0])
-            if count >= int(row[1]):
+            # A placeholder artifact (such as a video recovery manifest) can
+            # be recorded while funds are reserved, before the provider call.
+            # Do not mark the job ready until the provider has actually started.
+            if count >= int(row[1]) and row[0] != "reserved":
                 con.execute(
                     "UPDATE marketplace_jobs SET status='ready',error_text=NULL,updated_ts=? "
                     "WHERE idempotency_key=?", (now, reservation.key),
@@ -257,7 +260,7 @@ class SQLiteUSDWalletLedger:
                 "SELECT status,tx_id FROM marketplace_jobs WHERE idempotency_key=?",
                 (reservation.key,),
             ).fetchone()
-            if not row or row[0] not in {"provider_started", "ready"}:
+            if not row or row[0] not in {"provider_started", "ready", "delivery_unknown"}:
                 con.rollback()
                 return False
             now = int(time.time())
@@ -411,10 +414,12 @@ class SQLiteUSDWalletLedger:
         with self._connect() as con:
             rows = con.execute(
                 "SELECT idempotency_key,user_id,amount_cents,tx_id,status,metadata_json "
-                "FROM marketplace_jobs WHERE status IN ('ready','delivery_unknown') "
+                "FROM marketplace_jobs WHERE status IN ('reserved','provider_started','ready','delivery_unknown') "
                 "ORDER BY created_ts"
             ).fetchall()
             jobs = [self._load_job(con, row) for row in rows]
-        return [job for job in jobs if job.outputs and all(
-            Path(output.path).is_file() for output in job.outputs
-        )]
+        return [
+            job for job in jobs
+            if job.metadata.get("media_type") == "video"
+            or (job.outputs and all(Path(output.path).is_file() for output in job.outputs))
+        ]
