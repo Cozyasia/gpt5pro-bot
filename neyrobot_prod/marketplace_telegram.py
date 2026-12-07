@@ -801,7 +801,7 @@ async def quote_callback(update, context, project):
             f'Площадка: {profile.name}; формат: {format_label}.\n'
             + details + pricing_note + launch_note
             + (
-                'Видеоролик будет создан без списания по безлимитному режиму.'
+                'Результат будет создан без списания по безлимитному режиму.'
                 if unlimited
                 else 'До успешной доставки результата списаний не будет.'
             ),
