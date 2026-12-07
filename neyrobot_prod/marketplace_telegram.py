@@ -988,12 +988,11 @@ async def generate_callback(update, context, project):
                 return
             if isinstance(error, VideoGenerationUncertainError):
                 error_text = str(error)
-                if unlimited:
+                if unlimited and "0 кр." not in error_text:
                     error_text = (
-                        'Не удалось подтвердить статус видеозадания. По безлимитному '
-                        'режиму списание составляет 0 кр. Чтобы не создать дубликат, '
-                        'бот не отправляет запрос повторно автоматически; при перезапуске '
-                        'он проверит сохранённый MP4 или ID задачи Comet.'
+                        error_text
+                        + '\n\nПо безлимитному режиму с баланса NEYRONIX списание: 0 кр. '
+                        'Если запрос дошёл до Comet, расходы провайдера учитываются отдельно.'
                     )
                 await message.reply_text(error_text)
                 return

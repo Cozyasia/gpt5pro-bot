@@ -27,7 +27,10 @@ log = logging.getLogger(__name__)
 
 def _billing_notice(metadata: dict) -> str:
     if bool((metadata or {}).get("billing_exempt")):
-        return "По безлимитному режиму с баланса не списывается: 0 кр."
+        return (
+            "С баланса NEYRONIX списание: 0 кр. Если запрос дошёл до Comet, "
+            "Comet может списать стоимость со своего API-баланса отдельно."
+        )
     return "Сумма остаётся зарезервированной до сверки."
 
 
@@ -241,8 +244,6 @@ async def generate_video_and_deliver(
         "task_id": None,
         "status": "submitting",
     }
-    _write_json_atomic(manifest_path, manifest)
-
     key = f"marketplace:{int(user_id)}:{job_id}"
     reservation = await credit_ledger.reserve(
         user_id=int(user_id),
@@ -272,9 +273,47 @@ async def generate_video_and_deliver(
             raise VideoGenerationFailedError(
                 "Предыдущее задание завершилось без списания. Можно получить расчёт и попробовать снова."
             )
-        raise RuntimeError(
-            "Это видеозадание уже запускалось. Повторный платный запуск заблокирован."
+        try:
+            previous_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous_manifest = {}
+        has_task_id = bool(str(previous_manifest.get("task_id") or "").strip())
+        if reservation.status == "delivered":
+            raise VideoGenerationUncertainError(
+                "Этот ролик уже создан и отправлен. Повторный запрос в Comet не отправлен."
+            )
+        if previous_manifest.get("status") == "ready":
+            recovery_status = (
+                "Готовый MP4 уже сохранён; бот восстановит доставку этого файла без новой генерации."
+            )
+        elif has_task_id:
+            recovery_status = "ID Comet сохранён; бот сможет продолжить эту же задачу при восстановлении."
+        elif reservation.status == "provider_started":
+            recovery_status = (
+                "Первый запуск ещё сверяется; ID пока не записан. Дождитесь результата, "
+                "повторный запрос не отправлялся."
+            )
+        else:
+            recovery_status = (
+                "ID Comet не сохранился; автоматическая проверка этой задачи невозможна. "
+                "Проверьте историю задач в Comet перед новым запуском."
+            )
+        if billing_exempt:
+            raise VideoGenerationUncertainError(
+                "Это видеозадание уже запускалось. Новый запрос в Comet не отправлен, "
+                "чтобы не создать дубль. "
+                + _billing_notice({"billing_exempt": True})
+                + " " + recovery_status
+            )
+        raise VideoGenerationUncertainError(
+            "Это видеозадание уже запускалось. Повторный запуск заблокирован; "
+            + _billing_notice({"billing_exempt": False}) + " " + recovery_status
         )
+
+    # Do not create or overwrite a recovery manifest until the idempotency
+    # check confirms this is a new job. A duplicate button press must preserve
+    # any Comet task ID already written by the original request.
+    _write_json_atomic(manifest_path, manifest)
 
     operation_id = f"comet-seedance:{job_id}"
     try:
@@ -394,8 +433,9 @@ async def generate_video_and_deliver(
         raise VideoGenerationUncertainError(
             "Comet мог принять задачу, но готовый MP4 пока не подтверждён. Повторный запуск "
             "заблокирован. " + _billing_notice({"billing_exempt": billing_exempt})
-            + " После перезапуска бот продолжит по сохранённому ID Comet; "
-            "новый запрос автоматически не отправляется."
+            + " После перезапуска бот продолжит только по сохранённому ID Comet; "
+            "если ID не сохранился, нужно сверить задачу у провайдера. Новый запрос "
+            "автоматически не отправляется."
         ) from exc
 
     try:
