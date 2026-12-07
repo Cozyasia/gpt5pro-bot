@@ -11,6 +11,7 @@ from openai import OpenAI
 
 from .marketplace_pricing import build_marketplace_quote_service
 from .marketplace_usd_ledger import SQLiteUSDWalletLedger
+from .marketplace_flags import marketplace_video_generation_enabled
 
 
 _LEDGER_METHODS = (
@@ -84,7 +85,7 @@ def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
                 "create_path": (os.getenv("SEEDANCE_CREATE_PATH") or "/v1/videos").strip(),
             }
             bot_data["marketplace_video_enabled"] = (
-                os.getenv("MARKETPLACE_VIDEO_GENERATION_ENABLED", "0").strip() == "1"
+                marketplace_video_generation_enabled()
             )
     return True
 
@@ -116,9 +117,7 @@ def initialize_marketplace_runtime(
     ledger = SQLiteUSDWalletLedger(db_path)
     ledger.initialize()
     video_ready = (
-        os.getenv("MARKETPLACE_VIDEO_GENERATION_ENABLED", "0").strip() == "1"
-        and bool((os.getenv("COMET_API_KEY") or "").strip())
-        and os.getenv("SEEDANCE_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+        marketplace_video_generation_enabled()
     )
     quote_service = build_marketplace_quote_service(
         retail_usd=retail_usd,

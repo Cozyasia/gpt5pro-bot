@@ -11,6 +11,7 @@ from .marketplace_studio import (
     approve_video_script, shot_role_options, required_shot_roles,
     toggle_shot_role, confirm_shotlist,
 )
+from .marketplace_flags import marketplace_video_generation_enabled
 from .marketplace_navigation import back, cancel
 from .marketplace_profiles import marketplace_profile
 
@@ -19,10 +20,9 @@ log = logging.getLogger(__name__)
 
 
 def _video_enabled(context):
-    import os
     return (
         bool((getattr(context, 'bot_data', None) or {}).get('marketplace_video_enabled'))
-        and os.getenv('MARKETPLACE_VIDEO_GENERATION_ENABLED', '0').strip() == '1'
+        and marketplace_video_generation_enabled()
     )
 
 
@@ -177,9 +177,11 @@ def restore_draft(update, context):
 
 
 def buttons(project, *, video_enabled=None, unlimited=False):
-    import os
-    feature_flag = os.getenv('MARKETPLACE_VIDEO_GENERATION_ENABLED', '0').strip() == '1'
-    video_enabled = feature_flag and (True if video_enabled is None else bool(video_enabled))
+    video_enabled = (
+        marketplace_video_generation_enabled()
+        if video_enabled is None
+        else bool(video_enabled) and marketplace_video_generation_enabled()
+    )
     if project.stage == Stage.OUTPUT:
         choices = [
             ('Студийные фото · 3 кадра', 'mp:output:photos'),

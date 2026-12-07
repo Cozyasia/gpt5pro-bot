@@ -588,8 +588,6 @@ services:
     value: '10800'
   - key: MARKETPLACE_PAID_GENERATION_ENABLED
     value: '1'
-  - key: MARKETPLACE_VIDEO_GENERATION_ENABLED
-    value: '0'
   - key: MARKETPLACE_IMAGE_MODEL
     value: gpt-image-2
   - key: MARKETPLACE_IMAGE_QUALITY

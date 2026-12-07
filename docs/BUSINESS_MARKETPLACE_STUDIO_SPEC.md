@@ -25,7 +25,7 @@ Three ad variants becomes an option, not a separate workflow. Reuse existing pro
 - Require the seller to approve the speech, obtain a duration-based Seedance-through-Comet price, then press the explicit create button.
 - Generate one vertical 9:16 MP4 with one product photo as the visual reference. The initial configured duration is 15 seconds; provider-supported duration is 4–30 seconds.
 - Use the existing USD wallet reservation and credit ledger. Charge only after Telegram confirms MP4 delivery. Persist the Comet task ID and resume that task after a restart; never submit a duplicate create request when provider state is uncertain.
-- Keep `MARKETPLACE_VIDEO_GENERATION_ENABLED=0` until the feature is explicitly enabled after review. This first cut does not promise exact 360-degree product geometry, a fixed human-like avatar identity, or perfect speech/lip synchronization; these require a live quality trial.
+- Roll out only when paid marketplace generation, Seedance, and Comet are ready. If `MARKETPLACE_VIDEO_GENERATION_ENABLED` is unset, expose the video option only on a runtime explicitly marked `NEYRONIX_STAGING=1`; an explicit value of `1` enables the reviewed rollout on another runtime. This first cut does not promise exact 360-degree product geometry, a fixed human-like avatar identity, or perfect speech/lip synchronization; these require a live quality trial.
 
 ## Acceptance criteria
 - Same existing Telegram bot; no duplicate token poller.
