@@ -22230,14 +22230,19 @@ async def _recover_marketplace_after_restart(app) -> int:
 async def _marketplace_voice_priority(update, context):
     """Transcribe voice/audio only while the product wizard awaits its brief."""
     from neyrobot_prod.marketplace_telegram import (
-        is_active, receive_transcript, restore_draft,
+        is_active, load, receive_transcript, restore_draft, video_enabled,
     )
-    from neyrobot_prod.marketplace_studio import Stage
+    from neyrobot_prod.marketplace_studio import Output, Stage
 
     restore_draft(update, context)
     if not is_active(context.user_data, Stage.BRIEF):
         return
     message = update.effective_message
+    if load(context.user_data).output == Output.VIDEO and not video_enabled(context):
+        await message.reply_text(
+            "Создание видео-рекламы сейчас отключено. Голосовое сообщение не обрабатывалось."
+        )
+        raise ApplicationHandlerStop()
     media = getattr(message, "voice", None) or getattr(message, "audio", None)
     if not media:
         return
@@ -22599,7 +22604,10 @@ def build_application() -> "Application":
         if await _mp_text(update, context):
             raise ApplicationHandlerStop()
 
-    app.add_handler(MessageHandler(filters.PHOTO, _mp_photo_priority), group=-3)
+    app.add_handler(
+        MessageHandler(filters.PHOTO | filters.Document.IMAGE, _mp_photo_priority),
+        group=-3,
+    )
     # Register product text in an earlier group than the generic selected-video
     # router in group -3. Telegram processes only the first matching handler in
     # each group, so sharing that group silently prevented product briefs and

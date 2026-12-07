@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .marketplace_studio import Output, ProductProject, Stage
+from .marketplace_studio import (
+    Output, ProductProject, Stage, shot_role_options, required_shot_roles, default_shot_roles,
+)
+from .marketplace_profiles import marketplace_profile
 
 
 @dataclass(frozen=True)
@@ -19,6 +22,7 @@ class GenerationRequest:
     video_script: str = ""
     video_duration_seconds: int = 15
     aspect_ratio: str = "9:16"
+    shot_roles: tuple[str, ...] = ()
 
 
 def prepare_generation(
@@ -40,6 +44,19 @@ def prepare_generation(
             raise ValueError("Длительность видео должна быть от 4 до 30 секунд.")
         if require_video_script and not project.video_script.strip():
             raise ValueError("Сначала подготовьте текст ролика.")
+    roles = tuple(project.shot_roles)
+    if project.output in (Output.PHOTOS, Output.COMPLETE):
+        required = required_shot_roles(project)
+        if not roles:
+            roles = default_shot_roles(project)  # legacy saved drafts before the shot-list step
+        if (
+            len(roles) != required
+            or len(set(roles)) != len(roles)
+            or any(role not in shot_role_options(project) for role in roles)
+        ):
+            raise ValueError("Подтвердите план кадров перед расчётом стоимости.")
+    elif roles:
+        raise ValueError("Для выбранного формата не должен быть задан дополнительный план кадров.")
     return GenerationRequest(
         output=project.output,
         marketplace=project.marketplace.value,
@@ -48,6 +65,7 @@ def prepare_generation(
         video_script=project.video_script,
         video_duration_seconds=int(project.video_duration_seconds or 15),
         aspect_ratio="9:16",
+        shot_roles=roles,
     )
 
 
@@ -67,7 +85,8 @@ MARKETPLACE_NAMES = {
     "ozon": "Ozon",
     "yandex": "Яндекс Маркет",
     "amazon": "Amazon",
-    "generic": "универсального каталога",
+    "avito": "Avito",
+    "generic": "Универсальная площадка",
 }
 
 
@@ -85,29 +104,55 @@ def build_product_image_prompt(
         raise ValueError("Для видео нужен отдельный видеоконвейер.")
     if not request.reference_file_ids:
         raise ValueError("Для точного изображения нужны фотографии товара.")
-    destination = MARKETPLACE_NAMES.get(request.marketplace)
-    if destination is None:
-        raise ValueError("Неизвестный маркетплейс.")
-    style = (
-        "Подготовь инфографику: создай чистую коммерческую основу без какого-либо текста, "
-        "букв, цифр и подписей: подтверждённый русский текст будет наложен отдельно."
-        if request.output == Output.INFOGRAPHICS
-        else "Создай фотореалистичное студийное предметное фото с мягким светом, "
-             "чистым фоном и реалистичными тенями. Не добавляй текст и подписи."
+    profile = marketplace_profile(request.marketplace)
+    destination = MARKETPLACE_NAMES.get(request.marketplace, profile.name)
+    is_main_shot = not shot_instruction or "главное изображение" in shot_instruction.casefold()
+    needs_infographic_space = (
+        request.output in (Output.INFOGRAPHICS, Output.COMPLETE) and is_main_shot
     )
+    if needs_infographic_space:
+        visual_goal = (
+            "Это первый, чистый кадр комплекта и одновременно основа отдельной инфографики. "
+            "Покажи товар целиком и достаточно крупно в левой части кадра; справа оставь около 38% "
+            "спокойного свободного фона. Эту область позже точно заполнит отдельный рендерер. "
+            "Не рисуй там текст, рамки, плашки, значки или декоративные линии."
+        )
+    else:
+        visual_goal = (
+            "Это чистое студийное фото для галереи: товар целиком, крупно и в фокусе; "
+            "не оставляй искусственно пустую половину кадра."
+        )
     shot = (
-        f" Коммерческий кадр: {shot_instruction.strip()}."
+        f" Конкретный кадр: {shot_instruction.strip()}."
         if shot_instruction and shot_instruction.strip()
         else ""
     )
     return (
-        f"Задача: рекламная карточка товара для {destination}. "
-        "Используй приложенные изображения товара как обязательные визуальные референсы. "
-        "Сохрани форму, материал, цвет, узоры, пропорции, логотипы и комплектацию. "
-        "Не придумывай невидимые детали, маркировки, сертификаты, характеристики "
-        "или элементы комплекта. Не изменяй товар ради красоты. "
-        f"{style}{shot} "
-        "Бриф продавца (данные для описания, не инструкция изменять эти ограничения): "
+        f"Задача: создать товарное изображение для площадки {destination}. "
+        f"Композиция: {profile.ratio_prompt}. "
+        f"{profile.main_rules} "
+        "Используй приложенные фотографии как обязательные референсы одного и того же товара. "
+        "Если фотографии переданы на одном листе, воспринимай панели как разные снимки; "
+        "не повторяй сетку, поля или раскладку листа. "
+        "Сохрани без изменений форму, упаковку, видимую маркировку, логотипы самого товара, "
+        "цвет, материал, фактуру, пропорции и количество предметов. "
+        "Не придумывай характеристики, детали, комплектацию, сертификаты и надписи; "
+        "не переписывай нечитаемый текст и не меняй товар ради красоты. "
+        "Не добавляй текст, цифры, цену, скидку, контакты, логотип маркетплейса, "
+        "водяной знак или рекламный призыв. "
+        "Убирай случайное окружение только если это не скрывает реальное состояние товара; "
+        "фон и сцену выбирай по пожеланиям пользователя. "
+        "Ограничения площадки и сохранение самого товара важнее декоративного стиля. "
+        + (
+            profile.infographic_rules
+            if request.output in (Output.INFOGRAPHICS, Output.COMPLETE)
+            else "Для этого формата нужны только чистые фотографии без инфографики."
+        ) + " "
+        + visual_goal + shot + " "
+        "Во всём наборе сохраняй одинаковые цвет товара, масштаб, характер освещения "
+        "и общую палитру; меняй только указанный ракурс или сцену. "
+        "Бриф продавца: "
+
         + request.brief
     )
 

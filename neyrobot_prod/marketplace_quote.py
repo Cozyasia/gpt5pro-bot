@@ -17,6 +17,7 @@ def fingerprint(request) -> str:
         "video_script": request.video_script,
         "video_duration_seconds": request.video_duration_seconds,
         "aspect_ratio": request.aspect_ratio,
+        "shot_roles": list(getattr(request, "shot_roles", ())),
     }
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()

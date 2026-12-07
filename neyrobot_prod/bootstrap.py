@@ -255,6 +255,26 @@ async def _cmd_fixmenu(update: Any, context: Any) -> None:
         )
 
 
+
+async def _priority_marketplace_image(update: Any, context: Any) -> None:
+    """Let the product-card wizard claim its reference images before legacy routes."""
+    from telegram.ext import ApplicationHandlerStop
+    from .marketplace_telegram import receive_photo
+
+    if await receive_photo(update, context):
+        raise ApplicationHandlerStop
+
+
+
+async def _priority_marketplace_text(update: Any, context: Any) -> None:
+    """Let the product-card brief own seller answers before generic text routes."""
+    from telegram.ext import ApplicationHandlerStop
+    from .marketplace_telegram import receive_text
+
+    if await receive_text(update, context):
+        raise ApplicationHandlerStop
+
+
 def _install_builder_hook() -> None:
     global _BUILDER_HOOKED
     if _BUILDER_HOOKED:
@@ -262,6 +282,7 @@ def _install_builder_hook() -> None:
     try:
         from telegram.ext import (
             ApplicationBuilder,
+            ApplicationHandlerStop,
             CommandHandler,
             MessageHandler,
             PreCheckoutQueryHandler,
@@ -277,6 +298,14 @@ def _install_builder_hook() -> None:
     def build(self: Any, *args: Any, **kwargs: Any):
         app = original_build(self, *args, **kwargs)
         if not getattr(app, "_neyrobot_prod_v119_handlers", False):
+            app.add_handler(
+                MessageHandler(filters.PHOTO | filters.Document.ALL, _priority_marketplace_image),
+                group=-6,
+            )
+            app.add_handler(
+                MessageHandler(filters.TEXT & ~filters.COMMAND, _priority_marketplace_text),
+                group=-6,
+            )
             app.add_handler(PreCheckoutQueryHandler(_priority_precheckout), group=-100)
             app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, _priority_successful_payment), group=-100)
             app.add_handler(CommandHandler("diag_prod", _cmd_diag_prod), group=-99)

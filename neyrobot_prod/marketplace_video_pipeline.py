@@ -94,6 +94,42 @@ def _reservation(job) -> Reservation:
     )
 
 
+def _update_recovered_draft(ledger, user_id: int, job_id: str, *, delivered: bool) -> None:
+    """Clear only the wizard draft that owns this recovered job."""
+    db_path = getattr(ledger, "db_path", None)
+    if not db_path or not user_id or not job_id:
+        return
+    import sqlite3
+
+    try:
+        with sqlite3.connect(db_path, timeout=20) as con:
+            row = con.execute(
+                "SELECT payload FROM marketplace_drafts WHERE user_id=?",
+                (int(user_id),),
+            ).fetchone()
+            if not row:
+                return
+            payload = json.loads(row[0])
+            if not isinstance(payload, dict) or payload.get("generation_job_id") != job_id:
+                return
+            if delivered:
+                con.execute(
+                    "DELETE FROM marketplace_drafts WHERE user_id=?",
+                    (int(user_id),),
+                )
+            else:
+                payload["generation_job_id"] = ""
+                con.execute(
+                    "UPDATE marketplace_drafts SET payload=?,updated_ts=? WHERE user_id=?",
+                    (json.dumps(payload, ensure_ascii=False), int(time.time()), int(user_id)),
+                )
+    except (sqlite3.Error, TypeError, ValueError) as exc:
+        log.warning(
+            "Marketplace recovered draft cleanup failed user_id=%s job=%s error=%s",
+            user_id, job_id, type(exc).__name__,
+        )
+
+
 def _is_definitive_provider_failure(error: Exception) -> bool:
     message = str(error).lower()
     return any(marker in message for marker in (
@@ -380,15 +416,21 @@ async def recover_video_deliveries(
         if job.status == "reserved":
             # The create request is only allowed after provider_started. A
             # leftover reserved job was interrupted before any Comet POST.
-            if await ledger.release(reservation) and isinstance(chat_id, int):
-                with suppress(Exception):
-                    await bot.send_message(
-                        chat_id=chat_id,
-                        text=(
-                            "Создание ролика прервалось до отправки задания в Comet. "
-                            "Резерв средств отменён; можно получить новый расчёт и запустить ролик снова."
-                        ),
-                    )
+            released = await ledger.release(reservation)
+            if released:
+                if isinstance(chat_id, int):
+                    with suppress(Exception):
+                        await bot.send_message(
+                            chat_id=chat_id,
+                            text=(
+                                "Создание ролика прервалось до отправки задания в Comet. "
+                                "Резерв средств отменён; можно получить новый расчёт и запустить ролик снова."
+                            ),
+                        )
+                _update_recovered_draft(
+                    ledger, job.user_id,
+                    str(job.metadata.get("job_id") or ""), delivered=False,
+                )
             continue
         if not isinstance(chat_id, int) or len(job.outputs) > 1:
             await ledger.mark_delivery_unknown(
@@ -399,6 +441,9 @@ async def recover_video_deliveries(
         if output and output.delivered:
             if await ledger.commit(reservation):
                 recovered += 1
+                _update_recovered_draft(
+                    ledger, job.user_id, str(job.metadata.get("job_id") or ""), delivered=True
+                )
             continue
         try:
             directory = _job_directory(
@@ -481,6 +526,10 @@ async def recover_video_deliveries(
                         _write_json_atomic(manifest_path, manifest)
                     if _is_definitive_provider_failure(exc):
                         if await ledger.mark_provider_failed(reservation, error=str(exc)):
+                            _update_recovered_draft(
+                                ledger, job.user_id,
+                                str(job.metadata.get("job_id") or ""), delivered=False,
+                            )
                             await bot.send_message(
                                 chat_id=chat_id,
                                 text=(
@@ -520,6 +569,9 @@ async def recover_video_deliveries(
                     raise RuntimeError("Recovered Telegram delivery status was not persisted")
             if await ledger.commit(reservation):
                 recovered += 1
+                _update_recovered_draft(
+                    ledger, job.user_id, str(job.metadata.get("job_id") or ""), delivered=True
+                )
         except Exception as exc:
             await ledger.mark_delivery_unknown(reservation, error=str(exc))
     return recovered

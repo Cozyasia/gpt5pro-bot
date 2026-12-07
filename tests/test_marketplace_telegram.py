@@ -11,6 +11,28 @@ class MarketplaceTelegramTests(unittest.TestCase):
         save(data, p)
         self.assertEqual(load(data), p)
         self.assertIn(('Продолжить', 'mp:continue'), buttons(p))
+        outputs = buttons(ProductProject())
+        self.assertNotIn(('Видео товара', 'mp:output:video'), outputs)
+        with self.assertRaisesRegex(ValueError, 'не подключено'):
+            apply_action(ProductProject(), 'output:video')
+    def test_brief_questions_allow_skip_and_previous(self):
+        from neyrobot_prod.marketplace_studio import set_brief_answer
+
+        project = ProductProject(stage=Stage.BRIEF)
+        with self.assertRaisesRegex(ValueError, "Первый вопрос"):
+            apply_action(project, "brief:skip")
+        project = set_brief_answer(project, "Парфюм")
+        project = apply_action(project, "brief:skip")
+        self.assertEqual(project.brief_step, 2)
+        project = apply_action(project, "brief:previous")
+        self.assertEqual(project.brief_step, 1)
+        project = set_brief_answer(project, "Стеклянный флакон, 10 мл")
+        project = apply_action(project, "brief:skip")
+        project = apply_action(project, "brief:skip")
+        self.assertEqual(project.stage, Stage.REVIEW)
+        self.assertIn("Парфюм", project.brief)
+        self.assertIn("10 мл", project.brief)
+
     def test_preview_available_only_after_confirmation(self):
         from neyrobot_prod.marketplace_studio import set_brief, confirm_attributes
         from neyrobot_prod.marketplace_telegram import buttons

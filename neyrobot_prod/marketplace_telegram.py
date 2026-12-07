@@ -5,11 +5,14 @@ import sqlite3
 import time
 
 from .marketplace_studio import (
-    ProductProject, Stage, Output, Marketplace, select_output, select_marketplace,
-    continue_after_references, upload_message, set_video_script_preview,
-    begin_video_script_edit, edit_video_script, approve_video_script,
+    ProductProject, Stage, Output, Marketplace, SHOT_ROLE_NAMES,
+    select_output, select_marketplace, continue_after_references, upload_message,
+    set_video_script_preview, begin_video_script_edit, edit_video_script,
+    approve_video_script, shot_role_options, required_shot_roles,
+    toggle_shot_role, confirm_shotlist,
 )
 from .marketplace_navigation import back, cancel
+from .marketplace_profiles import marketplace_profile
 
 STATE_KEY = 'marketplace_product_project'
 log = logging.getLogger(__name__)
@@ -21,6 +24,29 @@ def _video_enabled(context):
         bool((getattr(context, 'bot_data', None) or {}).get('marketplace_video_enabled'))
         and os.getenv('MARKETPLACE_VIDEO_GENERATION_ENABLED', '0').strip() == '1'
     )
+
+
+def video_enabled(context):
+    """Expose the same fail-closed video gate to host media handlers."""
+    return _video_enabled(context)
+
+
+def _has_unlimited_access(update):
+    """Use the host application's canonical account access rule."""
+    user = getattr(update, 'effective_user', None)
+    if user is None:
+        return False
+    import sys
+    for module_name in ('__main__', 'main'):
+        runtime = sys.modules.get(module_name)
+        checker = getattr(runtime, 'is_unlimited', None) if runtime is not None else None
+        if callable(checker):
+            try:
+                return bool(checker(int(user.id), getattr(user, 'username', None) or ''))
+            except Exception as exc:
+                log.warning("Marketplace unlimited access check failed: %s", type(exc).__name__)
+                return False
+    return False
 
 
 def load(data):
@@ -35,7 +61,10 @@ def load(data):
                           video_duration_seconds=int(value.get('video_duration_seconds', 15) or 15),
                           generation_job_id=value.get('generation_job_id', ''),
                           attributes_confirmed=bool(value.get('attributes_confirmed', False)),
-                          approved=bool(value.get('approved', False)))
+                          approved=bool(value.get('approved', False)),
+                          brief_answers=tuple(str(item) for item in (value.get('brief_answers') or ())[:4]),
+                          brief_step=int(value.get('brief_step', 0) or 0),
+                          shot_roles=tuple(str(item) for item in (value.get('shot_roles') or ())))
 
 
 def save(data, project):
@@ -47,7 +76,10 @@ def save(data, project):
                            video_duration_seconds=project.video_duration_seconds,
                            generation_job_id=project.generation_job_id,
                            attributes_confirmed=project.attributes_confirmed,
-                           approved=project.approved)
+                           approved=project.approved,
+                           brief_answers=list(project.brief_answers),
+                           brief_step=project.brief_step,
+                           shot_roles=list(project.shot_roles))
 
 
 def _write_draft(db_path, user_id, project):
@@ -94,12 +126,22 @@ def _persist_context_draft(update, context, project):
         log.warning("Marketplace draft persist failed user_id=%s: %s", user_id, type(exc).__name__)
 
 
-def _restore_context_draft(update, context):
-    if STATE_KEY in context.user_data:
-        return True
+def _restore_context_draft(update, context, *, expected_stage=None):
+    """Restore a missing draft, or refresh a stale in-memory stage from SQLite."""
+    state_present = STATE_KEY in context.user_data
+    current_valid = False
+    if state_present:
+        try:
+            current = load(context.user_data)
+            current_valid = True
+            if expected_stage is None or current.stage == expected_stage:
+                return True
+        except Exception as exc:
+            log.warning("Marketplace in-memory draft rejected: %s", type(exc).__name__)
+
     user_id, db_path = _draft_identity(update, context)
     if not db_path or not user_id:
-        return False
+        return current_valid
     try:
         with sqlite3.connect(db_path, timeout=20) as con:
             row = con.execute(
@@ -107,19 +149,26 @@ def _restore_context_draft(update, context):
                 (user_id,),
             ).fetchone()
         if not row:
-            return False
+            return current_valid
         value = json.loads(row[0])
         project = load({STATE_KEY: value})
+        if expected_stage is not None and project.stage != expected_stage:
+            return current_valid
+        previous_stage = load(context.user_data).stage.value if current_valid else None
         save(context.user_data, project)
-        log.info("Marketplace draft restored user_id=%s stage=%s", user_id, project.stage.value)
+        event = "refreshed" if current_valid else "restored"
+        log.info(
+            "Marketplace draft %s from SQLite stage=%s previous_stage=%s",
+            event, project.stage.value, previous_stage,
+        )
         return True
     except sqlite3.OperationalError as exc:
         if "no such table" not in str(exc).lower():
-            log.warning("Marketplace draft restore failed user_id=%s: %s", user_id, type(exc).__name__)
-        return False
+            log.warning("Marketplace draft restore failed: %s", type(exc).__name__)
+        return current_valid
     except Exception as exc:
-        log.warning("Marketplace draft restore rejected user_id=%s: %s", user_id, type(exc).__name__)
-        return False
+        log.warning("Marketplace draft restore rejected: %s", type(exc).__name__)
+        return current_valid
 
 
 def restore_draft(update, context):
@@ -127,36 +176,59 @@ def restore_draft(update, context):
     return _restore_context_draft(update, context)
 
 
-def buttons(project, *, video_enabled=None):
+def buttons(project, *, video_enabled=None, unlimited=False):
     import os
     feature_flag = os.getenv('MARKETPLACE_VIDEO_GENERATION_ENABLED', '0').strip() == '1'
     video_enabled = feature_flag and (True if video_enabled is None else bool(video_enabled))
     if project.stage == Stage.OUTPUT:
         choices = [
-            ('Студийные фото', 'mp:output:photos'),
-            ('Главное фото + инфографика', 'mp:output:infographics'),
+            ('Студийные фото · 3 кадра', 'mp:output:photos'),
+            ('Главное фото + инфографика · 2 файла', 'mp:output:infographics'),
         ]
         if video_enabled:
             choices.append(('Видео-реклама с AI-аватаром', 'mp:output:video'))
-        choices.append(('Полный комплект', 'mp:output:complete'))
+        choices.append(('Полный комплект · 4 фото + инфографика', 'mp:output:complete'))
         return choices
     if project.output == Output.VIDEO and not video_enabled:
         return [('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
     if project.stage == Stage.MARKETPLACE:
         return [(name, 'mp:market:' + value) for name, value in
                 [('Wildberries', 'wildberries'), ('Ozon', 'ozon'), ('Яндекс Маркет', 'yandex'),
-                 ('Amazon', 'amazon'), ('Универсальный', 'generic')]]
+                 ('Avito', 'avito'), ('Amazon', 'amazon'), ('Универсальный', 'generic')]]
     if project.stage == Stage.REFERENCES:
         return [('Добавить фото', 'mp:more'), ('Продолжить', 'mp:continue'),
                 ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
+    if project.stage == Stage.BRIEF:
+        controls = []
+        if project.brief_step > 0:
+            controls.append(('Предыдущий вопрос', 'mp:brief:previous'))
+            if project.brief_step < 4:
+                controls.append(('Пропустить вопрос', 'mp:brief:skip'))
+        else:
+            controls.append(('Назад к фотографиям', 'mp:back'))
+        controls.append(('Отмена', 'mp:cancel'))
+        return controls
     if project.stage == Stage.REVIEW:
-        return [('Характеристики верны', 'mp:confirm'), ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
+        return [('Характеристики верны', 'mp:confirm'), ('Исправить последний ответ', 'mp:back'), ('Отмена', 'mp:cancel')]
+    if project.stage == Stage.SHOTLIST:
+        selected = set(project.shot_roles)
+        controls = [
+            (('✅ ' if role in selected else '▫️ ') + SHOT_ROLE_NAMES[role], 'mp:shot:toggle:' + role)
+            for role in shot_role_options(project)
+        ]
+        controls.extend([('Подтвердить план кадров', 'mp:shot:confirm'), ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')])
+        return controls
     if project.stage == Stage.APPROVAL:
         if project.output == Output.VIDEO and not project.video_script_confirmed:
             return [('Подготовить текст ролика', 'mp:preview'),
                     ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
+        create_label = (
+            'Создать за указанную стоимость'
+            if project.output == Output.VIDEO or not unlimited
+            else 'Создать без списания'
+        )
         return [('Проверить задание', 'mp:preview'), ('Рассчитать стоимость', 'mp:quote'),
-                ('Создать за указанную стоимость', 'mp:generate'),
+                (create_label, 'mp:generate'),
                 ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
     if project.stage == Stage.SCRIPT_REVIEW:
         return [('Сценарий подходит', 'mp:script:approve'),
@@ -167,9 +239,17 @@ def buttons(project, *, video_enabled=None):
     return [('Отмена', 'mp:cancel')]
 
 
+_BRIEF_PROMPTS = (
+    "📝 Шаг 1/4 — товар. Как называется товар? Укажите категорию и бренд/модель, если известны. Если не уверены — опишите предмет своими словами, мы не будем угадывать скрытые сведения.",
+    "📋 Шаг 2/4 — характеристики. Какие точные данные известны: размер или объём, материал, цвет, комплектация, совместимость? Укажите только то, что подтверждено; неизвестные сведения можно пропустить.",
+    "⭐ Шаг 3/4 — факты для инфографики. Назовите до трёх подтверждённых преимуществ или характеристик, которые можно показать на карточке. Не добавляем обещания, сертификаты и свойства, которых вы не подтвердили.",
+    "🎨 Шаг 4/4 — оформление. Какой фон и настроение нужны: светлая студия, премиальный тёмный фон или сцена использования? Укажите, что в товаре и упаковке нельзя менять."
+)
+
+
 def prompt(project):
     if project.stage == Stage.OUTPUT:
-        return '🛍 AI-карточка товара. Выберите результат.'
+        return '🛍 Мастер маркетплейсов. Выберите комплект карточки или формат видео-рекламы; число файлов указано на кнопках.'
     if project.stage == Stage.MARKETPLACE:
         return 'Выберите маркетплейс.'
     if project.stage == Stage.REFERENCES:
@@ -182,11 +262,27 @@ def prompt(project):
             )
         return upload_message(project)
     if project.stage == Stage.BRIEF:
-        return 'Опишите товар текстом или голосом. Подтвердите его характеристики.'
+        step = min(max(int(project.brief_step), 0), len(_BRIEF_PROMPTS) - 1)
+        profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
+        if step == 0:
+            return (f"📝 Шаг 1/4 — товар для {profile.name}. Как он называется? Укажите категорию "
+                    "и бренд/модель, если известны; если нет — просто опишите предмет.")
+        if step == 2 and project.output == Output.PHOTOS:
+            return ("🎯 Шаг 3/4 — покупатель и сценарий. Кто обычно покупает товар и где/как его используют? "
+                    "Какую подтверждённую особенность показать заметнее? Это поможет выбрать кадры, "
+                    "но не станет рекламной надписью или неподтверждённым фактом.")
+        if step == 3:
+            return (_BRIEF_PROMPTS[step] + " "
+                    f"Профиль {profile.name}: {profile.ratio_label}; {profile.summary}. "
+                    "Пожелания к стилю будут учтены в этих рамках.")
+        return _BRIEF_PROMPTS[step]
     if project.stage == Stage.REVIEW:
-        return ('Проверьте описание товара:\n\n' + project.brief +
-                '\n\nФотографий: ' + str(len(project.reference_ids)) +
-                '\nПодтвердите характеристики или вернитесь для исправления.')
+        profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
+        return (f'Проверьте бриф для {profile.name} ({profile.ratio_label}):\n\n'
+                + (project.brief or '—')
+                + '\n\nФотографий: ' + str(len(project.reference_ids))
+                + '\nПравила макета: ' + profile.summary
+                + '\nПодтвердите характеристики или вернитесь к последнему ответу.')
     if project.stage == Stage.SCRIPT_REVIEW:
         return (
             'Проверьте текст, который произнесёт AI-аватар. Исправьте любые неточные '
@@ -199,7 +295,24 @@ def prompt(project):
             'Текст AI-ведущего подтверждён. Можно проверить задание, рассчитать точную '
             'стоимость ролика и запустить его после отдельного подтверждения.'
         )
-    return ('Характеристики подтверждены. Проверьте задание, получите точную стоимость '
+    if project.stage == Stage.SHOTLIST:
+        required = required_shot_roles(project)
+        selected_names = [SHOT_ROLE_NAMES[role] for role in project.shot_roles]
+        selected_text = '\n'.join('• ' + name for name in selected_names) or '• Пока ни одного'
+        infographic_note = ' Инфографика также включена в полный комплект.' if project.output == Output.COMPLETE else ''
+        return (
+            '📸 План съёмки под категорию товара. Главное фото уже включено.' + infographic_note + ' Выберите '
+            f'ровно {required} дополнительных кадра. Выбрано: {len(project.shot_roles)} из {required}.\n\n'
+            'Выбрано:\n' + selected_text +
+            '\n\nОтметьте подходящие сцены. Число генераций и стоимость фиксированы для выбранного комплекта.'
+        )
+    profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
+    if project.output == Output.PHOTOS:
+        output_note = 'Все студийные фотографии будут без текста и рекламных элементов.'
+    else:
+        output_note = 'Главное фото остаётся без надписей; инфографика содержит максимум три крупных подтверждённых факта.'
+    return (f'Площадка: {profile.name} · формат {profile.ratio_label}. '
+            + output_note + ' Проверьте задание, получите точную стоимость '
             'и только затем подтвердите создание комплекта.')
 
 
@@ -210,6 +323,12 @@ def apply_action(project, action):
         return back(project)
     if action == 'more' and project.stage == Stage.REFERENCES:
         return project
+    if action == 'brief:skip':
+        from .marketplace_studio import skip_brief_answer
+        return skip_brief_answer(project)
+    if action == 'brief:previous':
+        from .marketplace_studio import previous_brief_answer
+        return previous_brief_answer(project)
     if action == 'confirm':
         from .marketplace_studio import confirm_attributes
         return confirm_attributes(project)
@@ -217,6 +336,10 @@ def apply_action(project, action):
         return approve_video_script(project)
     if action == 'script:edit':
         return begin_video_script_edit(project)
+    if action == 'shot:confirm':
+        return confirm_shotlist(project)
+    if action.startswith('shot:toggle:'):
+        return toggle_shot_role(project, action.rsplit(':', 1)[-1])
     if action in ('preview', 'quote', 'generate') and project.stage == Stage.APPROVAL:
         return project
     if action == 'finish' and project.stage == Stage.APPROVAL:
@@ -328,10 +451,15 @@ async def callback(update, context):
         else:
             try:
                 preview = build_product_image_prompt(request)
+                if request.shot_roles:
+                    shot_names = [SHOT_ROLE_NAMES[role] for role in request.shot_roles]
+                    preview += '\n\nПлан комплекта: главное фото; ' + '; '.join(shot_names)
+                    if request.output == Output.COMPLETE:
+                        preview += '; инфографика'
             except ValueError as error:
                 await query.message.reply_text(str(error))
                 return
-            await query.message.reply_text('Предпросмотр задания для генератора (без запуска и списания):\\n\\n' + preview)
+            await query.message.reply_text('Предпросмотр задания для генератора (без запуска и списания):\n\n' + preview)
         return
     if action not in ('preview', 'quote'):
         context.user_data.pop('mp_quoted_usd_cents', None)
@@ -356,32 +484,91 @@ async def callback(update, context):
             for key in ('mp_last_album_id', 'mp_album_status_message', 'mp_album_last_photo_at', 'mp_quoted_usd_cents', 'mp_quote_fingerprint', 'mp_quote_details', 'mp_quote_created_ts', 'mp_generation_job_id'):
                 context.user_data.pop(key, None)
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + data)] for label, data in buttons(project, video_enabled=_video_enabled(context))])
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data='ent:brief:' + data)]
+        for label, data in buttons(
+            project,
+            video_enabled=_video_enabled(context),
+            unlimited=_has_unlimited_access(update),
+        )
+    ])
     await query.message.reply_text(prompt(project), reply_markup=keyboard)
 
 
 async def receive_photo(update, context):
-    """Return False when this update belongs to another bot workflow."""
+    """Consume product images only while the marketplace wizard awaits references.
+
+    Telegram can deliver gallery images as PhotoSize entries or as image documents.
+    Return False for unrelated messages so the other bot workflows keep ownership.
+    """
     from .marketplace_studio import add_references
-    _restore_context_draft(update, context)
-    if STATE_KEY not in context.user_data or not update.message or not update.message.photo:
+
+    message = getattr(update, 'effective_message', None) or getattr(update, 'message', None)
+    if message is None:
         return False
-    project = load(context.user_data)
+
+    photos = getattr(message, 'photo', None) or ()
+    document = getattr(message, 'document', None)
+    file_id = None
+    media_kind = None
+    document_mime = ''
+    document_ext = ''
+
+    if photos:
+        file_id = getattr(photos[-1], 'file_id', None)
+        media_kind = 'photo'
+    elif document:
+        document_mime = (getattr(document, 'mime_type', None) or '').lower().strip()
+        filename = (getattr(document, 'file_name', None) or '').lower()
+        import os
+        document_ext = os.path.splitext(filename)[1]
+        image_exts = {'.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif'}
+        if not document_mime.startswith('image/') and document_ext not in image_exts:
+            return False
+        file_id = getattr(document, 'file_id', None)
+        media_kind = 'document'
+    else:
+        return False
+
+    _restore_context_draft(update, context, expected_stage=Stage.REFERENCES)
+    if STATE_KEY not in context.user_data:
+        log.info("Marketplace image not consumed: no active reference draft media=%s", media_kind)
+        return False
+    try:
+        project = load(context.user_data)
+    except Exception as exc:
+        log.warning("Marketplace image ignored; invalid draft: %s", type(exc).__name__)
+        return False
     if project.stage != Stage.REFERENCES:
+        log.info("Marketplace image not consumed: draft stage=%s media=%s", project.stage.value, media_kind)
         return False
     if project.output == Output.VIDEO and not _video_enabled(context):
-        await update.message.reply_text(
+        await message.reply_text(
             'Создание видео-рекламы пока отключено. Загрузка для этого черновика остановлена.'
         )
         return True
+
+    if media_kind == 'document':
+        supported_mimes = {'image/jpeg', 'image/png', 'image/webp'}
+        supported_exts = {'.jpg', '.jpeg', '.png', '.webp'}
+        if document_mime not in supported_mimes and document_ext not in supported_exts:
+            await message.reply_text(
+                'Для карточки пришлите изображение в формате JPG, PNG или WebP. '
+                'Этот файл останется вне проекта карточки.'
+            )
+            return True
+
+    if not file_id:
+        await message.reply_text('Не удалось прочитать файл изображения. Отправьте фотографию ещё раз.')
+        return True
     try:
-        project = add_references(project, (update.message.photo[-1].file_id,))
+        project = add_references(project, (file_id,))
     except ValueError as error:
-        await update.message.reply_text(str(error))
+        await message.reply_text(str(error))
         return True
     save(context.user_data, project)
     _persist_context_draft(update, context, project)
-    album = getattr(update.message, 'media_group_id', None)
+    album = getattr(message, 'media_group_id', None)
     if album:
         import time
         context.user_data['mp_album_last_photo_at'] = time.monotonic()
@@ -390,15 +577,35 @@ async def receive_photo(update, context):
         if status_id:
             from telegram import InlineKeyboardButton, InlineKeyboardMarkup
             try:
-                await context.bot.edit_message_text(chat_id=update.effective_chat.id, message_id=status_id, text=prompt(project), reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + action)] for label, action in buttons(project, video_enabled=_video_enabled(context))]))
+                await context.bot.edit_message_text(
+                    chat_id=update.effective_chat.id,
+                    message_id=status_id,
+                    text=prompt(project),
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton(label, callback_data='ent:brief:' + action)]
+                        for label, action in buttons(
+                            project,
+                            video_enabled=_video_enabled(context),
+                            unlimited=_has_unlimited_access(update),
+                        )
+                    ]),
+                )
             except Exception:
                 pass
         return True
     if album:
         context.user_data['mp_last_album_id'] = album
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + action)] for label, action in buttons(project, video_enabled=_video_enabled(context))])
-    sent = await update.message.reply_text(prompt(project), reply_markup=markup)
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data='ent:brief:' + action)]
+        for label, action in buttons(
+            project,
+            video_enabled=_video_enabled(context),
+            unlimited=_has_unlimited_access(update),
+        )
+    ])
+    sent = await message.reply_text(prompt(project), reply_markup=markup)
+    log.info("Marketplace reference accepted media=%s count=%s", media_kind, len(project.reference_ids))
     if album and sent:
         context.user_data['mp_album_status_message'] = sent.message_id
     return True
@@ -417,11 +624,15 @@ async def receive_transcript(update, context, transcript):
     Speech-to-text remains the host application's responsibility; this function
     can also receive ordinary typed text from the Telegram adapter.
     """
-    from .marketplace_studio import set_brief
+    from .marketplace_studio import set_brief_answer
     _restore_context_draft(update, context)
     if STATE_KEY not in context.user_data or not update.message:
         return False
-    project = load(context.user_data)
+    try:
+        project = load(context.user_data)
+    except Exception as exc:
+        log.warning("Marketplace text draft rejected: %s", type(exc).__name__)
+        return False
     if (
         project.output == Output.VIDEO
         and project.stage in (Stage.BRIEF, Stage.SCRIPT_EDIT)
@@ -439,7 +650,7 @@ async def receive_transcript(update, context, transcript):
             return True
     elif project.stage == Stage.BRIEF:
         try:
-            project = set_brief(project, transcript)
+            project = set_brief_answer(project, transcript)
         except ValueError as error:
             await update.message.reply_text(str(error))
             return True
@@ -447,8 +658,20 @@ async def receive_transcript(update, context, transcript):
         return False
     save(context.user_data, project)
     _persist_context_draft(update, context, project)
+    for key in (
+        'mp_quoted_usd_cents', 'mp_quote_fingerprint', 'mp_quote_details',
+        'mp_quote_created_ts', 'mp_generation_job_id',
+    ):
+        context.user_data.pop(key, None)
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-    markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data='ent:brief:' + action)] for label, action in buttons(project, video_enabled=_video_enabled(context))])
+    markup = InlineKeyboardMarkup([
+        [InlineKeyboardButton(label, callback_data='ent:brief:' + action)]
+        for label, action in buttons(
+            project,
+            video_enabled=_video_enabled(context),
+            unlimited=_has_unlimited_access(update),
+        )
+    ])
     await update.message.reply_text(prompt(project), reply_markup=markup)
     return True
 
@@ -470,7 +693,11 @@ def is_active(user_data, stage=None):
     """Gate shared photo/text/voice handlers without stealing unrelated updates."""
     if STATE_KEY not in user_data:
         return False
-    return stage is None or load(user_data).stage == stage
+    try:
+        return stage is None or load(user_data).stage == stage
+    except Exception as exc:
+        log.warning("Marketplace in-memory draft could not be routed: %s", type(exc).__name__)
+        return False
 
 
 def clear_project(user_data):
@@ -482,6 +709,7 @@ def clear_project(user_data):
 async def quote_callback(update, context, project):
     """Quote only through a configured billing integration; never invent prices."""
     from .marketplace_generation import prepare_generation
+
     try:
         if project.output == Output.VIDEO and not _video_enabled(context):
             raise ValueError('Видеореклама пока отключена. Средства не списаны.')
@@ -496,7 +724,6 @@ async def quote_callback(update, context, project):
         from .marketplace_pricing import MarketplaceQuote
         if not isinstance(quote, MarketplaceQuote):
             raise ValueError('Сервис стоимости не вернул полный расчёт в USD.')
-        # Round-trip validation also rejects malformed values before they enter user_data.
         quote = MarketplaceQuote.from_dict(quote.to_dict())
         expected_media_type = 'video' if request.output == Output.VIDEO else 'image'
         if quote.media_type != expected_media_type:
@@ -507,42 +734,53 @@ async def quote_callback(update, context, project):
         context.user_data['mp_quote_fingerprint'] = fingerprint(request)
         context.user_data['mp_quote_details'] = quote.to_dict()
         context.user_data['mp_quote_created_ts'] = time.time()
+
         result_names = {
-            Output.PHOTOS: 'Студийные фото',
-            Output.INFOGRAPHICS: 'Главное фото + инфографика',
+            Output.PHOTOS: 'Студийные фото · 3 кадра',
+            Output.INFOGRAPHICS: 'Главное фото + инфографика · 2 файла',
             Output.VIDEO: 'Вертикальная видео-реклама с AI-аватаром',
-            Output.COMPLETE: 'Полный комплект',
+            Output.COMPLETE: 'Полный комплект · 4 фото + инфографика',
         }
-        refs_note = (
-            f'Основных референсов: {quote.selected_reference_count} '
-            f'из {len(request.reference_file_ids)}.\n'
-        )
+        profile = marketplace_profile(request.marketplace)
         if quote.media_type == 'video':
-            description = (
-                'Длительность: '
-                f'{quote.duration_seconds} сек.\n'
+            details = (
+                f'Длительность: {quote.duration_seconds} сек.\n'
+                'Формат: вертикальный 9:16.\n'
                 'Визуальный референс: первое загруженное фото товара.\n'
             )
         else:
-            description = (
+            details = (
                 f'Изображений в результате: {quote.delivered_image_count}.\n'
-                + refs_note
+                f'Файлов в комплекте: {quote.delivered_image_count}.\n'
+                f'Основных референсов: {quote.selected_reference_count} '
+                f'из {len(request.reference_file_ids)}.\n'
             )
+        unlimited = _has_unlimited_access(update) and quote.media_type != 'video'
+        if unlimited:
+            pricing_note = (
+                f'Обычная стоимость комплекта: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
+                'По вашему безлимитному доступу с баланса будет списано: 0 кр.\n\n'
+            )
+            launch_note = 'Для запуска нажмите «Создать без списания». '
+        else:
+            pricing_note = (
+                f'Итоговая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
+                f'Сумма списания после доставки: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n\n'
+            )
+            launch_note = 'Для запуска нажмите «Создать за указанную стоимость». '
         await update.callback_query.message.reply_text(
             'Расчёт готов:\n'
             f'Результат: {result_names[request.output]}.\n'
-            + description
-            + f'Итоговая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n'
-            f'Сумма списания после доставки: {quote.credits} кр. (${quote.retail_usd:.2f} USD).\n\n'
-            'Для запуска нажмите «Создать за указанную стоимость». '
-            'До успешной доставки списания не будет.'
+            f'Площадка: {profile.name}; формат: {profile.ratio_label}.\n'
+            + details + pricing_note + launch_note
+            + 'До успешной доставки результата списаний не будет.'
         )
     except (ValueError, RuntimeError) as error:
         await update.callback_query.message.reply_text(str(error))
 
 
 async def generate_callback(update, context, project):
-    """Explicit user-triggered generation, disabled unless every dependency is configured."""
+    """Run paid generation only after validating the accepted quote and provider."""
     import os
     import uuid
     from .marketplace_generation import prepare_generation
@@ -557,12 +795,13 @@ async def generate_callback(update, context, project):
         ledger = context.bot_data.get('marketplace_usd_ledger')
         if ledger is None:
             raise ValueError('Платёжный модуль не настроен. Средства не списаны.')
+
         is_video = request.output == Output.VIDEO
         if is_video:
-            if os.getenv('MARKETPLACE_VIDEO_GENERATION_ENABLED', '0').strip() != '1':
+            if not _video_enabled(context):
                 raise ValueError('Видеореклама пока не включена администратором. Средства не списаны.')
             provider = context.bot_data.get('marketplace_video_provider')
-            if not provider or not context.bot_data.get('marketplace_video_enabled'):
+            if not provider:
                 raise ValueError('Seedance через Comet не настроен для видеорекламы. Средства не списаны.')
             if quote.media_type != 'video':
                 raise ValueError('Сначала получите расчёт именно для видеоролика.')
@@ -574,7 +813,7 @@ async def generate_callback(update, context, project):
                 raise ValueError('Генератор изображений не настроен. Средства не списаны.')
             if quote.media_type != 'image':
                 raise ValueError('Сначала получите расчёт именно для изображений.')
-        # A user-specific lock avoids simultaneous callbacks charging for the same draft.
+
         lock = context.user_data.get('mp_generation_lock')
         if lock is None:
             import asyncio
@@ -582,6 +821,7 @@ async def generate_callback(update, context, project):
             context.user_data['mp_generation_lock'] = lock
         if lock.locked():
             raise ValueError('Генерация уже выполняется. Дождитесь результата.')
+
         async with lock:
             if is_video:
                 from .marketplace_studio import set_generation_job_id
@@ -612,33 +852,72 @@ async def generate_callback(update, context, project):
                 )
             else:
                 from .marketplace_pipeline import generate_and_deliver
-                job_id = context.user_data.setdefault('mp_generation_job_id', uuid.uuid4().hex)
-                await message.reply_text(
-                    f'Запрос принят. Будет создано изображений: {quote.delivered_image_count}. '
-                    f'Подтверждённая стоимость: {quote.credits} кр. (${quote.retail_usd:.2f} USD). '
-                    'Начинаю обработку.'
-                )
+                user_id = update.effective_user.id
+                previous_job_id = context.user_data.get('mp_generation_job_id')
+                retrying_known_pre_generation_failure = False
+                if (
+                    isinstance(previous_job_id, str)
+                    and await ledger.can_retry_known_pre_generation_failure(
+                        user_id=user_id,
+                        idempotency_key=f'marketplace:{user_id}:{previous_job_id}',
+                    )
+                ):
+                    job_id = uuid.uuid4().hex
+                    context.user_data['mp_generation_job_id'] = job_id
+                    retrying_known_pre_generation_failure = True
+                else:
+                    job_id = context.user_data.setdefault(
+                        'mp_generation_job_id', uuid.uuid4().hex
+                    )
+                unlimited = _has_unlimited_access(update)
+                profile = marketplace_profile(request.marketplace)
+                if unlimited:
+                    start_message = (
+                        f'Запрос принят для {profile.name}. Будет создано изображений: '
+                        f'{quote.delivered_image_count}. Безлимитный доступ активен: '
+                        'баланс не списывается. Начинаю обработку.'
+                    )
+                else:
+                    start_message = (
+                        f'Запрос принят для {profile.name}. Будет создано изображений: '
+                        f'{quote.delivered_image_count}. Подтверждённая стоимость: '
+                        f'{quote.credits} кр. (${quote.retail_usd:.2f} USD). Начинаю обработку.'
+                    )
+                if retrying_known_pre_generation_failure:
+                    start_message = (
+                        'Предыдущая попытка завершилась до создания изображения. '
+                        'Запускаю повторно.\n\n' + start_message
+                    )
+                await message.reply_text(start_message)
                 await generate_and_deliver(
-                    project=project, bot=context.bot, chat_id=update.effective_chat.id,
-                    provider_client=provider, credit_ledger=ledger,
-                    user_id=update.effective_user.id, quote=quote,
-                    quote_accepted=True, provider_enabled=True,
+                    project=project,
+                    bot=context.bot,
+                    chat_id=update.effective_chat.id,
+                    provider_client=provider,
+                    credit_ledger=ledger,
+                    user_id=update.effective_user.id,
+                    quote=quote,
+                    quote_accepted=True,
+                    provider_enabled=True,
+                    billing_exempt=unlimited,
                     job_id=job_id,
                     artifact_dir=context.bot_data.get(
                         'marketplace_artifact_dir', '/data/marketplace_jobs'
                     ),
                 )
                 context.user_data.pop('mp_generation_job_id', None)
+
             clear_project(context.user_data)
             user_id, db_path = _draft_identity(update, context)
             try:
                 _delete_draft(db_path, user_id)
             except Exception as exc:
-                log.warning("Marketplace draft cleanup failed user_id=%s: %s", user_id, type(exc).__name__)
-            context.user_data.pop('mp_quoted_usd_cents', None)
-            context.user_data.pop('mp_quote_fingerprint', None)
-            context.user_data.pop('mp_quote_details', None)
-            context.user_data.pop('mp_quote_created_ts', None)
+                log.warning('Marketplace draft cleanup failed user_id=%s: %s', user_id, type(exc).__name__)
+            for key in (
+                'mp_quoted_usd_cents', 'mp_quote_fingerprint', 'mp_quote_details',
+                'mp_quote_created_ts', 'mp_generation_job_id',
+            ):
+                context.user_data.pop(key, None)
             await message.reply_text(
                 'Готово. MP4-ролик отправлен в чат.' if is_video
                 else 'Готово. Комплект отправлен файлами без сжатия.'
@@ -651,7 +930,7 @@ async def generate_callback(update, context, project):
             )
             if isinstance(error, VideoGenerationFailedError):
                 from dataclasses import replace
-                project = replace(project, generation_job_id="")
+                project = replace(project, generation_job_id='')
                 save(context.user_data, project)
                 _persist_context_draft(update, context, project)
                 await message.reply_text(str(error))
@@ -664,4 +943,7 @@ async def generate_callback(update, context, project):
             return
         import logging
         logging.getLogger(__name__).exception('Marketplace paid generation failed')
-        await message.reply_text('Генерация завершилась ошибкой. Если средства были зарезервированы, операция требует проверки администратором.')
+        await message.reply_text(
+            'Генерация завершилась ошибкой. Если средства были зарезервированы, '
+            'операция требует проверки администратором.'
+        )
