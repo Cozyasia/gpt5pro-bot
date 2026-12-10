@@ -27,6 +27,16 @@ _LEDGER_METHODS = (
 )
 
 
+def _marketplace_seedance_model(requested: str | None = None) -> str:
+    configured = (os.getenv("SEEDANCE_MODEL") or "").strip()
+    if configured:
+        return configured
+    requested = str(requested or "").strip()
+    if not requested or requested == "seedance-2-5-260628":
+        return "seedance-2-5"
+    return requested
+
+
 def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
     """Inject verified dependencies; never enable billing implicitly."""
     bot_data.pop("marketplace_usd_ledger", None)
@@ -74,7 +84,7 @@ def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
                 for item in (os.getenv("SEEDANCE_MODEL_FALLBACKS") or "").split(",")
                 if item.strip()
             ]
-            model = (os.getenv("SEEDANCE_MODEL") or "").strip() or "seedance-2-5-260628"
+            model = _marketplace_seedance_model()
             if model and model not in fallbacks:
                 fallbacks.insert(0, model)
             bot_data["marketplace_video_provider"] = {
@@ -97,7 +107,7 @@ def initialize_marketplace_runtime(
     retail_usd,
     usd_to_credits,
     video_provider_cost_usd=None,
-    video_model: str = "seedance-2-5-260628",
+    video_model: str = "seedance-2-5",
 ):
     """Build and inject production dependencies using host pricing functions."""
     # Draft persistence is independent from paid generation and keeps the wizard
@@ -107,6 +117,7 @@ def initialize_marketplace_runtime(
         return configure_marketplace_runtime(bot_data)
     model = (os.getenv("MARKETPLACE_IMAGE_MODEL") or "gpt-image-2").strip()
     quality = (os.getenv("MARKETPLACE_IMAGE_QUALITY") or "medium").strip()
+    video_model = _marketplace_seedance_model(video_model)
     try:
         unit_cost = float(
             os.getenv("MARKETPLACE_PROVIDER_COST_PER_IMAGE_USD") or "0.35"

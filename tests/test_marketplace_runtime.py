@@ -1,13 +1,16 @@
+import asyncio
 import os
 import sqlite3
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from neyrobot_prod.marketplace_generation import GenerationRequest
 from neyrobot_prod.marketplace_runtime import (
     configure_marketplace_runtime,
     initialize_marketplace_runtime,
 )
+from neyrobot_prod.marketplace_studio import Output
 
 
 class MarketplaceRuntimeTests(unittest.TestCase):
@@ -69,6 +72,10 @@ class MarketplaceRuntimeTests(unittest.TestCase):
                 "MARKETPLACE_PAID_GENERATION_ENABLED": "1",
                 "OPENAI_API_KEY": "test-only",
                 "MARKETPLACE_PROVIDER_COST_PER_IMAGE_USD": "0.08",
+                "COMET_API_KEY": "test-only",
+                "NEYRONIX_STAGING": "1",
+                "SEEDANCE_MODEL": "",
+                "SEEDANCE_MODEL_FALLBACKS": "",
             }):
                 with patch("neyrobot_prod.marketplace_runtime.OpenAI"):
                     self.assertTrue(initialize_marketplace_runtime(
@@ -76,10 +83,26 @@ class MarketplaceRuntimeTests(unittest.TestCase):
                         db_path=database,
                         retail_usd=lambda cost: cost * 2,
                         usd_to_credits=lambda usd: usd * 100,
+                        video_provider_cost_usd=lambda seconds: seconds * 0.1,
+                        video_model="seedance-2-5-260628",
                     ))
             quote = data["marketplace_quote_service"]
             self.assertTrue(callable(quote))
             self.assertEqual(data["marketplace_usd_ledger"].db_path, database)
+            self.assertEqual(
+                data["marketplace_video_provider"]["model"], "seedance-2-5"
+            )
+            video_quote = asyncio.run(quote(
+                request=GenerationRequest(
+                    output=Output.VIDEO,
+                    marketplace="wildberries",
+                    reference_file_ids=("photo-1",),
+                    brief="Product video test",
+                    video_script="Product video script",
+                ),
+                user_id=1,
+            ))
+            self.assertEqual(video_quote.model, "seedance-2-5")
 
 
 if __name__ == "__main__":
