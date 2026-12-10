@@ -2,10 +2,16 @@
 from __future__ import annotations
 
 from contextlib import suppress
+import asyncio
+import hashlib
 import json
 import logging
+import math
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -72,9 +78,164 @@ def _write_video_atomic(directory: Path, content: bytes) -> Path:
     return destination
 
 
+def _russian_voiceover_config() -> dict:
+    api_key = (
+        os.getenv("OPENAI_TTS_KEY", "").strip()
+        or os.getenv("OPENAI_API_KEY", "").strip()
+    )
+    if not api_key or api_key.startswith("sk-or-"):
+        raise ValueError(
+            "Русская озвучка не настроена: нужен OPENAI_TTS_KEY или совместимый OPENAI_API_KEY. "
+            "Seedance не запускался."
+        )
+    return {
+        "api_key": api_key,
+        "base_url": (
+            os.getenv("OPENAI_TTS_BASE_URL", "").strip()
+            or "https://api.openai.com/v1"
+        ).rstrip("/"),
+        "model": os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip(),
+        "voice": "nova",
+    }
+
+
+def _voiceover_audio_path(directory: Path, text: str) -> Path:
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return directory / f"02-russian-voiceover-{digest}.mp3"
+
+
+def _write_bytes_atomic(path: Path, content: bytes) -> None:
+    if not content:
+        raise ValueError("Не удалось сохранить пустой файл.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("wb") as output:
+        output.write(content)
+        output.flush()
+        os.fsync(output.fileno())
+    temporary.replace(path)
+
+
+async def _create_russian_voiceover(text: str, config: dict) -> bytes:
+    import httpx
+
+    model = str(config["model"])
+    payload = {
+        "model": model,
+        "voice": str(config["voice"]),
+        "input": text,
+        "response_format": "mp3",
+    }
+    if model == "gpt-4o-mini-tts":
+        payload["instructions"] = (
+            "Speak the supplied text exactly as written in natural standard Russian (ru-RU), "
+            "with a warm, clear female advertising voice and a measured pace. "
+            "Do not translate, rewrite, omit words, or switch to Ukrainian or any other language. "
+            "Pronounce brand names naturally within the Russian sentence."
+        )
+    timeout = httpx.Timeout(connect=20.0, read=180.0, write=30.0, pool=20.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        response = await client.post(
+            f"{str(config['base_url']).rstrip('/')}/audio/speech",
+            headers={
+                "Authorization": f"Bearer {config['api_key']}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"Сервис русской озвучки вернул HTTP {response.status_code}."
+        )
+    audio = bytes(response.content or b"")
+    if not audio or len(audio) > 8 * 1024 * 1024:
+        raise RuntimeError("Сервис русской озвучки вернул пустой или слишком большой файл.")
+    return audio
+
+
+def _probe_duration(path: Path) -> float:
+    configured = os.getenv("FFPROBE_BIN", "").strip()
+    executable = configured or shutil.which("ffprobe")
+    if not executable:
+        raise RuntimeError("FFprobe недоступен для подготовки видеоролика.")
+    result = subprocess.run(
+        [
+            executable, "-v", "error", "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1", str(path),
+        ],
+        capture_output=True, text=True, timeout=30, check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("Не удалось определить длительность аудио или видео.")
+    try:
+        duration = float(result.stdout.strip())
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("FFprobe вернул некорректную длительность.") from exc
+    if not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError("FFprobe вернул некорректную длительность.")
+    return duration
+
+
+async def _ensure_russian_voiceover(
+    text: str, directory: Path, config: dict | None, target_seconds: int
+) -> Path:
+    path = _voiceover_audio_path(directory, text)
+    if not path.is_file() or path.stat().st_size == 0:
+        if config is None:
+            config = _russian_voiceover_config()
+        audio = await _create_russian_voiceover(text, config)
+        await asyncio.to_thread(_write_bytes_atomic, path, audio)
+    duration = await asyncio.to_thread(_probe_duration, path)
+    if duration > max(4, int(target_seconds)) * 1.35:
+        raise ValueError(
+            "Подтверждённый текст не помещается в длительность ролика. "
+            "Сократите текст перед повторным запуском."
+        )
+    return path
+
+
+def _mux_russian_voiceover_sync(video_bytes: bytes, audio_bytes: bytes) -> bytes:
+    if not video_bytes or not audio_bytes:
+        raise ValueError("Нет видео или русской аудиодорожки для сборки.")
+    ffmpeg = os.getenv("FFMPEG_BIN", "").strip() or shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg недоступен для сборки MP4.")
+    with tempfile.TemporaryDirectory(prefix="neyro_marketplace_voiceover_") as temp_dir:
+        root = Path(temp_dir)
+        video_path = root / "source.mp4"
+        audio_path = root / "voiceover.mp3"
+        output_path = root / "product-ad.mp4"
+        video_path.write_bytes(video_bytes)
+        audio_path.write_bytes(audio_bytes)
+        video_duration = _probe_duration(video_path)
+        audio_duration = _probe_duration(audio_path)
+        if audio_duration > video_duration * 1.35:
+            raise ValueError(
+                "Текст озвучки длиннее видеоролика. Сократите текст перед повторным запуском."
+            )
+        tempo = max(1.0, audio_duration / video_duration)
+        result = subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(video_path), "-i", str(audio_path),
+                "-filter:a", (
+                    f"atempo={tempo:.5f},apad,atrim=duration={video_duration:.3f}"
+                ),
+                "-map", "0:v:0", "-map", "1:a:0", "-t", f"{video_duration:.3f}",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                "-movflags", "+faststart", str(output_path),
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            timeout=int(os.getenv("FFMPEG_MUX_TIMEOUT_S", "240")), check=False,
+        )
+        if result.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 1024:
+            raise RuntimeError("Не удалось собрать рекламный MP4 с русской озвучкой.")
+        return output_path.read_bytes()
+
+
 def _video_caption(duration_seconds: int, *, recovered: bool = False) -> str:
     prefix = "Восстановленная AI-реклама товара" if recovered else "AI-реклама товара"
-    return f"{prefix} · Seedance · {duration_seconds} сек · 9:16"
+    return f"{prefix} · Seedance · русская AI-озвучка · {duration_seconds} сек · 9:16"
 
 
 def _provider_config(provider_config: dict) -> dict:
@@ -223,6 +384,7 @@ async def generate_video_and_deliver(
     if not isinstance(quote, MarketplaceQuote) or quote.media_type != "video":
         raise ValueError("Нет подтверждённого расчёта стоимости видеоролика.")
     config = validate_video_quote(request, quote, provider_config)
+    voiceover_config = _russian_voiceover_config()
     if not isinstance(job_id, str) or not job_id.strip():
         raise ValueError("Для платной видеогенерации необходим уникальный ID задания.")
 
@@ -242,6 +404,7 @@ async def generate_video_and_deliver(
         "model": config["model"],
         "create_path": config["create_path"],
         "task_id": None,
+        "voiceover_text": request.video_script.strip(),
         "status": "submitting",
     }
     key = f"marketplace:{int(user_id)}:{job_id}"
@@ -350,6 +513,31 @@ async def generate_video_and_deliver(
         )
 
     try:
+        voiceover_path = await _ensure_russian_voiceover(
+            request.video_script.strip(), directory, voiceover_config,
+            request.video_duration_seconds,
+        )
+        manifest["voiceover_file"] = voiceover_path.name
+        manifest["status"] = "voiceover_ready"
+        _write_json_atomic(manifest_path, manifest)
+    except Exception as exc:
+        manifest["status"] = "voiceover_failed"
+        with suppress(Exception):
+            _write_json_atomic(manifest_path, manifest)
+        released = await _release_before_provider_call(
+            credit_ledger, reservation,
+            "Russian marketplace voice-over failed before Seedance create",
+        )
+        if released:
+            raise VideoGenerationFailedError(
+                "Не удалось подготовить русскую озвучку; Seedance не запускался, "
+                "резерв отменён."
+            ) from exc
+        raise VideoGenerationUncertainError(
+            "Не удалось подтвердить отмену резерва до запуска Seedance."
+        ) from exc
+
+    try:
         started = await credit_ledger.mark_provider_started(
             reservation, operation_id=operation_id
         )
@@ -400,6 +588,12 @@ async def generate_video_and_deliver(
             reference_bytes=references[0].content,
             reference_name=references[0].filename,
             on_task_id=remember_task_id,
+        )
+        _write_bytes_atomic(directory / "02-seedance-source.mp4", content)
+        manifest["status"] = "seedance_ready"
+        _write_json_atomic(manifest_path, manifest)
+        content = await asyncio.to_thread(
+            _mux_russian_voiceover_sync, content, voiceover_path.read_bytes()
         )
         path = _write_video_atomic(directory, content)
         manifest["status"] = "ready"
@@ -546,81 +740,97 @@ async def recover_video_deliveries(
                     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     manifest = {}
-                task_id = str(manifest.get("task_id") or "").strip()
-                if not task_id:
-                    if not manifest.get("recovery_notice_sent"):
-                        await bot.send_message(
-                            chat_id=chat_id,
-                            text=(
-                                "Comet мог принять задание, но его ID не сохранился. "
-                                "Бот не отправляет запрос повторно, чтобы не создать дубликат. "
-                                + _billing_notice(job.metadata)
-                                + " Без ID Comet автоматическое восстановление невозможно; "
-                                "нужно сверить статус задания."
-                            ),
-                        )
-                        manifest["recovery_notice_sent"] = True
-                        with suppress(Exception):
-                            _write_json_atomic(manifest_path, manifest)
-                    await ledger.mark_delivery_unknown(
-                        reservation, error="Comet task ID missing; resubmission prohibited"
-                    )
-                    continue
-                if config is None:
-                    if not manifest.get("recovery_notice_sent"):
-                        await bot.send_message(
-                            chat_id=chat_id,
-                            text=(
-                                "ID задачи Comet сохранён, но восстановление Seedance сейчас "
-                                "не настроено. Повторный запуск заблокирован. "
-                                + _billing_notice(job.metadata)
-                                + " После восстановления доступа бот продолжит эту задачу."
-                            ),
-                        )
-                        manifest["recovery_notice_sent"] = True
-                        with suppress(Exception):
-                            _write_json_atomic(manifest_path, manifest)
-                    await ledger.mark_delivery_unknown(
-                        reservation, error="Comet credentials unavailable during recovery"
-                    )
-                    continue
-
-                manifest["task_id"] = task_id
-                manifest["status"] = "processing"
-
-                def persist_recovered_task_id(value: str) -> None:
-                    manifest["task_id"] = str(value or task_id)
-                    _write_json_atomic(manifest_path, manifest)
-
-                try:
-                    content = await seedance_generate(
-                        **config,
-                        prompt="Resume the existing product-ad video task.",
-                        seconds=int(manifest.get("duration_seconds") or job.metadata.get("duration_seconds") or 15),
-                        aspect=str(manifest.get("aspect_ratio") or job.metadata.get("aspect_ratio") or "9:16"),
-                        existing_task_id=task_id,
-                        on_task_id=persist_recovered_task_id,
-                    )
-                except Exception as exc:
-                    manifest["status"] = "delivery_unknown"
-                    with suppress(Exception):
-                        _write_json_atomic(manifest_path, manifest)
-                    if _is_definitive_provider_failure(exc):
-                        if await ledger.mark_provider_failed(reservation, error=str(exc)):
-                            _update_recovered_draft(
-                                ledger, job.user_id,
-                                str(job.metadata.get("job_id") or ""), delivered=False,
-                            )
+                raw_video_path = directory / "02-seedance-source.mp4"
+                if raw_video_path.is_file() and raw_video_path.stat().st_size:
+                    content = raw_video_path.read_bytes()
+                else:
+                    task_id = str(manifest.get("task_id") or "").strip()
+                    if not task_id:
+                        if not manifest.get("recovery_notice_sent"):
                             await bot.send_message(
                                 chat_id=chat_id,
                                 text=(
-                                    "Seedance не смог завершить рекламный ролик. "
-                                    "Списание отменено; можно создать новое задание."
+                                    "Comet мог принять задание, но его ID не сохранился. "
+                                    "Бот не отправляет запрос повторно, чтобы не создать дубликат. "
+                                    + _billing_notice(job.metadata)
+                                    + " Без ID Comet автоматическое восстановление невозможно; "
+                                    "нужно сверить статус задания."
                                 ),
                             )
-                            continue
-                    await ledger.mark_delivery_unknown(reservation, error=str(exc))
-                    continue
+                            manifest["recovery_notice_sent"] = True
+                            with suppress(Exception):
+                                _write_json_atomic(manifest_path, manifest)
+                        await ledger.mark_delivery_unknown(
+                            reservation, error="Comet task ID missing; no saved source video"
+                        )
+                        continue
+                    if config is None:
+                        if not manifest.get("recovery_notice_sent"):
+                            await bot.send_message(
+                                chat_id=chat_id,
+                                text=(
+                                    "ID задачи Comet сохранён, но восстановление Seedance сейчас "
+                                    "не настроено. Повторный запуск заблокирован. "
+                                    + _billing_notice(job.metadata)
+                                    + " После восстановления доступа бот продолжит эту задачу."
+                                ),
+                            )
+                            manifest["recovery_notice_sent"] = True
+                            with suppress(Exception):
+                                _write_json_atomic(manifest_path, manifest)
+                        await ledger.mark_delivery_unknown(
+                            reservation, error="Comet credentials unavailable during recovery"
+                        )
+                        continue
+
+                    manifest["task_id"] = task_id
+                    manifest["status"] = "processing"
+
+                    def persist_recovered_task_id(value: str) -> None:
+                        manifest["task_id"] = str(value or task_id)
+                        _write_json_atomic(manifest_path, manifest)
+
+                    try:
+                        content = await seedance_generate(
+                            **config,
+                            prompt="Resume the existing product-ad video task.",
+                            seconds=int(manifest.get("duration_seconds") or job.metadata.get("duration_seconds") or 15),
+                            aspect=str(manifest.get("aspect_ratio") or job.metadata.get("aspect_ratio") or "9:16"),
+                            existing_task_id=task_id,
+                            on_task_id=persist_recovered_task_id,
+                        )
+                    except Exception as exc:
+                        manifest["status"] = "delivery_unknown"
+                        with suppress(Exception):
+                            _write_json_atomic(manifest_path, manifest)
+                        if _is_definitive_provider_failure(exc):
+                            if await ledger.mark_provider_failed(reservation, error=str(exc)):
+                                _update_recovered_draft(
+                                    ledger, job.user_id,
+                                    str(job.metadata.get("job_id") or ""), delivered=False,
+                                )
+                                await bot.send_message(
+                                    chat_id=chat_id,
+                                    text=(
+                                        "Seedance не смог завершить рекламный ролик. "
+                                        "Списание отменено; можно создать новое задание."
+                                    ),
+                                )
+                                continue
+                        await ledger.mark_delivery_unknown(reservation, error=str(exc))
+                        continue
+                    _write_bytes_atomic(raw_video_path, content)
+                voiceover_text = str(manifest.get("voiceover_text") or "").strip()
+                if voiceover_text:
+                    voiceover_path = await _ensure_russian_voiceover(
+                        voiceover_text,
+                        directory,
+                        None,
+                        int(manifest.get("duration_seconds") or job.metadata.get("duration_seconds") or 15),
+                    )
+                    content = await asyncio.to_thread(
+                        _mux_russian_voiceover_sync, content, voiceover_path.read_bytes()
+                    )
                 path = _write_video_atomic(directory, content)
                 manifest["status"] = "ready"
                 _write_json_atomic(manifest_path, manifest)

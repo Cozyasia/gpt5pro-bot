@@ -158,7 +158,7 @@ def build_product_image_prompt(
 
 
 def build_product_video_prompt(request: GenerationRequest) -> str:
-    """Build a reference-grounded vertical ad with a Russian-speaking presenter."""
+    """Build a reference-grounded product demo; Russian narration is added after rendering."""
     if request.output != Output.VIDEO:
         raise ValueError("Выбран не видеоформат")
     if not request.reference_file_ids:
@@ -168,19 +168,24 @@ def build_product_video_prompt(request: GenerationRequest) -> str:
     if request.aspect_ratio != "9:16":
         raise ValueError("Для первого формата доступно только вертикальное видео 9:16")
     return (
-        f"Создай вертикальный рекламный видеоролик 9:16 длительностью "
-        f"ровно {request.video_duration_seconds} секунд. Один естественный, "
-        "доброжелательный AI-ведущий смотрит в камеру, говорит по-русски с "
-        "естественной синхронизацией губ и показывает товар из приложенного "
-        "референса. В ролике должны быть реальные движения ведущего и камеры: "
-        "демонстрация товара, смена крупности или ракурса; не ограничивайся "
-        "наездом на неподвижную фотографию. Сохрани форму, цвет, рисунок, "
-        "упаковку, логотип и видимые детали товара по референсу. Не добавляй "
-        "неподтверждённые характеристики, аксессуары, скидки или обещания. "
-        "Не генерируй надписи, субтитры, цены, водяные знаки и интерфейсы; "
-        "надписи модели могут быть искажены. Диктор произносит ровно этот текст, "
-        "без повторов и дополнительной фразы:\n"
-        f"{request.video_script.strip()}\n\n"
-        "Подтверждённые сведения о товаре:\n"
+        f"Create a vertical 9:16 product-ad video, exactly {request.video_duration_seconds} seconds. "
+        "Use Reference Image 1 as the exact product design. Preserve the same green faceted bottle, "
+        "gold screw cap, emblem, proportions and visible details in every shot. "
+        "Show one elegant female presenter in a premium dark studio, realistic high-end beauty advertising, "
+        "warm soft key light, clean camera movement and clear product focus. "
+        "This is silent visual footage for a separate Russian female voice-over added in post-production. "
+        "The presenter stays silent with her lips gently closed and does not mime speech. "
+        "Generate no dialogue, voice, singing, music, captions or other sound. "
+        "Show these actions clearly and in this exact order: first she holds the bottle closed; "
+        "then she visibly twists off the gold screw cap and keeps it separate; "
+        "then show a sharp macro close-up of the opened neck with the roll-on ball applicator clearly visible; "
+        "then the exposed ball itself touches the inside of her wrist and rolls across the skin once; "
+        "then she applies it to the side of her neck with the same exposed ball; "
+        "finish on a clean product hero shot with the bottle and removed cap visible. "
+        "The bottle must be open before any application. Do not smear product with a finger or palm. "
+        "Do not imitate spraying, do not add a spray nozzle, and do not keep the cap on during application. "
+        "Keep the bottle, cap, presenter and hand actions physically continuous; no duplicated or reshaped product. "
+        "No text, subtitles, prices, watermarks or interface elements. "
+        "Use only these confirmed product notes, without adding claims: "
         f"{request.brief.strip()}"
     )
