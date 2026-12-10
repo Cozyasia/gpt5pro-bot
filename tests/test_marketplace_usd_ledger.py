@@ -70,6 +70,27 @@ class USDLedgerTests(unittest.TestCase):
         self.assertAlmostEqual(self.balance(), 7.75)
         self.assertEqual(asyncio.run(self.ledger.status(reservation.key)).status, "delivered")
 
+    def test_unlimited_test_reservation_completes_without_wallet_debit(self):
+        reservation = asyncio.run(self.ledger.reserve(
+            user_id=42,
+            amount=225,
+            idempotency_key="unlimited-test-job",
+            provider_cost_usd=1.10,
+            credits=225,
+            expected_outputs=1,
+            metadata={"model": "gpt-image-2"},
+            billing_exempt=True,
+        ))
+        self.deliver(reservation)
+        self.assertTrue(asyncio.run(self.ledger.commit(reservation)))
+        self.assertAlmostEqual(self.balance(), 10.00)
+        with sqlite3.connect(self.path) as con:
+            row = con.execute(
+                "SELECT retail_usd,credits,status FROM credit_ledger WHERE tx_id=?",
+                (reservation.tx_id,),
+            ).fetchone()
+        self.assertEqual(row, (0.0, 0.0, "charged"))
+
     def test_commit_preserves_existing_subcent_wallet_precision(self):
         with sqlite3.connect(self.path) as con:
             con.execute("UPDATE wallet SET usd=10.005 WHERE user_id=42")

@@ -106,21 +106,18 @@ def build_product_image_prompt(
         raise ValueError("Для точного изображения нужны фотографии товара.")
     profile = marketplace_profile(request.marketplace)
     destination = MARKETPLACE_NAMES.get(request.marketplace, profile.name)
-    is_main_shot = not shot_instruction or "главное изображение" in shot_instruction.casefold()
-    needs_infographic_space = (
-        request.output in (Output.INFOGRAPHICS, Output.COMPLETE) and is_main_shot
+    is_main_shot = not shot_instruction or any(
+        marker in shot_instruction.casefold()
+        for marker in ("главное изображение", "главное фото")
     )
-    if needs_infographic_space:
-        visual_goal = (
-            "Это первый, чистый кадр комплекта и одновременно основа отдельной инфографики. "
-            "Покажи товар целиком и достаточно крупно в левой части кадра; справа оставь около 38% "
-            "спокойного свободного фона. Эту область позже точно заполнит отдельный рендерер. "
-            "Не рисуй там текст, рамки, плашки, значки или декоративные линии."
-        )
-    else:
-        visual_goal = (
-            "Это чистое студийное фото для галереи: товар целиком, крупно и в фокусе; "
-            "не оставляй искусственно пустую половину кадра."
+    visual_goal = (
+        "Это чистое главное фото для товарной галереи: покажи товар целиком, крупно и в фокусе; "
+        "используй кадр без искусственно пустой половины, сохрани чистый фон и не добавляй текст."
+    )
+    if request.output in (Output.INFOGRAPHICS, Output.COMPLETE) and is_main_shot:
+        visual_goal += (
+            " Для комплекта мы подготовим отдельную инфографику на основе этого фото; "
+            "само главное фото останется чистым и без графики."
         )
     shot = (
         f" Конкретный кадр: {shot_instruction.strip()}."
@@ -144,7 +141,8 @@ def build_product_image_prompt(
         "фон и сцену выбирай по пожеланиям пользователя. "
         "Ограничения площадки и сохранение самого товара важнее декоративного стиля. "
         + (
-            profile.infographic_rules
+            "Для отдельной инфографики используй только подтверждённые факты; "
+            "на главном фото не размещай текст или графику."
             if request.output in (Output.INFOGRAPHICS, Output.COMPLETE)
             else "Для этого формата нужны только чистые фотографии без инфографики."
         ) + " "

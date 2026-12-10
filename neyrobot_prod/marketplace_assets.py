@@ -123,6 +123,12 @@ def _brief_content(brief: str) -> tuple[str, list[str], str]:
     return title, unique[:3], palette_hint or title
 
 
+def _brief_lines(brief: str) -> list[str]:
+    """Return only seller-confirmed text, keeping older internal callers compatible."""
+    title, facts, _ = _brief_content(brief)
+    return [value for value in (title, *facts) if value]
+
+
 def _product_accent(text: str) -> tuple[int, int, int, int]:
     normalized = str(text or "").casefold()
     for words, color in _PRODUCT_ACCENTS:
@@ -230,6 +236,46 @@ def build_infographic(
     title, facts, palette_hint = _brief_content(confirmed_brief)
     product_accent = _product_accent(palette_hint)
     platform_accent = _marketplace_accent(marketplace, product_accent)
+
+    # Keep the first delivered image as a clean, full-size product photo. The
+    # second infographic is a separate layout: show the same photo in a clear
+    # left-side frame and put verified copy on a quiet panel to the right.
+    canvas = Image.new("RGBA", (width, height), (248, 249, 247, 255))
+    photo_box = (int(width * 0.035), int(height * 0.045),
+                 int(width * 0.56), int(height * 0.955))
+    photo_width = photo_box[2] - photo_box[0]
+    photo_height = photo_box[3] - photo_box[1]
+    photo = ImageOps.contain(
+        source.convert("RGB"),
+        (photo_width, photo_height),
+        method=Image.Resampling.LANCZOS,
+    ).convert("RGBA")
+    photo_x = photo_box[0] + (photo_width - photo.width) // 2
+    photo_y = photo_box[1] + (photo_height - photo.height) // 2
+    photo_rect = (photo_x, photo_y, photo_x + photo.width - 1, photo_y + photo.height - 1)
+
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    shadow_draw = ImageDraw.Draw(shadow)
+    radius = max(10, int(22 * scale))
+    shadow_draw.rounded_rectangle(
+        (photo_rect[0] + int(8 * scale), photo_rect[1] + int(12 * scale),
+         photo_rect[2] + int(8 * scale), photo_rect[3] + int(12 * scale)),
+        radius=radius,
+        fill=(26, 34, 39, 38),
+    )
+    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(5, int(12 * scale)))))
+    mask = Image.new("L", photo.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, photo.width - 1, photo.height - 1), radius=radius, fill=255
+    )
+    canvas.paste(photo, (photo_x, photo_y), mask)
+    ImageDraw.Draw(canvas).rounded_rectangle(
+        photo_rect,
+        radius=radius,
+        outline=(*platform_accent[:3], 130),
+        width=max(2, int(3 * scale)),
+    )
+    source = canvas
 
     overlay = Image.new("RGBA", source.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)

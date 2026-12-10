@@ -1,6 +1,6 @@
 import unittest
-from neyrobot_prod.marketplace_studio import ProductProject, Stage
-from neyrobot_prod.marketplace_telegram import apply_action, buttons, load, save
+from neyrobot_prod.marketplace_studio import ProductProject, Stage, Output, Marketplace, add_references
+from neyrobot_prod.marketplace_telegram import apply_action, buttons, load, prompt, save
 
 class MarketplaceTelegramTests(unittest.TestCase):
     def test_intake_and_save(self):
@@ -12,9 +12,11 @@ class MarketplaceTelegramTests(unittest.TestCase):
         self.assertEqual(load(data), p)
         self.assertIn(('Продолжить', 'mp:continue'), buttons(p))
         outputs = buttons(ProductProject())
-        self.assertNotIn(('Видео товара', 'mp:output:video'), outputs)
-        with self.assertRaisesRegex(ValueError, 'не подключено'):
-            apply_action(ProductProject(), 'output:video')
+        self.assertNotIn(('Видео-реклама с AI-аватаром', 'mp:output:video'), outputs)
+        self.assertEqual(
+            apply_action(ProductProject(), 'output:video').output.value,
+            'video',
+        )
     def test_brief_questions_allow_skip_and_previous(self):
         from neyrobot_prod.marketplace_studio import set_brief_answer
 
@@ -33,6 +35,18 @@ class MarketplaceTelegramTests(unittest.TestCase):
         self.assertIn("Парфюм", project.brief)
         self.assertIn("10 мл", project.brief)
 
+    def test_reference_instructions_explain_paperclip_and_extra_photo_button(self):
+        project = ProductProject(
+            output=Output.PHOTOS,
+            marketplace=Marketplace.OZON,
+            stage=Stage.REFERENCES,
+        )
+        self.assertIn("нажмите на скрепку 📎", prompt(project))
+        self.assertIn(("📎 Как загрузить фото", "mp:more"), buttons(project))
+        project = add_references(project, ("photo-1",))
+        self.assertIn("нажмите на скрепку 📎", prompt(project))
+        self.assertIn(("📎 Добавить ещё фото", "mp:more"), buttons(project))
+
     def test_preview_available_only_after_confirmation(self):
         from neyrobot_prod.marketplace_studio import set_brief, confirm_attributes
         from neyrobot_prod.marketplace_telegram import buttons
@@ -47,7 +61,7 @@ class MarketplaceTelegramTests(unittest.TestCase):
         from neyrobot_prod.marketplace_studio import set_brief, confirm_attributes
         p = ProductProject(stage=Stage.BRIEF, reference_ids=('ref',))
         p = confirm_attributes(set_brief(p, 'Кружка'))
-        with self.assertRaisesRegex(ValueError, 'Генерация'):
+        with self.assertRaisesRegex(ValueError, 'Создать за указанную стоимость'):
             apply_action(p, 'finish')
 
     def test_back(self):
