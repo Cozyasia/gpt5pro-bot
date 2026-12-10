@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 import re
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .marketplace_profiles import marketplace_profile
 
@@ -16,6 +16,10 @@ _FONT_PATHS = (
 _BOLD_FONT_PATHS = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
     "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+)
+_SERIF_FONT_PATHS = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
 )
 
 # The product supplies the main accent. The marketplace colour appears only
@@ -33,12 +37,6 @@ _PRODUCT_ACCENTS = (
     (("чёрн", "черн"), (48, 53, 58, 255)),
     (("бел",), (90, 112, 122, 255)),
 )
-_MARKETPLACE_ACCENTS = {
-    "wildberries": (207, 54, 126, 255),
-    "ozon": (115, 59, 198, 255),
-    "yandex": (224, 172, 20, 255),
-    "amazon": (49, 68, 87, 255),
-}
 
 
 def _font(size: int, *, bold: bool = False):
@@ -49,6 +47,19 @@ def _font(size: int, *, bold: bool = False):
         except OSError:
             continue
     return ImageFont.load_default()
+
+
+def _serif_font(size: int, *, bold: bool = False):
+    paths = (
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",)
+        if bold else _SERIF_FONT_PATHS
+    )
+    for path in paths:
+        try:
+            return ImageFont.truetype(path, size=size)
+        except OSError:
+            continue
+    return _font(size, bold=bold)
 
 
 def _clean(value: str) -> str:
@@ -73,34 +84,78 @@ def _normalize_fact(value: str) -> str:
 
 
 def _split_facts(value: str) -> list[str]:
-    parts = re.split(r"[,;\n]+|\s+[·•]\s+", str(value or ""))
+    parts = re.split(
+        r"[,;\n]+|\s+[·•]\s+|(?<=[.!?])\s+",
+        str(value or ""),
+    )
     return [fact for part in parts if (fact := _normalize_fact(part))]
 
 
 def _brief_content(brief: str) -> tuple[str, list[str], str]:
     """Return a title, up to three print-safe facts, and product-colour hints."""
-    recognized = {}
-    labels = {
-        "Товар",
-        "Точные характеристики",
-        "Дополнительные сведения",
-        "Факты для инфографики",
+    sections = {
+        "Точные характеристики": [],
+        "Дополнительные сведения": [],
+        "Факты для инфографики": [],
     }
-    for raw_line in str(brief or "").splitlines():
-        label, separator, value = raw_line.partition(":")
-        if separator and label.strip() in labels:
-            recognized[label.strip()] = value.strip()
+    title = ""
+    exact = []
+    palette_values = []
+    current_section = None
+    section_labels = set(sections)
+    non_fact_labels = {
+        "визуальный стиль и ограничения", "фотографий", "фотографии", "количество фото",
+        "правила макета", "площадка", "формат", "длительность", "сценарий",
+    }
+    exact_labels = {
+        "материал", "цвет", "объём", "объем", "размер", "комплектация", "совместимость",
+    }
 
+    for raw_line in str(brief or "").splitlines():
+        # Keep a trailing colon so a section heading such as
+        # "Факты для инфографики:" is recognized as a field.
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line:
+            continue
+        label, separator, value = line.partition(":")
+        label_key = label.strip().casefold()
+        if separator and label.strip() == "Товар":
+            title = _clean(value)
+            current_section = None
+        elif separator and label.strip() in section_labels:
+            current_section = label.strip()
+            sections[current_section].append(value.strip())
+        elif separator and label_key in exact_labels:
+            exact.extend(_split_facts(value))
+            palette_values.append(value.strip())
+            current_section = None
+        elif separator and label_key in non_fact_labels:
+            current_section = None
+        elif current_section:
+            sections[current_section].append(line)
+
+    recognized = bool(title or any(sections.values()) or exact)
     if recognized:
-        title = _clean(recognized.get("Товар", ""))
-        exact = _split_facts(recognized.get("Точные характеристики", ""))
-        extra_text = recognized.get("Факты для инфографики", "") or recognized.get("Дополнительные сведения", "")
-        extra = _split_facts(extra_text)
-        palette_hint = " ".join((title, recognized.get("Точные характеристики", "")))
-        # Seller-selected benefits lead; fill remaining space with exact specs.
-        facts = extra[:3]
-        if len(facts) < 3:
-            facts.extend(exact[: 3 - len(facts)])
+        exact.extend(_split_facts("\n".join(sections["Точные характеристики"])))
+        selected = _split_facts("\n".join(sections["Факты для инфографики"]))
+        extras = _split_facts("\n".join(sections["Дополнительные сведения"]))
+        palette_hint = " ".join((title, *palette_values, *sections["Точные характеристики"]))
+        # Seller-selected facts lead. Exact confirmed specifications fill gaps
+        # when a repeated volume is already displayed in its own badge.
+        facts = [*selected, *extras, *exact]
+        volume_match = re.search(
+            r"(?<!\w)(\d+(?:[.,]\d+)?)\s*(мл|ml|л|l|г|кг)\b",
+            " ".join((title, *exact)), flags=re.IGNORECASE,
+        )
+        if volume_match:
+            amount, unit = volume_match.group(1).replace(",", "."), volume_match.group(2).casefold()
+            facts = [
+                fact for fact in facts
+                if not re.search(
+                    rf"(?<!\w){re.escape(amount).replace(r'\.', r'[.,]')}\s*{re.escape(unit)}\b",
+                    fact, flags=re.IGNORECASE,
+                )
+            ]
     else:
         entries = [_clean(line) for line in str(brief or "").splitlines() if _clean(line)]
         title = entries[0] if entries else ""
@@ -135,33 +190,6 @@ def _product_accent(text: str) -> tuple[int, int, int, int]:
         if any(word in normalized for word in words):
             return color
     return (35, 112, 91, 255)
-
-
-def _marketplace_accent(marketplace: str | None, product_accent):
-    profile = marketplace_profile(marketplace)
-    return profile.accent or product_accent
-
-
-def _relative_luminance(rgb) -> float:
-    def channel(value):
-        value = value / 255.0
-        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
-
-    red, green, blue = (channel(value) for value in rgb)
-    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-
-def _contrast_ratio(first, second) -> float:
-    high, low = sorted((_relative_luminance(first), _relative_luminance(second)), reverse=True)
-    return (high + 0.05) / (low + 0.05)
-
-
-def _background_summary(source: Image.Image, box) -> tuple[tuple[int, int, int], float]:
-    sample = source.convert("RGB").crop(box).resize((20, 20), Image.Resampling.BILINEAR)
-    stats = ImageStat.Stat(sample)
-    mean = tuple(int(value) for value in stats.mean[:3])
-    variation = sum(stats.stddev[:3]) / 3
-    return mean, variation
 
 
 def _wrap_to_width(text: str, font, max_width: int) -> list[str]:
@@ -224,7 +252,7 @@ def build_infographic(
     *,
     marketplace: str | None = None,
 ) -> bytes:
-    """Overlay exact, seller-confirmed text in a legible platform-aware layout."""
+    """Build a full-frame editorial slide using only seller-confirmed copy."""
     try:
         formatted = format_marketplace_image(source_png, marketplace)
         source = Image.open(io.BytesIO(formatted)).convert("RGBA")
@@ -234,169 +262,185 @@ def build_infographic(
     width, height = source.size
     scale = min(width, height) / 1200
     title, facts, palette_hint = _brief_content(confirmed_brief)
-    product_accent = _product_accent(palette_hint)
-    platform_accent = _marketplace_accent(marketplace, product_accent)
+    ink = (31, 45, 37, 255)
+    gold = (169, 132, 65, 255)
+    accent = (*_product_accent(palette_hint)[:3], 255)
+    result = source.copy().convert("RGBA")
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
 
-    # Keep the first delivered image as a clean, full-size product photo. The
-    # second infographic is a separate layout: show the same photo in a clear
-    # left-side frame and put verified copy on a quiet panel to the right.
-    canvas = Image.new("RGBA", (width, height), (248, 249, 247, 255))
-    photo_box = (int(width * 0.035), int(height * 0.045),
-                 int(width * 0.56), int(height * 0.955))
-    photo_width = photo_box[2] - photo_box[0]
-    photo_height = photo_box[3] - photo_box[1]
-    photo = ImageOps.contain(
-        source.convert("RGB"),
-        (photo_width, photo_height),
-        method=Image.Resampling.LANCZOS,
-    ).convert("RGBA")
-    photo_x = photo_box[0] + (photo_width - photo.width) // 2
-    photo_y = photo_box[1] + (photo_height - photo.height) // 2
-    photo_rect = (photo_x, photo_y, photo_x + photo.width - 1, photo_y + photo.height - 1)
+    badge_match = re.search(
+        r"(?<!\w)(\d+(?:[.,]\d+)?)\s*(мл|ml|л|l|г|кг)\b",
+        " ".join((title, *facts, palette_hint)),
+        flags=re.IGNORECASE,
+    )
+    badge_text = None
+    if badge_match:
+        badge_text = (badge_match.group(1).replace(",", "."), badge_match.group(2).casefold())
 
-    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    shadow_draw = ImageDraw.Draw(shadow)
-    radius = max(10, int(22 * scale))
-    shadow_draw.rounded_rectangle(
-        (photo_rect[0] + int(8 * scale), photo_rect[1] + int(12 * scale),
-         photo_rect[2] + int(8 * scale), photo_rect[3] + int(12 * scale)),
-        radius=radius,
-        fill=(26, 34, 39, 38),
-    )
-    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(5, int(12 * scale)))))
-    mask = Image.new("L", photo.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, photo.width - 1, photo.height - 1), radius=radius, fill=255
-    )
-    canvas.paste(photo, (photo_x, photo_y), mask)
-    ImageDraw.Draw(canvas).rounded_rectangle(
-        photo_rect,
-        radius=radius,
-        outline=(*platform_accent[:3], 130),
-        width=max(2, int(3 * scale)),
-    )
-    source = canvas
+    card_facts = []
+    for fact in facts:
+        amount_pattern = re.escape(badge_text[0]).replace(r"\.", r"[.,]") if badge_text else ""
+        if badge_text and re.search(
+            rf"(?<!\w){amount_pattern}\s*{re.escape(badge_text[1])}\b",
+            fact, flags=re.IGNORECASE,
+        ):
+            continue
+        card_facts.append(fact)
+    card_facts = card_facts[:3]
 
-    overlay = Image.new("RGBA", source.size, (0, 0, 0, 0))
+    def gradient_band(y: int, band_height: int, color, alpha_for_row) -> None:
+        alpha = Image.new("L", (1, band_height), 0)
+        alpha.putdata([max(0, min(255, int(alpha_for_row(row / max(1, band_height - 1)))))
+                       for row in range(band_height)])
+        band = Image.new("RGBA", (width, band_height), (*color, 0))
+        band.putalpha(alpha.resize((width, band_height), Image.Resampling.BILINEAR))
+        result.alpha_composite(band, (0, y))
+
+    # Keep the generated product scene full-frame. Soft edge washes create
+    # readable title/fact zones without shrinking the product into a side tile.
+    header_height = int(height * 0.34)
+    gradient_band(
+        0, header_height, (249, 246, 238),
+        lambda position: 236 if position < 0.48 else 236 * ((1 - position) / 0.52) ** 1.6,
+    )
+    footer_y = int(height * (0.78 if card_facts else 1.0))
+    footer_height = height - footer_y
+    if card_facts:
+        gradient_band(
+            footer_y, footer_height, (249, 246, 238),
+            lambda position: 226 * position ** 1.35,
+        )
+
     draw = ImageDraw.Draw(overlay)
-    # Keep the main cover clean; use a fine marketplace-colour frame only on
-    # the separate infographic slide.
-    frame_pad = max(5, int(12 * scale))
+    margin = int(width * 0.065)
+    badge_diameter = int(min(width, height) * 0.145) if badge_text else 0
+    badge_x = width - margin - badge_diameter
+    badge_y = int(height * 0.045)
+    title_width = width - 2 * margin - (badge_diameter + int(36 * scale) if badge_text else 0)
+
+    kicker = "О ТОВАРЕ"
+    kicker_font = _font(max(18, int(23 * scale)), bold=True)
+    draw.text((margin, int(height * 0.055)), kicker, font=kicker_font, fill=(*accent[:3], 255))
+    kicker_box = draw.textbbox((margin, int(height * 0.055)), kicker, font=kicker_font)
+    line_y = kicker_box[3] + int(12 * scale)
     draw.rounded_rectangle(
-        (frame_pad, frame_pad, width - frame_pad - 1, height - frame_pad - 1),
-        radius=int(20 * scale),
-        outline=(*platform_accent[:3], 150),
-        width=max(2, int(4 * scale)),
+        (margin, line_y, margin + int(76 * scale), line_y + max(3, int(4 * scale))),
+        radius=max(1, int(2 * scale)), fill=gold,
     )
 
-    # Keep the accent and optional contrast card local to the text area.
-    panel = (int(width * 0.59), int(height * 0.035), int(width * 0.98), int(height * 0.965))
-    left = panel[0] + int(38 * scale)
-    right = panel[2] - int(30 * scale)
-    text_width = max(1, right - left)
-    mean_rgb, background_variation = _background_summary(
-        source, (panel[0] + int(20 * scale), panel[1] + int(20 * scale),
-                 panel[2] - int(14 * scale), panel[3] - int(20 * scale))
-    )
-    mean_luminance = _relative_luminance(mean_rgb)
-    product_contrast = _contrast_ratio(product_accent[:3], mean_rgb)
-    safe_ink = (24, 34, 39) if mean_luminance >= 0.5 else (248, 249, 246)
-    ink_color = product_accent[:3] if product_contrast >= 4.5 else safe_ink
-    use_panel = background_variation > 38 or _contrast_ratio(ink_color, mean_rgb) < 4.5
+    title_text = title.upper()
+    title_size = int(70 * scale)
+    min_title_size = int(32 * scale)
+    title_font = _serif_font(title_size)
+    title_lines = _wrap_to_width(title_text, title_font, title_width)
+    while (len(title_lines) > 3 or any(title_font.getlength(line) > title_width for line in title_lines)) and title_size > min_title_size:
+        title_size -= max(1, int(2 * scale))
+        title_font = _serif_font(title_size)
+        title_lines = _wrap_to_width(title_text, title_font, title_width)
+    title_line_height = int(title_size * 1.13)
+    title_y = line_y + int(24 * scale)
+    for index, line in enumerate(title_lines):
+        draw.text((margin, title_y + index * title_line_height), line,
+                  font=title_font, fill=ink)
 
-    if use_panel:
-        light_panel = mean_luminance >= 0.5
+    if badge_text:
+        radius = badge_diameter // 2
+        draw.ellipse(
+            (badge_x + int(6 * scale), badge_y + int(8 * scale),
+             badge_x + badge_diameter + int(6 * scale), badge_y + badge_diameter + int(8 * scale)),
+            fill=(38, 31, 20, 32),
+        )
+        draw.ellipse(
+            (badge_x, badge_y, badge_x + badge_diameter, badge_y + badge_diameter),
+            fill=(255, 253, 247, 236), outline=(*gold[:3], 240), width=max(2, int(3 * scale)),
+        )
+        draw.ellipse(
+            (badge_x + int(8 * scale), badge_y + int(8 * scale),
+             badge_x + badge_diameter - int(8 * scale), badge_y + badge_diameter - int(8 * scale)),
+            outline=(*gold[:3], 150), width=max(1, int(1.5 * scale)),
+        )
+        amount, unit = badge_text
+        amount_font = _serif_font(int(54 * scale))
+        unit_font = _font(int(25 * scale), bold=True)
+        amount_box = draw.textbbox((0, 0), amount, font=amount_font)
+        unit_box = draw.textbbox((0, 0), unit, font=unit_font)
+        amount_x = badge_x + (badge_diameter - (amount_box[2] - amount_box[0])) // 2
+        unit_x = badge_x + (badge_diameter - (unit_box[2] - unit_box[0])) // 2
+        draw.text((amount_x, badge_y + int(36 * scale)), amount, font=amount_font, fill=ink)
+        draw.text((unit_x, badge_y + int(94 * scale)), unit, font=unit_font, fill=ink)
+
+    if card_facts:
+        # One calm editorial panel keeps the facts together, like the reference
+        # listing cards, without turning them into a row of UI buttons.
+        card_margin = int(width * 0.055)
+        card_width = width - 2 * card_margin
+        card_height = int(188 * scale)
+        card_y = height - int(36 * scale) - card_height
+        card_x = card_margin
         draw.rounded_rectangle(
-            (panel[0] + int(5 * scale), panel[1] + int(7 * scale),
-             panel[2] + int(5 * scale), panel[3] + int(7 * scale)),
-            radius=int(28 * scale),
-            fill=(18, 30, 35, 20),
+            (card_x + int(3 * scale), card_y + int(6 * scale),
+             card_x + card_width + int(3 * scale), card_y + card_height + int(6 * scale)),
+            radius=int(18 * scale), fill=(38, 42, 30, 20),
         )
         draw.rounded_rectangle(
-            panel,
-            radius=int(26 * scale),
-            fill=(255, 254, 250, 226) if light_panel else (15, 25, 33, 218),
-            outline=(*platform_accent[:3], 115),
-            width=max(1, int(2 * scale)),
+            (card_x, card_y, card_x + card_width, card_y + card_height),
+            radius=int(18 * scale), fill=(255, 253, 247, 238),
+            outline=(*gold[:3], 210), width=max(1, int(2 * scale)),
         )
-        draw.rounded_rectangle(
-            (panel[0] + int(2 * scale), panel[1] + int(24 * scale),
-             panel[0] + int(8 * scale), panel[3] - int(24 * scale)),
-            radius=max(1, int(3 * scale)),
-            fill=product_accent,
-        )
-        ink_color = (25, 34, 39) if light_panel else (248, 249, 246)
-    else:
-        draw.rounded_rectangle(
-            (left, panel[1] + int(4 * scale), right, panel[1] + int(9 * scale)),
-            radius=max(1, int(3 * scale)),
-            fill=(*platform_accent[:3], 210),
+        label_font = _font(max(16, int(18 * scale)), bold=True)
+        label_text = "ПОДТВЕРЖДЁННЫЕ ФАКТЫ"
+        label_y = card_y + int(18 * scale)
+        draw.text((card_x + int(28 * scale), label_y), label_text,
+                  font=label_font, fill=(*accent[:3], 255))
+        label_box = draw.textbbox((card_x + int(28 * scale), label_y), label_text, font=label_font)
+        rule_y = label_box[3] + int(10 * scale)
+        draw.line(
+            (card_x + int(28 * scale), rule_y, card_x + card_width - int(28 * scale), rule_y),
+            fill=(*gold[:3], 130), width=max(1, int(1.5 * scale)),
         )
 
-    bullet_color = product_accent[:3] if product_contrast >= 3 else ink_color
-    kicker_size = max(18, int(22 * scale))
-    kicker = _font(kicker_size, bold=True)
-    draw.text((left, panel[1] + int(36 * scale)), "ВАЖНОЕ О ТОВАРЕ",
-              font=kicker, fill=(*ink_color, 245))
+        content_y = rule_y + int(12 * scale)
+        content_height = card_y + card_height - int(18 * scale) - content_y
+        cell_width = card_width / len(card_facts)
+        card_font_size = int((29 if len(card_facts) < 3 else 26) * scale)
+        card_font = _font(card_font_size)
+        wrapped = []
+        for fact in card_facts:
+            lines = _wrap_to_width(fact, card_font, int(cell_width - 52 * scale))
+            wrapped.append(lines)
+        while any(len(lines) > 2 for lines in wrapped) and card_font_size > int(18 * scale):
+            card_font_size -= max(1, int(1 * scale))
+            card_font = _font(card_font_size)
+            wrapped = [
+                _wrap_to_width(fact, card_font, int(cell_width - 52 * scale))
+                for fact in card_facts
+            ]
 
-    title_size = max(36, int(52 * scale))
-    title_font = _font(title_size, bold=True)
-    title_lines = _wrap_to_width(title, title_font, text_width)
-    while len(title_lines) > 3 and title_font.size > max(26, int(34 * scale)):
-        title_font = _font(title_font.size - max(1, int(2 * scale)), bold=True)
-        title_lines = _wrap_to_width(title, title_font, text_width)
-
-    y = panel[1] + int(92 * scale)
-    title_line_height = title_font.size + int(11 * scale)
-    for line in title_lines[:3]:
-        draw.text((left, y), line, font=title_font, fill=(*ink_color, 255))
-        y += title_line_height
-
-    divider_y = y + int(16 * scale)
-    draw.rounded_rectangle(
-        (left, divider_y, min(right, left + int(110 * scale)), divider_y + max(4, int(6 * scale))),
-        radius=max(1, int(3 * scale)),
-        fill=product_accent,
-    )
-    section_y = divider_y + int(32 * scale)
-    section_font = _font(max(14, int(16 * scale)), bold=True)
-    draw.text((left, section_y), "ПОДТВЕРЖДЁННЫЕ ФАКТЫ",
-              font=section_font, fill=(*ink_color, 225))
-
-    if facts:
-        facts_start = section_y + int(58 * scale)
-        bottom = panel[3] - int(38 * scale)
-        body_size = max(34, int(46 * scale))
-        minimum_size = max(30, int(36 * scale))
-        while body_size > minimum_size:
-            body_font = _font(body_size)
-            wrapped = [_wrap_to_width(fact, body_font, text_width - int(38 * scale)) for fact in facts]
-            line_height = body_size + int(11 * scale)
-            required_height = sum(max(1, len(lines)) * line_height for lines in wrapped)
-            required_height += max(0, len(facts) - 1) * int(28 * scale)
-            if required_height <= bottom - facts_start:
-                break
-            body_size -= max(1, int(1 * scale))
-        body_font = _font(body_size)
-        wrapped = [_wrap_to_width(fact, body_font, text_width - int(38 * scale)) for fact in facts]
-        line_height = body_size + int(11 * scale)
-        row_gap = int(28 * scale)
-
-        y = facts_start
-        bullet_x = left
-        text_x = left + int(28 * scale)
-        for lines in wrapped[:3]:
+        for index, lines in enumerate(wrapped):
+            cell_left = card_x + int(index * cell_width)
+            if index:
+                divider_x = cell_left
+                draw.line(
+                    (divider_x, content_y + int(5 * scale),
+                     divider_x, card_y + card_height - int(15 * scale)),
+                    fill=(*gold[:3], 120), width=max(1, int(1 * scale)),
+                )
+            marker_x = cell_left + int(24 * scale)
+            line_height = int(card_font_size * 1.18)
+            total_height = len(lines) * line_height
+            text_y = content_y + max(0, (content_height - total_height) // 2)
+            marker_y = text_y + int(card_font_size * 0.62)
             draw.ellipse(
-                (bullet_x, y + max(int(7 * scale), body_size // 3),
-                 bullet_x + int(11 * scale), y + max(int(18 * scale), body_size // 3 + int(11 * scale))),
-                fill=bullet_color,
+                (marker_x, marker_y, marker_x + int(7 * scale), marker_y + int(7 * scale)),
+                fill=gold,
             )
-            for line_index, line in enumerate(lines):
-                draw.text((text_x, y + line_index * line_height), line,
-                          font=body_font, fill=(*ink_color, 255))
-            y += max(1, len(lines)) * line_height + row_gap
+            text_x = cell_left + int(42 * scale)
+            for line_index, line in enumerate(lines[:2]):
+                draw.text((text_x, text_y + line_index * line_height), line,
+                          font=card_font, fill=ink)
 
-    result = Image.alpha_composite(source, overlay).convert("RGB")
+    result.alpha_composite(overlay)
+    result = result.convert("RGB")
     output = io.BytesIO()
     result.save(output, format="PNG", optimize=True)
     return output.getvalue()
