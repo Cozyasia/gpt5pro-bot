@@ -4,7 +4,7 @@ import json
 from sqlalchemy import select, update
 
 from app.db import Database
-from app.models import CreditReservation, GenerationTask, ReservationState, TaskState
+from app.models import CreditReservation, GenerationTask, TaskState
 
 
 _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
