@@ -85,11 +85,10 @@ def _normalize_fact(value: str) -> str:
 
 def _split_facts(value: str) -> list[str]:
     parts = re.split(
-        r"[,;\n]+|\s+[·•]\s+|(?<=[.!?])\s+",
+        r"(?<!\d),|,(?!\d)|[;\n]+|\s+[·•]\s+|(?<=[.!?])\s+",
         str(value or ""),
     )
     return [fact for part in parts if (fact := _normalize_fact(part))]
-
 
 def _brief_content(brief: str) -> tuple[str, list[str], str]:
     """Return a title, up to three print-safe facts, and product-colour hints."""
@@ -252,12 +251,22 @@ def brief_fact_conflicts(brief: str) -> list[str]:
         confirmed = exact.get(key, [])
         if not confirmed:
             continue
-        normalize = lambda value: re.sub(r"[^\w]+", "", value.casefold().replace("ё", "е"))
-        proposed_key = normalize(proposed)
+        def normalize(value):
+            text = str(value or "").casefold().replace("ё", "е")
+            # Treat Russian decimal commas and decimal points consistently.
+            text = re.sub(r"(?<=\d)[,.](?=\d)", ".", text)
+            # Normalize compact values such as “50мл” to “50 мл”.
+            text = re.sub(r"(?<=\d)(?=[a-zа-я])", " ", text)
+            return " ".join(re.sub(r"[^\w]+", " ", text).split())
+
+        def contains_complete_value(container, value):
+            container_key = normalize(container)
+            value_key = normalize(value)
+            return bool(value_key and f" {value_key} " in f" {container_key} ")
+
         if any(
-            proposed_key == normalize(value)
-            or proposed_key in normalize(value)
-            or normalize(value) in proposed_key
+            contains_complete_value(value, proposed)
+            or contains_complete_value(proposed, value)
             for value in confirmed if normalize(value)
         ):
             continue
@@ -267,7 +276,6 @@ def brief_fact_conflicts(brief: str) -> list[str]:
             seen.add(message)
             conflicts.append(message)
     return conflicts
-
 
 def _product_accent(text: str) -> tuple[int, int, int, int]:
     normalized = str(text or "").casefold()
