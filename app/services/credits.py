@@ -21,6 +21,8 @@ class CreditService:
                 select(CreditLedgerEntry).where(CreditLedgerEntry.reference_key == reference_key)
             )
             if existing is not None:
+                if existing.user_id != user_id or existing.amount != credits:
+                    raise ValueError("Credit reference reused with conflicting terms")
                 return existing
             entry = CreditLedgerEntry(
                 user_id=user_id,
