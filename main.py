@@ -7570,21 +7570,25 @@ def _credit_pack_resolve(requested_credits: int = 0, requested_rub: int = 0) -> 
     return None
 
 
-async def _yoo_create_credit_payment(user_id: int, credits: int, amount_rub: int, method_key: str = "yoo_all") -> dict:
+async def _yoo_create_credit_payment(user_id: int, credits: int, amount_rub: int, method_key: str = "yoo_all", marketplace: bool = False) -> dict:
     resolved = _credit_pack_resolve(int(credits), int(amount_rub))
+    if not resolved and marketplace:
+        marketplace_rub = {1000: 990, 3000: 2790, 7000: 6290}.get(int(credits))
+        if marketplace_rub == int(amount_rub):
+            resolved = (int(credits), int(amount_rub))
     if not resolved:
         raise ValueError("Unknown credit package")
     credits, amount_rub = resolved
     method_key = method_key if method_key in YOO_DIRECT_METHODS else "yoo_all"
     method = YOO_DIRECT_METHODS[method_key]
-    title = f"Пополнение баланса: {credits} кредитов"
+    title = f"Пополнение Marketplace: {credits} кредитов" if marketplace else f"Пополнение баланса: {credits} кредитов"
     confirmation_type = method.get("confirmation") or "redirect"
     payload = {
         "amount": {"value": f"{amount_rub:.2f}", "currency": "RUB"},
         "capture": True,
         "description": title,
         "metadata": {
-            "kind": "credit_topup",
+            "kind": "marketplace_credit_topup" if marketplace else "credit_topup",
             "user_id": str(user_id),
             "credits": str(credits),
             "amount_rub": str(amount_rub),
@@ -14872,7 +14876,7 @@ async def _handle_payment_start_payload(update: Update, context: ContextTypes.DE
         credits, amount_rub = marketplace_pack_map[payload]
         payment_id = ""
         try:
-            pay = await _yoo_create_credit_payment(user_id=update.effective_user.id, credits=credits, amount_rub=amount_rub)
+            pay = await _yoo_create_credit_payment(user_id=update.effective_user.id, credits=credits, amount_rub=amount_rub, marketplace=True)
             payment_id = str(pay.get("id") or "")
             conf = pay.get("confirmation") or {}
             pay_url = str(conf.get("confirmation_url") or conf.get("confirmation_data") or conf.get("external_url") or "")
