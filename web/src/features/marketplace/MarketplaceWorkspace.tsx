@@ -366,10 +366,10 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         return;
       }
       if (completed.state === 'failed' || completed.state === 'retryable' || completed.state === 'cancelled') {
-        setNotice(null);
-        setError(completed.state === 'cancelled'
-          ? 'Задача отменена. Если на время обработки резервировались кредиты, проверьте их статус в личном кабинете.'
-          : 'Генерация не завершилась. Проверьте баланс и возврат резерва в личном кабинете. Если проблема повторится, отправьте номер задачи в поддержку.');
+        setError(null);
+        setNotice(completed.state === 'cancelled'
+          ? 'Задача отменена. Ниже указан её номер и действия для проверки резерва.'
+          : 'Генерация не завершилась. Ниже указан номер задачи и способ передать обращение администратору.');
         return;
       }
       try {
@@ -414,11 +414,11 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     if (busy) return;
     if (item.state !== 'completed') {
       setTask(item);
-      setError(['failed', 'retryable'].includes(item.state)
-        ? 'Эта задача завершилась с ошибкой. Проверьте статус резерва в личном кабинете или отправьте номер задачи в поддержку.'
-        : item.state === 'cancelled' ? 'Задача отменена. Проверьте статус резерва в личном кабинете.'
+      setError(null);
+      setNotice(['failed', 'retryable'].includes(item.state)
+        ? 'Задача завершилась с ошибкой. Ниже указан её номер и способ передать обращение администратору.'
+        : item.state === 'cancelled' ? 'Задача отменена. Ниже можно проверить её номер и резерв.'
           : 'Задание ещё обрабатывается.');
-      setNotice(null);
       return;
     }
     setBusy(true);
