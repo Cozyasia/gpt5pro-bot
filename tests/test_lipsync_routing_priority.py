@@ -1,5 +1,5 @@
 import ast, unittest
-from tests.test_seedance_aspect_selection import patched_source
+from test_seedance_aspect_selection import patched_source
 
 class LipSyncRoutingTests(unittest.TestCase):
  def test_text_handler_has_priority_over_medical_text_handler(self):
