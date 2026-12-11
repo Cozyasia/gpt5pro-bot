@@ -177,6 +177,28 @@ class CreditLedgerEntry(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class BillingPaymentReceipt(Base):
+    """Exactly-once record for a provider-confirmed Marketplace top-up."""
+
+    __tablename__ = "billing_payment_receipts"
+    __table_args__ = (
+        UniqueConstraint("provider", "payment_id", name="uq_billing_payment_receipt"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    provider: Mapped[str] = mapped_column(String(40))
+    payment_id: Mapped[str] = mapped_column(String(160))
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    credits: Mapped[int] = mapped_column(Integer)
+    amount_minor: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(12))
+    ledger_entry_id: Mapped[str] = mapped_column(ForeignKey("credit_ledger.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class CreditReservation(Base):
     __tablename__ = "credit_reservations"
     __table_args__ = (UniqueConstraint("user_id", "task_id", name="uq_reservation_task"),)
