@@ -13,9 +13,10 @@ class MarketplaceAssetTests(unittest.TestCase):
         result = build_infographic(
             source.getvalue(),
             "Фарфоровая чашка\nОбъём 300 мл\nМожно мыть в посудомоечной машине",
+            marketplace="wildberries",
         )
         rendered = Image.open(io.BytesIO(result))
-        self.assertEqual(rendered.size, (1024, 1024))
+        self.assertEqual(rendered.size, (1200, 1600))
         self.assertNotEqual(result, source.getvalue())
 
 

@@ -96,13 +96,21 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
             bot=SimpleNamespace(get_file=AsyncMock(return_value=tg_file)),
         )
         update = SimpleNamespace(effective_message=message, message=message)
+        answers = (
+            "Фарфоровая чашка",
+            "Объём 300 мл, фарфор",
+            "Подходит для посудомоечной машины",
+            "Светлый фон; не менять форму и рисунок",
+        )
         with patch.object(
-            main, "_stt_transcribe_bytes", new=AsyncMock(return_value="Фарфоровая чашка 300 мл")
+            main, "_stt_transcribe_bytes", new=AsyncMock(side_effect=answers)
         ):
-            with self.assertRaises(ApplicationHandlerStop):
-                asyncio.run(main._marketplace_voice_priority(update, context))
+            for _ in answers:
+                with self.assertRaises(ApplicationHandlerStop):
+                    asyncio.run(main._marketplace_voice_priority(update, context))
         self.assertEqual(load(user_data).stage, Stage.REVIEW)
-        self.assertIn("Фарфоровая чашка 300 мл", message.reply_text.await_args.args[0])
+        self.assertIn("Фарфоровая чашка", message.reply_text.await_args.args[0])
+
 
 
 if __name__ == "__main__":

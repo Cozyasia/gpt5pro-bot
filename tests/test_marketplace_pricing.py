@@ -14,6 +14,7 @@ class MarketplacePricingTests(unittest.TestCase):
             provider_cost_per_image_usd=0.08,
             model="gpt-image-2",
             quality="medium",
+            video_provider_cost_usd=lambda seconds: seconds * 0.1,
         )
 
     def quote(self, output, refs=20):
@@ -31,10 +32,10 @@ class MarketplacePricingTests(unittest.TestCase):
         self.assertEqual(quote.provider_image_count, 3)
         self.assertEqual(quote.delivered_image_count, 3)
         self.assertEqual(quote.selected_reference_count, 16)
-        self.assertEqual(quote.provider_cost_usd, 0.24)
-        self.assertEqual(quote.retail_usd, 0.48)
-        self.assertEqual(quote.amount_cents, 48)
-        self.assertEqual(quote.credits, 48)
+        self.assertEqual(quote.provider_cost_usd, 0.4395)
+        self.assertEqual(quote.retail_usd, 0.88)
+        self.assertEqual(quote.amount_cents, 88)
+        self.assertEqual(quote.credits, 88)
         self.assertEqual(quote.model, "gpt-image-2")
         self.assertEqual(quote.quality, "medium")
 
@@ -43,12 +44,18 @@ class MarketplacePricingTests(unittest.TestCase):
         complete = self.quote(Output.COMPLETE, refs=4)
         self.assertEqual((infographic.provider_image_count, infographic.delivered_image_count), (1, 2))
         self.assertEqual((complete.provider_image_count, complete.delivered_image_count), (4, 5))
-        self.assertEqual(infographic.amount_cents, 16)
-        self.assertEqual(complete.amount_cents, 64)
+        self.assertEqual(infographic.provider_cost_usd, 0.1465)
+        self.assertEqual(infographic.amount_cents, 29)
+        self.assertEqual(complete.provider_cost_usd, 0.5859)
+        self.assertEqual(complete.amount_cents, 117)
 
-    def test_video_quote_is_rejected_instead_of_claiming_image_support(self):
-        with self.assertRaisesRegex(ValueError, "видеоконвейер"):
-            self.quote(Output.VIDEO)
+    def test_video_quote_uses_video_cost_and_one_delivered_video(self):
+        quote = self.quote(Output.VIDEO)
+        self.assertEqual(quote.media_type, "video")
+        self.assertEqual(quote.provider_image_count, 1)
+        self.assertEqual(quote.delivered_image_count, 1)
+        self.assertEqual(quote.duration_seconds, 15)
+        self.assertEqual(quote.provider_cost_usd, 1.5)
 
 
 if __name__ == "__main__":

@@ -43,8 +43,11 @@ class MarketplaceIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 effective_user=user,
                 effective_chat=SimpleNamespace(id=123),
             )
+            # A stale in-memory stage must not override the durable REFERENCES stage.
+            stale_user_data = {}
+            save(stale_user_data, ProductProject(stage=Stage.OUTPUT))
             restarted_context = SimpleNamespace(
-                user_data={},
+                user_data=stale_user_data,
                 bot_data=bot_data,
                 bot=SimpleNamespace(edit_message_text=AsyncMock()),
             )
@@ -57,12 +60,27 @@ class MarketplaceIntegrationTests(unittest.IsolatedAsyncioTestCase):
         data = {}
         project = ProductProject(stage=Stage.BRIEF, reference_ids=("photo1",))
         save(data, project)
-        message = SimpleNamespace(reply_text=AsyncMock())
-        update = SimpleNamespace(message=message)
         context = SimpleNamespace(user_data=data)
-        self.assertTrue(await receive_transcript(update, context, "Керамическая чашка"))
-        self.assertEqual(load(data).stage, Stage.REVIEW)
-        markup = message.reply_text.await_args.kwargs["reply_markup"]
+        answers = (
+            "Парфюм, миниатюра духов",
+            "Зелёный стеклянный флакон, 10 мл",
+            "Компактный формат, декоративный флакон",
+            "Светлая студия; сохранить форму и этикетку",
+        )
+        messages = []
+        for index, answer in enumerate(answers):
+            message = SimpleNamespace(reply_text=AsyncMock())
+            update = SimpleNamespace(message=message)
+            messages.append(message)
+            self.assertTrue(await receive_transcript(update, context, answer))
+            current = load(data)
+            if index < 3:
+                self.assertEqual(current.stage, Stage.BRIEF)
+                self.assertEqual(current.brief_step, index + 1)
+            else:
+                self.assertEqual(current.stage, Stage.REVIEW)
+        self.assertIn("Дополнительные сведения: Компактный формат", load(data).brief)
+        markup = messages[-1].reply_text.await_args.kwargs["reply_markup"]
         callbacks = [b.callback_data for row in markup.inline_keyboard for b in row]
         self.assertIn("ent:brief:mp:confirm", callbacks)
 

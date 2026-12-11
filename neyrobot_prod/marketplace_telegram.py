@@ -360,7 +360,7 @@ def apply_action(project, action):
     if action in ('preview', 'quote', 'generate') and project.stage == Stage.APPROVAL:
         return project
     if action == 'finish' and project.stage == Stage.APPROVAL:
-        raise ValueError('Нажмите «Создать за указанную стоимость», чтобы запустить генерацию.')
+        raise ValueError('Генерация запускается кнопкой «Создать за указанную стоимость».')
     if action == 'continue':
         return continue_after_references(project)
     if action.startswith('output:'):

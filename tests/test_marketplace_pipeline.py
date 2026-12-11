@@ -59,7 +59,10 @@ class MarketplacePipelineTests(unittest.TestCase):
         ) as download, patch(
             "neyrobot_prod.marketplace_pipeline.generate_product_image",
             side_effect=(b"hero", b"angle", b"detail"),
-        ) as provider:
+        ) as provider, patch(
+            "neyrobot_prod.marketplace_pipeline.format_marketplace_image",
+            side_effect=lambda content, marketplace: content,
+        ):
             download.return_value = ("ref",)
             messages = asyncio.run(generate_and_deliver(**self.kwargs))
         self.assertEqual(len(messages), 3)
@@ -85,11 +88,14 @@ class MarketplacePipelineTests(unittest.TestCase):
             "neyrobot_prod.marketplace_pipeline.generate_product_image",
             side_effect=(b"hero", b"angle", b"detail", b"lifestyle"),
         ) as provider, patch(
+            "neyrobot_prod.marketplace_pipeline.format_marketplace_image",
+            side_effect=lambda content, marketplace: content,
+        ), patch(
             "neyrobot_prod.marketplace_pipeline.build_infographic", return_value=b"infographic"
         ) as infographic:
             messages = asyncio.run(generate_and_deliver(**self.kwargs))
         self.assertEqual(provider.call_count, 4)
-        infographic.assert_called_once_with(b"hero", "Чашка")
+        infographic.assert_called_once_with(b"hero", "Чашка", marketplace="ozon")
         self.assertEqual(len(messages), 5)
 
     def test_thirty_references_are_downloaded_and_provider_selects_primary_sixteen(self):
@@ -101,7 +107,10 @@ class MarketplacePipelineTests(unittest.TestCase):
         ), patch(
             "neyrobot_prod.marketplace_pipeline.generate_product_image",
             side_effect=(b"one", b"two", b"three"),
-        ) as provider:
+        ) as provider, patch(
+            "neyrobot_prod.marketplace_pipeline.format_marketplace_image",
+            side_effect=lambda content, marketplace: content,
+        ):
             asyncio.run(generate_and_deliver(**self.kwargs))
         self.assertEqual(len(provider.call_args_list[0].args[1]), 30)
 
@@ -113,6 +122,9 @@ class MarketplacePipelineTests(unittest.TestCase):
         ), patch(
             "neyrobot_prod.marketplace_pipeline.generate_product_image",
             side_effect=(b"one", b"two", b"three"),
+        ), patch(
+            "neyrobot_prod.marketplace_pipeline.format_marketplace_image",
+            side_effect=lambda content, marketplace: content,
         ):
             with self.assertRaisesRegex(RuntimeError, "telegram failed"):
                 asyncio.run(generate_and_deliver(**self.kwargs))
