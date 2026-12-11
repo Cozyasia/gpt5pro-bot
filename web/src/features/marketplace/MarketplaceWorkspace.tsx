@@ -7,6 +7,7 @@ type Quote = {
   payload: Record<string, unknown>;
   provider: string;
   credits: number;
+  balance: number | null;
   estimate_token: string;
   idempotencyKey: string;
 };
@@ -223,10 +224,14 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         aspect_ratio: output === 'video' ? '9:16' : undefined,
       };
       const estimate = await apiClient.estimate('marketplace', payload);
+      const availableBalance = await apiClient.getBalance()
+        .then(({ credits }) => credits)
+        .catch(() => null);
       setQuote({
         payload,
         provider: estimate.provider,
         credits: estimate.credits,
+        balance: availableBalance,
         estimate_token: estimate.estimate_token,
         idempotencyKey: 'web-marketplace-' + crypto.randomUUID(),
       });
@@ -309,7 +314,22 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       setHistory((items) => [completed, ...items.filter((item) => item.id !== completed.id)]);
       setNotice('Готово: ' + outputSummary(output) + '. Результат сохранён в истории Marketplace.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Не удалось создать карточку товара.');
+      const message = reason instanceof Error ? reason.message : '';
+      if (message === 'Not enough credits') {
+        const availableBalance = await apiClient.getBalance()
+          .then(({ credits }) => credits)
+          .catch(() => null);
+        setQuote((current) => current ? { ...current, balance: availableBalance } : current);
+        const balanceText = availableBalance === null
+          ? ''
+          : ` Сейчас доступно: ${availableBalance} кредитов, нужно: ${quote.credits}.`;
+        setError(`Недостаточно кредитов в балансе веб-приложения.${balanceText} Генерация не запускалась и кредиты не списаны. Пополните баланс веб-приложения, затем нажмите «Рассчитать стоимость» ещё раз.`);
+      } else if (/Credit estimate is stale|Estimate expired|Estimate does not match request|Invalid or expired estimate token/i.test(message)) {
+        setQuote(null);
+        setError('Расчёт устарел или изменились его параметры. Пересчитайте стоимость перед запуском. Генерация не запускалась.');
+      } else {
+        setError(message || 'Не удалось создать карточку товара.');
+      }
     } finally {
       setBusy(false);
     }
@@ -346,9 +366,9 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       </div>
 
       <div className="marketplace-guideline">
-        Фото товара остаётся полноформатной основой инфографики. Без уменьшения в отдельную рамку, пустой белой колонки и выдуманных характеристик.
+        Инфографика строится на исходном полноформатном фото. Текст наносится прямо на изображение: без уменьшения, подложек, полос, рамок и выдуманных характеристик.
       </div>
-      {error && <div className="alert" role="alert">{error}</div>}
+      {error && !quote && <div className="alert" role="alert">{error}</div>}
       {notice && <div className="medical-notice" role="status">{notice}</div>}
 
       <form className="marketplace-form" onSubmit={(event) => void estimate(event)}>
@@ -449,9 +469,17 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       </form>
 
       {quote && <section className="marketplace-quote" aria-live="polite">
-        <div><div className="marketplace-kicker">Расчёт готов · {marketplaceName(marketplace)}</div><h2>{quote.credits} кредитов</h2><p>Провайдер: {quote.provider}. Результат: {outputSummary(output)}. Запуск после отдельного подтверждения.</p></div>
-        <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy}>
-          {busy ? 'Создаём карточку…' : 'Подтвердить за ' + quote.credits + ' кредитов'}
+        <div>
+          <div className="marketplace-kicker">Расчёт готов · {marketplaceName(marketplace)}</div>
+          <h2>{quote.credits} кредитов</h2>
+          <p>Провайдер: {quote.provider}. Результат: {outputSummary(output)}. Запуск после отдельного подтверждения.</p>
+          {quote.balance !== null && <p className="marketplace-balance">Баланс веб-приложения: <strong>{quote.balance}</strong> кредитов.</p>}
+          {error
+            ? <p className="marketplace-quote-error" role="alert">{error}</p>
+            : quote.balance !== null && quote.balance < quote.credits && <p className="marketplace-quote-error" role="status">Для запуска не хватает {quote.credits - quote.balance} кредитов в веб-приложении. Пополните этот баланс, затем нажмите «Рассчитать стоимость» ещё раз.</p>}
+        </div>
+        <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || (quote.balance !== null && quote.balance < quote.credits)}>
+          {busy ? 'Создаём карточку…' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
         </button>
       </section>}
 
