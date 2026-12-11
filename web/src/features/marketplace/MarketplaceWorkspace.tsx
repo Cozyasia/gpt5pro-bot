@@ -296,15 +296,38 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     }
   };
 
-  const pollTask = async (taskId: string) => {
-    let latest: Task | null = null;
-    for (let attempt = 0; attempt < 180; attempt += 1) {
-      latest = await apiClient.getTask(taskId);
+  const pollTask = async (taskId: string): Promise<Task> => {
+    const startedAt = Date.now();
+    let consecutiveErrors = 0;
+    while (true) {
+      let latest: Task;
+      try {
+        latest = await apiClient.getTask(taskId);
+        consecutiveErrors = 0;
+      } catch (reason) {
+        if (reason instanceof ApiError && reason.status !== 429 && reason.status < 500) throw reason;
+        consecutiveErrors += 1;
+        const elapsed = Date.now() - startedAt;
+        if (consecutiveErrors >= 3) {
+          setNotice(`Не удалось обновить статус задачи ${taskId}; я продолжаю проверку. Не запускайте её повторно.`);
+        }
+        const retryDelay = elapsed < 60_000 ? 2_500 : elapsed < 5 * 60_000 ? 5_000 : 15_000;
+        await new Promise((resolve) => window.setTimeout(resolve, retryDelay));
+        continue;
+      }
+
       setTask(latest);
       if (['completed', 'retryable', 'failed', 'cancelled'].includes(latest.state)) return latest;
-      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+
+      const elapsed = Date.now() - startedAt;
+      if (elapsed >= 15 * 60_000) {
+        setNotice(`Задача ${taskId} выполняется дольше 15 минут. Я продолжаю проверять статус; не запускайте её повторно. Если статус не изменится, отправьте номер задачи в поддержку.`);
+      } else if (elapsed >= 5 * 60_000) {
+        setNotice(`Задача ${taskId} выполняется дольше обычного. Я продолжаю проверять статус; не запускайте её повторно.`);
+      }
+      const delay = elapsed < 60_000 ? 2_500 : elapsed < 5 * 60_000 ? 5_000 : 15_000;
+      await new Promise((resolve) => window.setTimeout(resolve, delay));
     }
-    return latest || { id: taskId, kind: 'marketplace', state: 'queued', result: null };
   };
 
   const loadResult = async (item: Task) => {
@@ -436,10 +459,36 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     if (item.state !== 'completed') {
       setTask(item);
       setError(null);
-      setNotice(['failed', 'retryable'].includes(item.state)
-        ? 'Задача завершилась с ошибкой. Ниже указан её номер и способ передать обращение администратору.'
-        : item.state === 'cancelled' ? 'Задача отменена. Ниже можно проверить её номер и резерв.'
-          : 'Задание ещё обрабатывается.');
+      if (['failed', 'retryable', 'cancelled'].includes(item.state)) {
+        setNotice(item.state === 'cancelled'
+          ? 'Задача отменена. Ниже можно проверить её номер и резерв.'
+          : 'Задача завершилась с ошибкой. Ниже указан её номер и способ передать обращение администратору.');
+        return;
+      }
+
+      setAcceptedTaskId(item.id);
+      setBusy(true);
+      setNotice(`Возобновляю проверку задачи ${item.id}. Не запускайте её повторно.`);
+      try {
+        const latest = await pollTask(item.id);
+        setTask(latest);
+        setHistory((items) => [latest, ...items.filter((entry) => entry.id !== latest.id)]);
+        setAcceptedTaskId(null);
+        setQuote(null);
+        if (latest.state === 'completed') {
+          await loadResult(latest);
+          setNotice('Готово: результат открыт из истории Marketplace.');
+        } else {
+          setNotice(latest.state === 'cancelled'
+            ? 'Задача отменена. Проверьте резерв и историю операций в личном кабинете.'
+            : 'Генерация не завершилась. Ниже указан номер задачи и способ передать обращение администратору.');
+        }
+      } catch (reason) {
+        setApiRequestId(reason instanceof ApiError ? reason.requestId : null);
+        setError(userFacingError(reason, `Не удалось обновить статус задачи ${item.id}. Не запускайте её повторно; откройте историю и попробуйте проверить статус ещё раз.`));
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     setBusy(true);
@@ -454,7 +503,6 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       setBusy(false);
     }
   };
-
   const insufficientCredits = Boolean(quote && (
     (quote.balance !== null && quote.balance < quote.credits)
     || (error && /недостаточно кредитов/i.test(error))
@@ -599,7 +647,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           </div>}
         </div>
         <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || Boolean(acceptedTaskId) || (quote.balance !== null && quote.balance < quote.credits)}>
-          {busy ? 'Запускаем…' : acceptedTaskId ? 'Генерация выполняется' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
+          {acceptedTaskId ? 'Генерация выполняется' : busy ? 'Запускаем…' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
         </button>
       </section>}
 
