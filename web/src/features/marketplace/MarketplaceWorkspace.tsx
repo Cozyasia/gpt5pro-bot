@@ -206,6 +206,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     `Площадка: ${marketplaceName(marketplace)}.`,
     quote ? `Расчёт: ${quote.credits} кредитов; доступно: ${quote.balance === null ? 'не удалось загрузить' : quote.balance}.` : '',
     task ? `Задача: ${task.id} (${task.state}).` : '',
+    error ? `Ошибка: ${error}` : '',
     apiRequestId ? `Код запроса: ${apiRequestId}.` : '',
     `Время: ${new Date().toLocaleString('ru-RU')}.`,
   ].filter(Boolean).join('\n');
@@ -448,7 +449,14 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       <div className="marketplace-guideline">
         Инфографика строится на исходном полноформатном фото. Текст наносится прямо на изображение: без уменьшения, подложек, полос, рамок и выдуманных характеристик.
       </div>
-      {error && !quote && <div className="alert" role="alert">{error}</div>}
+      {error && !quote && <div className="alert" role="alert">
+        <p>{error}</p>
+        {apiRequestId && <p>Код запроса: <code>{apiRequestId}</code></p>}
+        <div className="marketplace-credit-actions">
+          <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>{supportCopied ? 'Обращение скопировано' : 'Скопировать обращение'}</button>
+          <a className="button secondary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
+        </div>
+      </div>}
       {notice && <div className="medical-notice" role="status">{notice}</div>}
 
       <form className="marketplace-form" onSubmit={(event) => void estimate(event)}>
@@ -553,7 +561,9 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           <div className="marketplace-kicker">Расчёт готов · {marketplaceName(marketplace)}</div>
           <h2>{quote.credits} кредитов</h2>
           <p>Провайдер: {quote.provider}. Результат: {outputSummary(output)}. Запуск после отдельного подтверждения.</p>
-          {quote.balance !== null && <p className="marketplace-balance">Баланс веб-приложения: <strong>{quote.balance}</strong> кредитов.</p>}
+          {quote.balance !== null
+            ? <p className="marketplace-balance">Баланс веб-приложения: <strong>{quote.balance}</strong> кредитов.</p>
+            : <p className="marketplace-balance" role="status">Баланс пока не удалось загрузить. При подтверждении сервер проверит его ещё раз; при нехватке кредитов запуск не начнётся.</p>}
           {error
             ? <p className="marketplace-quote-error" role="alert">{error}</p>
             : quote.balance !== null && quote.balance < quote.credits && <p className="marketplace-quote-error" role="status">Не хватает {quote.credits - quote.balance} кредитов. Запуск недоступен, пока на балансе WebApp не появится нужная сумма.</p>}
