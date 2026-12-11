@@ -14,6 +14,11 @@ export type CreditReservation = {
   state: string;
   release_reason: string | null;
 };
+export type BillingPricing = {
+  marketplace_topups_enabled: boolean;
+  bot_username: string;
+  topup_packages: Array<{ credits: number; amount_rub: number; start_parameter: string }>;
+};
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly requestId: string | null) {
@@ -111,6 +116,7 @@ export type ApiClient = {
   getBalance: () => Promise<{ credits: number }>;
   getCreditLedger: () => Promise<CreditLedgerEntry[]>;
   getCreditReservations: () => Promise<CreditReservation[]>;
+  getBillingPricing: () => Promise<BillingPricing>;
   getProjects: () => Promise<Project[]>;
   createProject: (name: string) => Promise<Project>;
   loginWithTelegram: (initData: string) => Promise<Login>;
@@ -175,6 +181,7 @@ export const apiClient: ApiClient = {
   getBalance: () => request<{ credits: number }>(`${API_BASE}/api/v1/billing/balance`),
   getCreditLedger: () => request<CreditLedgerEntry[]>(`${API_BASE}/api/v1/billing/ledger`),
   getCreditReservations: () => request<CreditReservation[]>(`${API_BASE}/api/v1/billing/reservations`),
+  getBillingPricing: () => request<BillingPricing>(`${API_BASE}/api/v1/billing/pricing`),
   getProjects: () => request<Project[]>(`${API_BASE}/api/v1/projects`),
   createProject: (name) => request<Project>(`${API_BASE}/api/v1/projects`, { method: 'POST', body: JSON.stringify({ name }) }),
   getTasks: () => request<Task[]>(`${API_BASE}/api/v1/tasks`),
