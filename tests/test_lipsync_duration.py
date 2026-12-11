@@ -1,6 +1,6 @@
 import ast, os, subprocess, tempfile, unittest
 from pathlib import Path
-from test_seedance_aspect_selection import patched_source, ROOT
+from tests.test_seedance_aspect_selection import patched_source, ROOT
 
 class TestLipSyncDuration(unittest.TestCase):
  @classmethod
