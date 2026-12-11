@@ -4,8 +4,6 @@ from __future__ import annotations
 import io
 import re
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
-
 from .marketplace_profiles import marketplace_profile
 
 
@@ -40,6 +38,8 @@ _PRODUCT_ACCENTS = (
 
 
 def _font(size: int, *, bold: bool = False):
+    from PIL import ImageFont
+
     paths = _BOLD_FONT_PATHS if bold else _FONT_PATHS
     for path in paths:
         try:
@@ -50,6 +50,8 @@ def _font(size: int, *, bold: bool = False):
 
 
 def _serif_font(size: int, *, bold: bool = False):
+    from PIL import ImageFont
+
     paths = (
         ("/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",)
         if bold else _SERIF_FONT_PATHS
@@ -297,6 +299,8 @@ def _wrap_to_width(text: str, font, max_width: int) -> list[str]:
 
 def format_marketplace_image(source_png: bytes, marketplace: str | None) -> bytes:
     """Create the target canvas without cropping or stretching the product."""
+    from PIL import Image, ImageFilter, ImageOps
+
     try:
         with Image.open(io.BytesIO(source_png)) as original:
             source = ImageOps.exif_transpose(original).convert("RGB")
@@ -338,6 +342,8 @@ def build_infographic(
     marketplace: str | None = None,
 ) -> bytes:
     """Build a premium marketplace slide around the original product photo."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageOps
+
     try:
         formatted = format_marketplace_image(source_png, marketplace)
         source = Image.open(io.BytesIO(formatted)).convert("RGBA")
