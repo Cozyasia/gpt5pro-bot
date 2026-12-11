@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sqlite3
 import tempfile
@@ -41,16 +42,34 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
             self.assertFalse(main._configure_marketplace_app(app))
         self.assertNotIn("marketplace_usd_ledger", app.bot_data)
 
-    def test_restart_recovery_uses_injected_ledger(self):
+    def test_restart_recovery_uses_injected_provider_and_artifact_configuration(self):
         ledger = object()
-        app = SimpleNamespace(bot=object(), bot_data={"marketplace_usd_ledger": ledger})
+        provider = {"model": "seedance-2-5"}
+        app = SimpleNamespace(
+            bot=object(),
+            bot_data={
+                "marketplace_usd_ledger": ledger,
+                "marketplace_video_provider": provider,
+                "marketplace_artifact_dir": "/tmp/marketplace-jobs",
+            },
+        )
         with patch(
             "neyrobot_prod.marketplace_pipeline.recover_deliveries",
             new_callable=AsyncMock,
             return_value=2,
-        ) as recover:
-            self.assertEqual(asyncio.run(main._recover_marketplace_after_restart(app)), 2)
-        recover.assert_awaited_once_with(bot=app.bot, ledger=ledger)
+        ) as recover_images, patch(
+            "neyrobot_prod.marketplace_video_pipeline.recover_video_deliveries",
+            new_callable=AsyncMock,
+            return_value=3,
+        ) as recover_videos:
+            self.assertEqual(asyncio.run(main._recover_marketplace_after_restart(app)), 5)
+        recover_images.assert_awaited_once_with(bot=app.bot, ledger=ledger)
+        recover_videos.assert_awaited_once_with(
+            bot=app.bot,
+            ledger=ledger,
+            provider_config=provider,
+            artifact_dir="/tmp/marketplace-jobs",
+        )
 
     def test_generic_stale_cleanup_does_not_release_durable_marketplace_jobs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -96,15 +115,22 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
             bot=SimpleNamespace(get_file=AsyncMock(return_value=tg_file)),
         )
         update = SimpleNamespace(effective_message=message, message=message)
+        answers = (
+            "Фарфоровая чашка",
+            "Объём 300 мл, фарфор",
+            "Подходит для посудомоечной машины",
+            "Светлый фон; не менять форму и рисунок",
+        )
         with patch.object(
-            main, "_stt_transcribe_bytes", new=AsyncMock(return_value="Фарфоровая чашка 300 мл")
+            main, "_stt_transcribe_bytes", new=AsyncMock(side_effect=answers)
         ):
-            with self.assertRaises(ApplicationHandlerStop):
-                asyncio.run(main._marketplace_voice_priority(update, context))
+            for _ in answers:
+                with self.assertRaises(ApplicationHandlerStop):
+                    asyncio.run(main._marketplace_voice_priority(update, context))
         self.assertEqual(load(user_data).stage, Stage.REVIEW)
-        self.assertIn("Фарфоровая чашка 300 мл", message.reply_text.await_args.args[0])
+        self.assertIn("Фарфоровая чашка", message.reply_text.await_args.args[0])
+
 
 
 if __name__ == "__main__":
     unittest.main()
-import asyncio

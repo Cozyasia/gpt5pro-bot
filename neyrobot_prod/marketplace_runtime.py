@@ -11,6 +11,7 @@ from openai import OpenAI
 
 from .marketplace_pricing import build_marketplace_quote_service
 from .marketplace_usd_ledger import SQLiteUSDWalletLedger
+from .marketplace_flags import marketplace_video_generation_enabled
 
 
 _LEDGER_METHODS = (
@@ -26,11 +27,23 @@ _LEDGER_METHODS = (
 )
 
 
+def _marketplace_seedance_model(requested: str | None = None) -> str:
+    configured = (os.getenv("SEEDANCE_MODEL") or "").strip()
+    if configured:
+        return configured
+    requested = str(requested or "").strip()
+    if not requested or requested == "seedance-2-5-260628":
+        return "seedance-2-5"
+    return requested
+
+
 def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
     """Inject verified dependencies; never enable billing implicitly."""
     bot_data.pop("marketplace_usd_ledger", None)
     bot_data.pop("marketplace_quote_service", None)
     bot_data.pop("marketplace_image_client", None)
+    bot_data.pop("marketplace_video_provider", None)
+    bot_data["marketplace_video_enabled"] = False
 
     if os.getenv("MARKETPLACE_PAID_GENERATION_ENABLED") != "1":
         return False
@@ -57,6 +70,33 @@ def configure_marketplace_runtime(bot_data, *, ledger=None, quote_service=None):
     bot_data["marketplace_artifact_dir"] = (
         os.getenv("MARKETPLACE_ARTIFACT_DIR") or "/data/marketplace_jobs"
     ).strip()
+    seedance_enabled = os.getenv("SEEDANCE_ENABLED", "1").strip().lower() not in {
+        "0", "false", "no", "off"
+    }
+    # Keep provider credentials available to restart recovery even while new
+    # video jobs are disabled. The separate runtime flag controls only UI and
+    # new paid submissions.
+    if seedance_enabled:
+        comet_key = (os.getenv("COMET_API_KEY") or "").strip()
+        if comet_key:
+            fallbacks = [
+                item.strip()
+                for item in (os.getenv("SEEDANCE_MODEL_FALLBACKS") or "").split(",")
+                if item.strip()
+            ]
+            model = _marketplace_seedance_model()
+            if model and model not in fallbacks:
+                fallbacks.insert(0, model)
+            bot_data["marketplace_video_provider"] = {
+                "api_key": comet_key,
+                "base_url": (os.getenv("COMET_BASE_URL") or "https://api.cometapi.com").strip(),
+                "model": model,
+                "model_fallbacks": fallbacks,
+                "create_path": (os.getenv("SEEDANCE_CREATE_PATH") or "/v1/videos").strip(),
+            }
+            bot_data["marketplace_video_enabled"] = (
+                marketplace_video_generation_enabled()
+            )
     return True
 
 
@@ -66,6 +106,8 @@ def initialize_marketplace_runtime(
     db_path: str,
     retail_usd,
     usd_to_credits,
+    video_provider_cost_usd=None,
+    video_model: str = "seedance-2-5",
 ):
     """Build and inject production dependencies using host pricing functions."""
     # Draft persistence is independent from paid generation and keeps the wizard
@@ -75,6 +117,7 @@ def initialize_marketplace_runtime(
         return configure_marketplace_runtime(bot_data)
     model = (os.getenv("MARKETPLACE_IMAGE_MODEL") or "gpt-image-2").strip()
     quality = (os.getenv("MARKETPLACE_IMAGE_QUALITY") or "medium").strip()
+    video_model = _marketplace_seedance_model(video_model)
     try:
         unit_cost = float(
             os.getenv("MARKETPLACE_PROVIDER_COST_PER_IMAGE_USD") or "0.35"
@@ -84,12 +127,21 @@ def initialize_marketplace_runtime(
 
     ledger = SQLiteUSDWalletLedger(db_path)
     ledger.initialize()
+    video_ready = (
+        marketplace_video_generation_enabled()
+    )
     quote_service = build_marketplace_quote_service(
         retail_usd=retail_usd,
         usd_to_credits=usd_to_credits,
         provider_cost_per_image_usd=unit_cost,
         model=model,
         quality=quality,
+        video_provider_cost_usd=(
+            video_provider_cost_usd
+            if video_ready
+            else None
+        ),
+        video_model=video_model,
     )
     return configure_marketplace_runtime(
         bot_data,

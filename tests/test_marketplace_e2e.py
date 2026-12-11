@@ -44,7 +44,10 @@ class MarketplaceEndToEndTests(unittest.TestCase):
             ), patch(
                 "neyrobot_prod.marketplace_pipeline.generate_product_image",
                 side_effect=(b"main", b"angle", b"detail"),
-            ) as provider:
+            ) as provider, patch(
+                "neyrobot_prod.marketplace_pipeline.format_marketplace_image",
+                side_effect=lambda content, marketplace: content,
+            ):
                 result = asyncio.run(generate_and_deliver(
                     project=project,
                     bot=bot,

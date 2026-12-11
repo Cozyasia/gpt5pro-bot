@@ -128,14 +128,21 @@ class SQLiteUSDWalletLedger:
         self, *, user_id: int, amount: int, idempotency_key: str,
         provider_cost_usd: float = 0.0, credits: float | None = None,
         expected_outputs: int = 1, metadata: dict[str, Any] | None = None,
+        billing_exempt: bool = False,
     ) -> Reservation | None:
         self._validate_amount(amount)
+        if not isinstance(billing_exempt, bool):
+            raise ValueError("Billing exemption flag must be boolean")
         if not idempotency_key:
             raise ValueError("Idempotency key required")
         if not isinstance(expected_outputs, int) or expected_outputs <= 0:
             raise ValueError("Expected output count must be a positive integer")
         retail_usd = amount / 100.0
         job_metadata = dict(metadata or {})
+        job_metadata["billing_exempt"] = billing_exempt
+        job_metadata["quoted_retail_usd"] = retail_usd
+        charged_usd = 0.0 if billing_exempt else retail_usd
+        charged_credits = 0.0 if billing_exempt else float(amount if credits is None else credits)
         engine = str(job_metadata.get("model") or "gpt-image-2")
         con = self._connect()
         try:
@@ -160,7 +167,7 @@ class SQLiteUSDWalletLedger:
                 "WHERE user_id=? AND status='reserved'", (int(user_id),),
             ).fetchone()
             reserved = float((reserved_row or (0.0,))[0] or 0.0)
-            if balance - reserved + 1e-9 < retail_usd:
+            if not billing_exempt and balance - reserved + 1e-9 < retail_usd:
                 con.rollback()
                 return None
 
@@ -173,8 +180,8 @@ class SQLiteUSDWalletLedger:
                     credits,status,metadata_json,created_ts,updated_ts
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (tx_id, int(user_id), "marketplace_cards", engine,
-                 float(provider_cost_usd), retail_usd,
-                 float(amount if credits is None else credits), "reserved",
+                 float(provider_cost_usd), charged_usd,
+                 charged_credits, "reserved",
                  metadata_json, now, now),
             )
             con.execute(
@@ -223,7 +230,7 @@ class SQLiteUSDWalletLedger:
                 "SELECT status,expected_outputs FROM marketplace_jobs WHERE idempotency_key=?",
                 (reservation.key,),
             ).fetchone()
-            if not row or row[0] not in {"provider_started", "ready", "delivery_unknown"}:
+            if not row or row[0] not in {"reserved", "provider_started", "ready", "delivery_unknown"}:
                 return False
             if index >= int(row[1]):
                 raise ValueError("Output index exceeds the quoted output count")
@@ -241,7 +248,10 @@ class SQLiteUSDWalletLedger:
                 "SELECT COUNT(*) FROM marketplace_outputs WHERE idempotency_key=?",
                 (reservation.key,),
             ).fetchone()[0])
-            if count >= int(row[1]):
+            # A placeholder artifact (such as a video recovery manifest) can
+            # be recorded while funds are reserved, before the provider call.
+            # Do not mark the job ready until the provider has actually started.
+            if count >= int(row[1]) and row[0] != "reserved":
                 con.execute(
                     "UPDATE marketplace_jobs SET status='ready',error_text=NULL,updated_ts=? "
                     "WHERE idempotency_key=?", (now, reservation.key),
@@ -257,7 +267,7 @@ class SQLiteUSDWalletLedger:
                 "SELECT status,tx_id FROM marketplace_jobs WHERE idempotency_key=?",
                 (reservation.key,),
             ).fetchone()
-            if not row or row[0] not in {"provider_started", "ready"}:
+            if not row or row[0] not in {"provider_started", "ready", "delivery_unknown"}:
                 con.rollback()
                 return False
             now = int(time.time())
@@ -290,6 +300,38 @@ class SQLiteUSDWalletLedger:
                 (telegram_file_id, int(time.time()), reservation.key, int(index)),
             )
             return changed.rowcount == 1
+
+    async def can_retry_known_pre_generation_failure(
+        self, *, user_id: int, idempotency_key: str
+    ) -> bool:
+        """Allow retry only for a rejected request that produced no output."""
+        with self._connect() as con:
+            row = con.execute(
+                "SELECT status,error_text,user_id FROM marketplace_jobs "
+                "WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            if (
+                not row
+                or row[0] != "failed"
+                or int(row[2]) != int(user_id)
+            ):
+                return False
+            error = str(row[1] or "")
+            known_failure = (
+                error.startswith("Expected entry at `image` to be bytes")
+                or (
+                    "Error code: 400" in error
+                    and "Unknown parameter: 'response_format'" in error
+                )
+            )
+            if not known_failure:
+                return False
+            outputs = con.execute(
+                "SELECT COUNT(*) FROM marketplace_outputs WHERE idempotency_key=?",
+                (idempotency_key,),
+            ).fetchone()
+            return int((outputs or (0,))[0]) == 0
 
     async def mark_delivery_unknown(self, reservation: Reservation, *, error: str) -> bool:
         with self._connect() as con:
@@ -411,10 +453,12 @@ class SQLiteUSDWalletLedger:
         with self._connect() as con:
             rows = con.execute(
                 "SELECT idempotency_key,user_id,amount_cents,tx_id,status,metadata_json "
-                "FROM marketplace_jobs WHERE status IN ('ready','delivery_unknown') "
+                "FROM marketplace_jobs WHERE status IN ('reserved','provider_started','ready','delivery_unknown') "
                 "ORDER BY created_ts"
             ).fetchall()
             jobs = [self._load_job(con, row) for row in rows]
-        return [job for job in jobs if job.outputs and all(
-            Path(output.path).is_file() for output in job.outputs
-        )]
+        return [
+            job for job in jobs
+            if job.metadata.get("media_type") == "video"
+            or (job.outputs and all(Path(output.path).is_file() for output in job.outputs))
+        ]
