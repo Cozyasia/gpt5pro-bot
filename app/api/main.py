@@ -21,7 +21,7 @@ from app.services.telegram_oidc import (
     exchange_telegram_oidc_code,
     verify_telegram_oidc_id_token,
 )
-from app.api.routes import billing, catalog, chat, generations, medical, projects, scenarios, selfie
+from app.api.routes import billing, catalog, chat, generations, marketplace, medical, projects, scenarios, selfie
 from app.providers.images import ImageProvider
 from app.providers.comet import (
     CometImageProvider,
@@ -32,6 +32,7 @@ from app.providers.comet import (
     CometVideoProvider,
 )
 from app.providers.selfie import SelfieProvider
+from app.providers.marketplace import MarketplaceProvider
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
 from app.services.comet_catalog import CometCatalog
@@ -302,6 +303,7 @@ def create_app(
     app.include_router(medical.router)
     app.include_router(selfie.router)
     app.include_router(generations.router)
+    app.include_router(marketplace.router)
     app.include_router(billing.router)
 
     return app
@@ -340,6 +342,13 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         credits=settings.comet_web_video_credits,
         enabled=settings.comet_video_enabled,
     )
+    marketplace_provider = MarketplaceProvider(
+        comet_image_provider.client,
+        model_allowlist=settings.comet_web_image_models,
+        edit_model_allowlist=settings.comet_web_image_edit_models,
+        credits=settings.comet_web_image_credits,
+        data_dir=settings.data_dir,
+    )
     if not api_key:
         return {
             "text": TextProvider(_UnavailableTextClient()),
@@ -349,6 +358,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             "comet_text": comet_text_provider,
             "comet_image": comet_image_provider,
             "comet_video": comet_video_provider,
+            "marketplace": marketplace_provider,
         }
     from openai import OpenAI
     from app.providers.openai import OpenAIImageClient, OpenAITextClient, OpenAIVisionClient
@@ -362,4 +372,5 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "comet_text": comet_text_provider,
         "comet_image": comet_image_provider,
         "comet_video": comet_video_provider,
+        "marketplace": marketplace_provider,
     }
