@@ -8,7 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
-from tests.test_seedance_aspect_selection import patched_source, ROOT
+from test_seedance_aspect_selection import patched_source, ROOT
 
 class TestVideoProvider(unittest.IsolatedAsyncioTestCase):
  async def test_video_uses_kling_even_when_heygen_is_configured(self):
