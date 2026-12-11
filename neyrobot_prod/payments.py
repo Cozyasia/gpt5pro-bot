@@ -10,6 +10,7 @@ import json
 import os
 import time
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
@@ -205,6 +206,20 @@ async def _edit(context: Any, chat_id: int, message_id: int, text: str) -> None:
 MARKETPLACE_TOPUP_PACKAGES_RUB = {1000: 990, 3000: 2790, 7000: 6290}
 
 
+@contextmanager
+def _marketplace_db_connection(db_path: str):
+    con = connect(db_path)
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        with contextlib.suppress(Exception):
+            con.rollback()
+        raise
+    finally:
+        con.close()
+
+
 def register_marketplace_topup(
     db_path: str,
     *,
@@ -252,7 +267,7 @@ def register_marketplace_topup(
 
 def set_marketplace_topup_message(db_path: str, payment_id: str, message_id: int) -> None:
     init_schema(db_path)
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         con.execute(
             "UPDATE marketplace_topup_outbox SET message_id=?,updated_ts=? WHERE payment_id=?",
             (int(message_id), int(time.time()), _clean_text(payment_id, 160)),
@@ -261,7 +276,7 @@ def set_marketplace_topup_message(db_path: str, payment_id: str, message_id: int
 
 def _marketplace_topup_row(db_path: str, payment_id: str) -> dict[str, Any] | None:
     init_schema(db_path)
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         row = con.execute(
             """SELECT payment_id,user_id,chat_id,message_id,credits,amount_rub,status,attempts
                FROM marketplace_topup_outbox WHERE payment_id=?""",
@@ -279,7 +294,7 @@ def _marketplace_topup_row(db_path: str, payment_id: str) -> dict[str, Any] | No
 def _mark_marketplace_topup_paid(db_path: str, payment_id: str) -> None:
     now_ts = int(time.time())
     init_schema(db_path)
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         con.execute(
             """UPDATE marketplace_topup_outbox
                SET status=CASE WHEN status='delivered' THEN status ELSE 'paid_pending_delivery' END,
@@ -291,7 +306,7 @@ def _mark_marketplace_topup_paid(db_path: str, payment_id: str) -> None:
 
 def _mark_marketplace_topup_failed(db_path: str, payment_id: str, reason: str) -> None:
     init_schema(db_path)
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         con.execute(
             """UPDATE marketplace_topup_outbox SET status='failed',last_error=?,updated_ts=?
                WHERE payment_id=? AND status='awaiting_payment'""",
@@ -301,7 +316,7 @@ def _mark_marketplace_topup_failed(db_path: str, payment_id: str, reason: str) -
 
 def _touch_marketplace_topup(db_path: str, payment_id: str) -> None:
     init_schema(db_path)
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         con.execute(
             "UPDATE marketplace_topup_outbox SET updated_ts=? WHERE payment_id=? AND status!='delivered'",
             (int(time.time()), _clean_text(payment_id, 160)),
@@ -339,7 +354,7 @@ async def _deliver_marketplace_topup(mod: Any, application: Any, payment_id: str
     secret = (os.environ.get("BILLING_BRIDGE_SECRET") or "").strip()
     if not bridge_url.startswith("https://") or len(secret) < 32:
         error = "Marketplace billing bridge is not configured"
-        with connect(db_path) as con:
+        with _marketplace_db_connection(db_path) as con:
             con.execute(
                 "UPDATE marketplace_topup_outbox SET attempts=attempts+1,last_error=?,updated_ts=? WHERE payment_id=?",
                 (error, int(time.time()), payment_id),
@@ -374,7 +389,7 @@ async def _deliver_marketplace_topup(mod: Any, application: Any, payment_id: str
             result = response.json()
             if result.get("ok") is True and isinstance(result.get("balance"), int):
                 now_ts = int(time.time())
-                with connect(db_path) as con:
+                with _marketplace_db_connection(db_path) as con:
                     con.execute(
                         """UPDATE marketplace_topup_outbox SET status='delivered',attempts=attempts+1,
                            last_error=NULL,delivered_ts=?,updated_ts=? WHERE payment_id=?""",
@@ -392,7 +407,7 @@ async def _deliver_marketplace_topup(mod: Any, application: Any, payment_id: str
             detail = "Marketplace billing bridge rejected the signature"
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         con.execute(
             """UPDATE marketplace_topup_outbox SET attempts=attempts+1,last_error=?,updated_ts=?
                WHERE payment_id=? AND status!='delivered'""",
@@ -431,8 +446,8 @@ async def poll_yoo_marketplace_topup(
                     paid = 0.0
                 expected = MARKETPLACE_TOPUP_PACKAGES_RUB.get(int(credits))
                 if (
-                    int((payment or {}).get("metadata", {}).get("user_id") or 0) != int(user_id)
-                    or int((payment or {}).get("metadata", {}).get("credits") or 0) != int(credits)
+                    int(((payment or {}).get("metadata") or {}).get("user_id") or 0) != int(user_id)
+                    or int(((payment or {}).get("metadata") or {}).get("credits") or 0) != int(credits)
                     or expected != int(amount_rub)
                     or str(amount.get("currency") or "").upper() != "RUB"
                     or abs(paid - float(amount_rub)) > 0.001
@@ -476,7 +491,7 @@ async def marketplace_topup_recovery_tick(context: Any) -> None:
     db_path = str(getattr(mod, "DB_PATH", "") or "")
     init_schema(db_path)
     now_ts = int(time.time())
-    with connect(db_path) as con:
+    with _marketplace_db_connection(db_path) as con:
         rows = con.execute(
             """SELECT payment_id,user_id,chat_id,message_id,credits,amount_rub,status,attempts
                FROM marketplace_topup_outbox
