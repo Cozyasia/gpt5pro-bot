@@ -14860,9 +14860,9 @@ async def _handle_payment_start_payload(update: Update, context: ContextTypes.DE
         return False
 
     if payload in marketplace_pack_map:
-        bridge_url = (os.environ.get("BILLING_BRIDGE_URL") or "").strip()
-        bridge_secret = (os.environ.get("BILLING_BRIDGE_SECRET") or "").strip()
-        secure_payments = (os.environ.get("NEYRONIX_SECURE_PAYMENTS_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
+        from neyrobot_prod.payments import marketplace_billing_bridge_config, secure_payments_enabled
+        bridge_url, bridge_secret = marketplace_billing_bridge_config()
+        secure_payments = secure_payments_enabled()
         if not secure_payments or not bridge_url.startswith("https://") or len(bridge_secret) < 32 or not callable(globals().get("_poll_yoo_marketplace_topup")):
             await update.effective_message.reply_text(
                 "Пополнение баланса WebApp временно не настроено. Счёт не создан и деньги не списаны. Напишите в поддержку NEYRONIX."
@@ -22384,7 +22384,8 @@ async def _post_init_bot_profile(app):
             log.warning("Marketplace restart recovery was not scheduled: %s", e)
 
 
-    secure_payments = (os.environ.get("NEYRONIX_SECURE_PAYMENTS_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
+    from neyrobot_prod.payments import secure_payments_enabled
+    secure_payments = secure_payments_enabled()
     if secure_payments and getattr(app, "job_queue", None) is not None:
         try:
             import sys
@@ -22507,9 +22508,10 @@ def build_application() -> "Application":
 
     _payment_precheckout_handler = on_precheckout
     _payment_successful_handler = on_successful_payment
-    # Secure billing is opt-in until staging reconciliation is complete.
-    # Never silently fall back to legacy handlers when explicitly enabled.
-    if (os.environ.get("NEYRONIX_SECURE_PAYMENTS_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on"):
+    # Staging uses the durable secure billing handlers by default; production
+    # remains opt-in through NEYRONIX_SECURE_PAYMENTS_ENABLED.
+    from neyrobot_prod.payments import secure_payments_enabled
+    if secure_payments_enabled():
         import sys
         from neyrobot_prod.payments import patch_runtime, precheckout_handler
         _payment_module = sys.modules[__name__]
