@@ -2,7 +2,7 @@ name: Production CI
 
 on:
   push:
-    branches: [main, "prod/**", work/margin-guard-20261129]
+    branches: [main, "prod/**", work/margin-guard-20261129, "work/marketplace-product-video-20261207", "work/neyronix-web-mvp-20261203"]
   pull_request:
     branches: [main]
 
