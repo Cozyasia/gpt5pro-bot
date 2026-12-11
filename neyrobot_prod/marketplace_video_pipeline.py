@@ -30,6 +30,14 @@ from .marketplace_usd_ledger import Reservation
 
 log = logging.getLogger(__name__)
 
+HEYGEN_TTS_BASE_URL = "https://api.heygen.com"
+HEYGEN_REX_VOICE_ID = "baae7852b7824c8aaec62fc1c4e3064b"
+HEYGEN_TTS_MODELS = {
+    "heygen-voice-1-turbo-free",
+    "heygen-voice-1-turbo",
+    "heygen-voice-1",
+}
+
 
 def _billing_notice(metadata: dict) -> str:
     if bool((metadata or {}).get("billing_exempt")):
@@ -46,6 +54,10 @@ class VideoGenerationUncertainError(RuntimeError):
 
 class VideoGenerationFailedError(RuntimeError):
     """The provider definitively failed before delivering an output."""
+
+
+class HeyGenVoiceoverError(RuntimeError):
+    """A safe, user-facing HeyGen TTS error without response bodies or secrets."""
 
 
 def _job_directory(artifact_dir: str, job_id: str) -> Path:
@@ -79,23 +91,27 @@ def _write_video_atomic(directory: Path, content: bytes) -> Path:
 
 
 def _russian_voiceover_config() -> dict:
-    api_key = (
-        os.getenv("OPENAI_TTS_KEY", "").strip()
-        or os.getenv("OPENAI_API_KEY", "").strip()
-    )
-    if not api_key or api_key.startswith("sk-or-"):
+    api_key = os.getenv("HEYGEN_API_KEY", "").strip()
+    if not api_key:
         raise ValueError(
-            "Русская озвучка не настроена: нужен OPENAI_TTS_KEY или совместимый OPENAI_API_KEY. "
+            "Русская озвучка через HeyGen не настроена: HEYGEN_API_KEY не задан. "
             "Seedance не запускался."
         )
+    model = (
+        os.getenv("HEYGEN_MARKETPLACE_TTS_MODEL", "").strip()
+        or "heygen-voice-1-turbo-free"
+    )
+    if model not in HEYGEN_TTS_MODELS:
+        raise ValueError("Указана неизвестная модель HeyGen для озвучки.")
     return {
         "api_key": api_key,
-        "base_url": (
-            os.getenv("OPENAI_TTS_BASE_URL", "").strip()
-            or "https://api.openai.com/v1"
-        ).rstrip("/"),
-        "model": os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip(),
-        "voice": "nova",
+        "base_url": HEYGEN_TTS_BASE_URL,
+        "model": model,
+        "voice_id": (
+            os.getenv("HEYGEN_MARKETPLACE_VOICE_ID", "").strip()
+            or HEYGEN_REX_VOICE_ID
+        ),
+        "language": "ru",
     }
 
 
@@ -119,37 +135,77 @@ def _write_bytes_atomic(path: Path, content: bytes) -> None:
 async def _create_russian_voiceover(text: str, config: dict) -> bytes:
     import httpx
 
+    text = str(text or "").strip()
+    if not text or len(text) > 10_000:
+        raise ValueError("Текст русской озвучки пустой или слишком длинный для HeyGen.")
     model = str(config["model"])
     payload = {
         "model": model,
-        "voice": str(config["voice"]),
-        "input": text,
-        "response_format": "mp3",
+        "voice_id": str(config["voice_id"]),
+        "text": text,
+        "language": str(config.get("language") or "ru"),
+        "expressiveness_boost": 0.8,
+        "output_format": {
+            "encoding": "mp3",
+            "sample_rate_hertz": 44_100,
+            "bitrate_bps": 128_000,
+        },
     }
-    if model == "gpt-4o-mini-tts":
-        payload["instructions"] = (
-            "Speak the supplied text exactly as written in natural standard Russian (ru-RU), "
-            "with a warm, clear female advertising voice and a measured pace. "
-            "Do not translate, rewrite, omit words, or switch to Ukrainian or any other language. "
-            "Pronounce brand names naturally within the Russian sentence."
-        )
     timeout = httpx.Timeout(connect=20.0, read=180.0, write=30.0, pool=20.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            f"{str(config['base_url']).rstrip('/')}/audio/speech",
-            headers={
-                "Authorization": f"Bearer {config['api_key']}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
+        try:
+            response = await client.post(
+                f"{str(config['base_url']).rstrip('/')}/v3/models/audio/tts/stream",
+                headers={
+                    "X-Api-Key": str(config["api_key"]),
+                    "Content-Type": "application/json",
+                    "Accept": "audio/mpeg",
+                },
+                json=payload,
+            )
+        except httpx.RequestError as exc:
+            raise HeyGenVoiceoverError(
+                "Не удалось получить ответ от HeyGen. Озвучка не подтверждена; "
+                "проверьте задания и баланс HeyGen перед повтором."
+            ) from exc
     if response.status_code >= 400:
-        raise RuntimeError(
-            f"Сервис русской озвучки вернул HTTP {response.status_code}."
+        code = ""
+        param = ""
+        try:
+            body = response.json()
+            error = body.get("error", body) if isinstance(body, dict) else {}
+            if isinstance(error, dict):
+                code = str(error.get("code") or "").strip()
+                param = str(error.get("param") or "").strip()
+        except ValueError:
+            pass
+        if response.status_code == 402 and code == "insufficient_credit" and model.endswith("-free"):
+            raise HeyGenVoiceoverError(
+                "У HeyGen закончились бесплатные генерации Rex. Платная озвучка не включена; "
+                "Seedance не запускался."
+            )
+        if response.status_code in {401, 403}:
+            raise HeyGenVoiceoverError(
+                "HeyGen не принял ключ или у ключа нет разрешения voices:write. "
+                "Seedance не запускался."
+            )
+        if response.status_code == 400 and param == "voice_id":
+            raise HeyGenVoiceoverError(
+                "HeyGen не нашёл активный голос Rex по его ID. Проверьте ID голоса Rex в HeyGen. "
+                "Seedance не запускался."
+            )
+        if response.status_code == 402:
+            raise HeyGenVoiceoverError(
+                "В HeyGen нет доступных API-кредитов для озвучки. Seedance не запускался."
+            )
+        suffix = f" ({code})" if code else ""
+        raise HeyGenVoiceoverError(
+            f"HeyGen не создал озвучку: HTTP {response.status_code}{suffix}. "
+            "Seedance не запускался."
         )
     audio = bytes(response.content or b"")
     if not audio or len(audio) > 8 * 1024 * 1024:
-        raise RuntimeError("Сервис русской озвучки вернул пустой или слишком большой файл.")
+        raise HeyGenVoiceoverError("HeyGen вернул пустой или слишком большой файл озвучки.")
     return audio
 
 
@@ -235,7 +291,7 @@ def _mux_russian_voiceover_sync(video_bytes: bytes, audio_bytes: bytes) -> bytes
 
 def _video_caption(duration_seconds: int, *, recovered: bool = False) -> str:
     prefix = "Восстановленная AI-реклама товара" if recovered else "AI-реклама товара"
-    return f"{prefix} · Seedance · русская AI-озвучка · {duration_seconds} сек · 9:16"
+    return f"{prefix} · Seedance · HeyGen Rex · {duration_seconds} сек · 9:16"
 
 
 def _provider_config(provider_config: dict) -> dict:
@@ -405,6 +461,10 @@ async def generate_video_and_deliver(
         "create_path": config["create_path"],
         "task_id": None,
         "voiceover_text": request.video_script.strip(),
+        "voiceover_provider": "heygen",
+        "voiceover_model": voiceover_config["model"],
+        "voiceover_voice_id": voiceover_config["voice_id"],
+        "voiceover_language": voiceover_config["language"],
         "status": "submitting",
     }
     key = f"marketplace:{int(user_id)}:{job_id}"
@@ -528,10 +588,15 @@ async def generate_video_and_deliver(
             credit_ledger, reservation,
             "Russian marketplace voice-over failed before Seedance create",
         )
+        detail = (
+            " Причина: " + str(exc)
+            if isinstance(exc, (HeyGenVoiceoverError, ValueError))
+            else ""
+        )
         if released:
             raise VideoGenerationFailedError(
                 "Не удалось подготовить русскую озвучку; Seedance не запускался, "
-                "резерв отменён."
+                "резерв отменён." + detail
             ) from exc
         raise VideoGenerationUncertainError(
             "Не удалось подтвердить отмену резерва до запуска Seedance."
