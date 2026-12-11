@@ -164,7 +164,7 @@ function TaskHistoryItem({ task }: { task: Task }) {
       {task.state === 'completed' && task.result == null && <TaskResult task={task} />}
       {ACTIVE_TASK_STATES.has(task.state) && <p className="task-history-note">Кредиты зарезервированы на время генерации. Если задача завершится с ошибкой, они автоматически вернутся.</p>}
       {task.state === 'retryable' && <p className="task-history-note">Кредиты возвращены. Запустите новую задачу из каталога моделей.</p>}
-      {task.error && <p className="task-history-error">{task.error}</p>}
+      {task.error && <p className="task-history-error">Задача завершилась с ошибкой. Код задачи: <code>{task.id}</code>. Проверьте баланс и возврат резерва в <a href="/app?section=billing">личном кабинете</a>.</p>}
     </article>
   );
 }
