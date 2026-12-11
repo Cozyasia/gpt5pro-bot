@@ -780,6 +780,9 @@ def patch_runtime(mod: Any) -> bool:
     async def yoo_credit(context: Any, chat_id: int, message_id: int, user_id: int, payment_id: str, credits: int, amount_rub: int):
         return await poll_yoo_credit(mod, context, chat_id, message_id, user_id, payment_id, credits, amount_rub)
 
+    async def yoo_marketplace(context: Any, chat_id: int, message_id: int, user_id: int, payment_id: str, credits: int, amount_rub: int):
+        return await poll_yoo_marketplace_topup(mod, context, chat_id, message_id, user_id, payment_id, credits, amount_rub)
+
     async def crypto_wallet(context: Any, chat_id: int, message_id: int, user_id: int, invoice_id: str, usd_amount: float):
         return await poll_crypto_wallet(mod, context, chat_id, message_id, user_id, invoice_id, usd_amount)
 
@@ -798,11 +801,13 @@ def patch_runtime(mod: Any) -> bool:
 
     yoo_sub._prod_v119_payment = True  # type: ignore[attr-defined]
     yoo_credit._prod_v119_payment = True  # type: ignore[attr-defined]
+    yoo_marketplace._prod_v119_payment = True  # type: ignore[attr-defined]
     crypto_wallet._prod_v119_payment = True  # type: ignore[attr-defined]
     crypto_sub._prod_v119_payment = True  # type: ignore[attr-defined]
     successful._prod_v119_payment = True  # type: ignore[attr-defined]
     mod._poll_yoo_subscription_payment = yoo_sub
     mod._poll_yoo_credit_payment = yoo_credit
+    mod._poll_yoo_marketplace_topup = yoo_marketplace
     mod._poll_crypto_invoice = crypto_wallet
     mod._poll_crypto_sub_invoice = crypto_sub
     mod.on_successful_payment = successful
@@ -815,5 +820,9 @@ __all__ = [
     "process_once",
     "successful_payment_handler",
     "precheckout_handler",
+    "register_marketplace_topup",
+    "set_marketplace_topup_message",
+    "marketplace_topup_recovery_tick",
+    "poll_yoo_marketplace_topup",
     "patch_runtime",
 ]
