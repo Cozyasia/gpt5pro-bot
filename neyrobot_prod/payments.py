@@ -445,9 +445,12 @@ async def poll_yoo_marketplace_topup(
                 except (TypeError, ValueError):
                     paid = 0.0
                 expected = MARKETPLACE_TOPUP_PACKAGES_RUB.get(int(credits))
+                metadata = (payment or {}).get("metadata") or {}
                 if (
-                    int(((payment or {}).get("metadata") or {}).get("user_id") or 0) != int(user_id)
-                    or int(((payment or {}).get("metadata") or {}).get("credits") or 0) != int(credits)
+                    str(metadata.get("kind") or "") != "marketplace_credit_topup"
+                    or int(metadata.get("user_id") or 0) != int(user_id)
+                    or int(metadata.get("credits") or 0) != int(credits)
+                    or int(metadata.get("amount_rub") or 0) != int(amount_rub)
                     or expected != int(amount_rub)
                     or str(amount.get("currency") or "").upper() != "RUB"
                     or abs(paid - float(amount_rub)) > 0.001
@@ -522,8 +525,10 @@ async def marketplace_topup_recovery_tick(context: Any) -> None:
                 except (TypeError, ValueError):
                     paid = 0.0
                 if (
-                    int(metadata.get("user_id") or 0) != row["user_id"]
+                    str(metadata.get("kind") or "") != "marketplace_credit_topup"
+                    or int(metadata.get("user_id") or 0) != row["user_id"]
                     or int(metadata.get("credits") or 0) != row["credits"]
+                    or int(metadata.get("amount_rub") or 0) != row["amount_rub"]
                     or MARKETPLACE_TOPUP_PACKAGES_RUB.get(row["credits"]) != row["amount_rub"]
                     or str(amount.get("currency") or "").upper() != "RUB"
                     or abs(paid - float(row["amount_rub"])) > 0.001
