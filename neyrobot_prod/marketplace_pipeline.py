@@ -5,39 +5,51 @@ import asyncio
 import time
 from pathlib import Path
 
-from .marketplace_assets import build_infographic
+from .marketplace_assets import build_infographic, format_marketplace_image
 from .marketplace_generation import ensure_paid_generation_ready, prepare_generation
 from .marketplace_image_provider import generate_product_image
 from .marketplace_pricing import MarketplaceQuote
-from .marketplace_studio import Output
+from .marketplace_studio import Output, SHOT_ROLE_INSTRUCTIONS, SHOT_ROLE_NAMES
+from .marketplace_profiles import marketplace_profile
 from .marketplace_telegram_media import download_reference_images
 from .marketplace_usd_ledger import Reservation
 
 
-_SHOT_PLANS = {
-    Output.PHOTOS: (
-        ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре"),
-        ("angle", "дополнительный естественный ракурс сбоку"),
-        ("detail", "крупный план важной видимой детали и фактуры"),
-    ),
-    Output.INFOGRAPHICS: (
-        ("main", "главное изображение товара с свободной областью справа для инфографики"),
-    ),
-    Output.COMPLETE: (
-        ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре"),
-        ("angle", "дополнительный естественный ракурс сбоку"),
-        ("detail", "крупный план важной видимой детали и фактуры"),
-        ("lifestyle", "товар в уместной реалистичной сцене использования"),
-    ),
+_OUTPUT_LABELS = {
+    "main": "главное фото",
+    **SHOT_ROLE_NAMES,
+    "infographic": "инфографика",
 }
+
+
+def _shot_plan(request) -> tuple[tuple[str, str], ...]:
+    """Build the fixed-size product set from the seller-confirmed shot choices."""
+    if request.output == Output.PHOTOS:
+        main = ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре")
+        required, legacy_roles = 2, ("angle", "detail")
+    elif request.output == Output.INFOGRAPHICS:
+        main = ("main", "главное фото товара целиком, крупно, по центру; чистая обложка без текста и графики")
+        required, legacy_roles = 0, ()
+    elif request.output == Output.COMPLETE:
+        main = ("main", "главное фото товара целиком, крупно, ракурс три четверти; чистая обложка без текста и графики")
+        required, legacy_roles = 3, ("angle", "detail", "lifestyle")
+    else:
+        raise ValueError("Для видео нужен отдельный видеоконвейер.")
+
+    roles = tuple(getattr(request, "shot_roles", ()) or legacy_roles)
+    if len(roles) != required or len(set(roles)) != len(roles):
+        raise ValueError("План кадров не соответствует выбранному комплекту.")
+    if any(role not in SHOT_ROLE_INSTRUCTIONS for role in roles):
+        raise ValueError("В плане есть неподдерживаемый тип кадра.")
+    if request.output == Output.INFOGRAPHICS and roles:
+        raise ValueError("Для инфографики дополнительные кадры не предусмотрены.")
+    return (main, *((role, SHOT_ROLE_INSTRUCTIONS[role]) for role in roles))
 
 
 def _validate_quote(request, quote: MarketplaceQuote) -> tuple[tuple[str, str], ...]:
     if not isinstance(quote, MarketplaceQuote):
         raise ValueError("Нет подтверждённого расчёта стоимости.")
-    shots = _SHOT_PLANS.get(request.output)
-    if shots is None:
-        raise ValueError("Для видео нужен отдельный видеоконвейер.")
+    shots = _shot_plan(request)
     expected_delivered = len(shots) + (1 if request.output in {Output.INFOGRAPHICS, Output.COMPLETE} else 0)
     if (
         quote.amount_cents <= 0
@@ -70,10 +82,11 @@ async def generate_and_deliver(
     quote: MarketplaceQuote,
     quote_accepted: bool,
     provider_enabled: bool = False,
+    billing_exempt: bool = False,
     job_id: str | None = None,
     artifact_dir: str = "/data/marketplace_jobs",
 ):
-    """Generate the quoted set, persist it, deliver in order, then debit once."""
+    """Generate and deliver the quoted set, charging only non-exempt accounts."""
     request = prepare_generation(project)
     ensure_paid_generation_ready(
         provider_enabled=provider_enabled,
@@ -92,6 +105,7 @@ async def generate_and_deliver(
         provider_cost_usd=quote.provider_cost_usd,
         credits=quote.credits,
         expected_outputs=quote.delivered_image_count,
+        billing_exempt=billing_exempt,
         metadata={
             "chat_id": int(chat_id),
             "job_id": job_id,
@@ -99,6 +113,8 @@ async def generate_and_deliver(
             "quality": quote.quality,
             "output": request.output.value,
             "marketplace": request.marketplace,
+            "shot_roles": list(request.shot_roles),
+            "billing_exempt": billing_exempt,
         },
     )
     if reservation is None:
@@ -126,6 +142,9 @@ async def generate_and_deliver(
                 quality=quote.quality,
                 shot_instruction=instruction,
             )
+            content = await asyncio.to_thread(
+                format_marketplace_image, content, request.marketplace
+            )
             path = _write_artifact(job_directory, index, name, content)
             await credit_ledger.record_output(
                 reservation, index=index, path=str(path)
@@ -134,7 +153,7 @@ async def generate_and_deliver(
 
         if request.output in {Output.INFOGRAPHICS, Output.COMPLETE}:
             infographic = await asyncio.to_thread(
-                build_infographic, artifacts[0][0].read_bytes(), request.brief
+                build_infographic, artifacts[0][0].read_bytes(), request.brief, marketplace=request.marketplace
             )
             index = len(artifacts)
             path = _write_artifact(job_directory, index, "infographic", infographic)
@@ -154,7 +173,9 @@ async def generate_and_deliver(
                     chat_id=chat_id,
                     document=document,
                     caption=(
-                        f"AI-карточка товара {index + 1}/{len(artifacts)} — {name}. "
+                        f"AI-карточка товара {index + 1}/{len(artifacts)} — "
+                        f"{marketplace_profile(request.marketplace).name} · "
+                        f"{_OUTPUT_LABELS.get(name, name)}. "
                         "Проверьте соответствие оригиналу."
                     ),
                 )
@@ -181,6 +202,10 @@ async def recover_deliveries(*, bot, ledger) -> int:
     """Redeliver persisted outputs after a restart without a provider retry."""
     recovered = 0
     for job in await ledger.recoverable_jobs():
+        if job.metadata.get("media_type") == "video":
+            continue
+        if job.status not in {"ready", "delivery_unknown"}:
+            continue
         reservation = Reservation(
             key=job.key,
             user_id=job.user_id,
@@ -201,12 +226,15 @@ async def recover_deliveries(*, bot, ledger) -> int:
                     continue
                 path = Path(output.path)
                 with path.open("rb") as document:
+                    output_name = path.stem.split("-", 1)[-1]
                     message = await bot.send_document(
                         chat_id=chat_id,
                         document=document,
                         caption=(
                             f"Восстановленная AI-карточка товара "
-                            f"{output.index + 1}/{len(job.outputs)}."
+                            f"{output.index + 1}/{len(job.outputs)} — "
+                            f"{marketplace_profile(job.metadata.get('marketplace')).name} · "
+                            f"{_OUTPUT_LABELS.get(output_name, output_name)}."
                         ),
                     )
                 telegram_document = getattr(message, "document", None)
