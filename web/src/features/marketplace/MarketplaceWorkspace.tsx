@@ -1,5 +1,5 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
-import { apiClient, Task } from '../../api/client';
+import { ApiError, apiClient, Task } from '../../api/client';
 import './MarketplaceWorkspace.css';
 
 type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
@@ -27,6 +27,20 @@ const marketplaces = [
 
 function marketplaceName(value: string) {
   return marketplaces.find((item) => item.id === value)?.label || value;
+}
+
+const TELEGRAM_BOT_URL = 'https://t.me/neyronixbot';
+
+function userFacingError(reason: unknown, fallback: string) {
+  if (reason instanceof ApiError) {
+    if (reason.status === 401) return 'Сессия входа завершилась. Войдите через Telegram и повторите действие.';
+    if (reason.status === 409) return 'Расчёт устарел или изменились параметры. Пересчитайте стоимость перед запуском.';
+    if (reason.status === 429) return 'Слишком много запросов подряд. Подождите немного и повторите.';
+    if (reason.status >= 500) return 'Сервис временно не смог обработать запрос. Попробуйте позже; если ошибка повторится, отправьте обращение в поддержку.';
+    if (/[а-яё]/i.test(reason.message)) return reason.message;
+  }
+  if (reason instanceof Error && /[а-яё]/i.test(reason.message)) return reason.message;
+  return fallback;
 }
 
 const outputOptions: Array<{ id: OutputMode; title: string; description: string }> = [
@@ -89,6 +103,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [apiRequestId, setApiRequestId] = useState<string | null>(null);
+  const [supportCopied, setSupportCopied] = useState(false);
   const resultUrls = useRef<string[]>([]);
 
   const clearResult = () => {
@@ -184,6 +200,25 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     return value;
   };
 
+  const supportMessage = [
+    'Здравствуйте. Не запускается Marketplace в NEYRONIX WebApp.',
+    `Формат: ${outputOptions.find((item) => item.id === output)?.title || output}.`,
+    `Площадка: ${marketplaceName(marketplace)}.`,
+    quote ? `Расчёт: ${quote.credits} кредитов; доступно: ${quote.balance === null ? 'не удалось загрузить' : quote.balance}.` : '',
+    task ? `Задача: ${task.id} (${task.state}).` : '',
+    apiRequestId ? `Код запроса: ${apiRequestId}.` : '',
+    `Время: ${new Date().toLocaleString('ru-RU')}.`,
+  ].filter(Boolean).join('\n');
+
+  const copySupportMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(supportMessage);
+      setSupportCopied(true);
+    } catch {
+      setSupportCopied(false);
+    }
+  };
+
   const estimate = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -207,6 +242,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     setBusy(true);
     setError(null);
     setNotice(null);
+    setApiRequestId(null);
     clearResult();
     try {
       const uploaded = prepared && prepared.assetIds.length === files.length
@@ -237,20 +273,22 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       });
       setNotice('Стоимость рассчитана. Подтвердите её перед запуском генерации.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Не удалось рассчитать стоимость карточки.');
+      setApiRequestId(reason instanceof ApiError ? reason.requestId : null);
+      setError(userFacingError(reason, 'Не удалось рассчитать стоимость. Проверьте соединение и попробуйте ещё раз.'));
     } finally {
       setBusy(false);
     }
   };
 
   const pollTask = async (taskId: string) => {
+    let latest: Task | null = null;
     for (let attempt = 0; attempt < 180; attempt += 1) {
-      const current = await apiClient.getTask(taskId);
-      setTask(current);
-      if (['completed', 'retryable', 'failed', 'cancelled'].includes(current.state)) return current;
+      latest = await apiClient.getTask(taskId);
+      setTask(latest);
+      if (['completed', 'retryable', 'failed', 'cancelled'].includes(latest.state)) return latest;
       await new Promise((resolve) => window.setTimeout(resolve, 1000));
     }
-    throw new Error('Создание занимает дольше обычного. Проверьте результат во вкладке Marketplace через минуту.');
+    return latest || { id: taskId, kind: 'marketplace', state: 'queued', result: null };
   };
 
   const loadResult = async (item: Task) => {
@@ -292,43 +330,75 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       onRequireAuth?.();
       return;
     }
+    const estimateToConfirm = quote;
+    let acceptedTaskId: string | null = null;
     setBusy(true);
     setError(null);
-    setNotice('Кредиты будут списаны только после подтверждения цены.');
+    setApiRequestId(null);
+    setNotice('Передаём запрос на запуск.');
     clearResult();
     try {
       const created = await apiClient.confirm({
         kind: 'marketplace',
-        payload: quote.payload,
-        idempotency_key: quote.idempotencyKey,
-        estimated_credits: quote.credits,
-        estimate_token: quote.estimate_token,
+        payload: estimateToConfirm.payload,
+        idempotency_key: estimateToConfirm.idempotencyKey,
+        estimated_credits: estimateToConfirm.credits,
+        estimate_token: estimateToConfirm.estimate_token,
       });
-      setTask({ ...created, result: null });
-      const completed = await pollTask(created.id);
-      if (completed.state !== 'completed') {
-        throw new Error(completed.error || 'Не удалось создать карточку товара. Если кредиты резервировались, они будут возвращены.');
-      }
-      await loadResult(completed);
+      acceptedTaskId = created.id;
+      const started: Task = { ...created, result: null };
+      setTask(started);
+      setHistory((items) => [started, ...items.filter((item) => item.id !== started.id)]);
       setQuote(null);
+      setNotice(`Запрос принят. Задача ${created.id} запущена; видео может обрабатываться несколько минут.`);
+
+      const completed = await pollTask(created.id);
+      setTask(completed);
       setHistory((items) => [completed, ...items.filter((item) => item.id !== completed.id)]);
+
+      if (!['completed', 'retryable', 'failed', 'cancelled'].includes(completed.state)) {
+        setNotice(`Задача ${completed.id} ещё обрабатывается. Она сохранена в истории Marketplace — не запускайте её повторно.`);
+        return;
+      }
+      if (completed.state === 'failed' || completed.state === 'retryable' || completed.state === 'cancelled') {
+        setNotice(null);
+        setError(completed.state === 'cancelled'
+          ? 'Задача отменена. Если на время обработки резервировались кредиты, проверьте их статус в личном кабинете.'
+          : 'Генерация не завершилась. Проверьте баланс и возврат резерва в личном кабинете. Если проблема повторится, отправьте номер задачи в поддержку.');
+        return;
+      }
+      try {
+        await loadResult(completed);
+      } catch {
+        setNotice(null);
+        setApiRequestId(null);
+        setError(`Генерация завершилась, но файл не удалось открыть. Задача ${completed.id} сохранена в истории Marketplace; проверьте её там или отправьте номер задачи в поддержку.`);
+        return;
+      }
+      setError(null);
       setNotice('Готово: ' + outputSummary(output) + '. Результат сохранён в истории Marketplace.');
     } catch (reason) {
+      const apiError = reason instanceof ApiError ? reason : null;
       const message = reason instanceof Error ? reason.message : '';
-      if (message === 'Not enough credits') {
+      setApiRequestId(apiError?.requestId || null);
+      if (apiError?.status === 402 || message === 'Not enough credits') {
         const availableBalance = await apiClient.getBalance()
           .then(({ credits }) => credits)
           .catch(() => null);
         setQuote((current) => current ? { ...current, balance: availableBalance } : current);
         const balanceText = availableBalance === null
-          ? ''
-          : ` Сейчас доступно: ${availableBalance} кредитов, нужно: ${quote.credits}.`;
-        setError(`Недостаточно кредитов в балансе веб-приложения.${balanceText} Генерация не запускалась и кредиты не списаны. Пополните баланс веб-приложения, затем нажмите «Рассчитать стоимость» ещё раз.`);
-      } else if (/Credit estimate is stale|Estimate expired|Estimate does not match request|Invalid or expired estimate token/i.test(message)) {
+          ? ` Требуется: ${estimateToConfirm.credits} кредитов; текущий баланс не удалось загрузить.`
+          : ` Доступно: ${availableBalance}; требуется: ${estimateToConfirm.credits} кредитов.`;
+        setError(`Недостаточно кредитов в балансе WebApp.${balanceText} Запрос отклонён до создания задачи: генерация не запускалась, кредиты не списаны и не зарезервированы. Пополнение WebApp ещё не подключено; откройте личный кабинет или отправьте обращение в поддержку.`);
+      } else if (acceptedTaskId) {
+        setQuote(null);
+        setNotice(null);
+        setError(`Сервер принял задачу ${acceptedTaskId}, но сейчас не удалось получить её статус или открыть файл. Не отправляйте запуск повторно: проверьте историю Marketplace и баланс, затем передайте номер задачи в поддержку.`);
+      } else if (/Credit estimate is stale|Estimate expired|Estimate does not match request|Invalid or expired estimate token/i.test(message) || apiError?.status === 409) {
         setQuote(null);
         setError('Расчёт устарел или изменились его параметры. Пересчитайте стоимость перед запуском. Генерация не запускалась.');
       } else {
-        setError(message || 'Не удалось создать карточку товара.');
+        setError(userFacingError(reason, 'Не удалось подтвердить запуск. Проверьте историю Marketplace и баланс; если запрос не появился, пересчитайте стоимость и попробуйте ещё раз.'));
       }
     } finally {
       setBusy(false);
@@ -339,7 +409,11 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     if (busy) return;
     if (item.state !== 'completed') {
       setTask(item);
-      setNotice(item.error || 'Задание ещё обрабатывается.');
+      setError(['failed', 'retryable'].includes(item.state)
+        ? 'Эта задача завершилась с ошибкой. Проверьте статус резерва в личном кабинете или отправьте номер задачи в поддержку.'
+        : item.state === 'cancelled' ? 'Задача отменена. Проверьте статус резерва в личном кабинете.'
+          : 'Задание ещё обрабатывается.');
+      setNotice(null);
       return;
     }
     setBusy(true);
@@ -348,11 +422,17 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       await loadResult(item);
       setNotice('Открыт сохранённый результат.');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Не удалось открыть карточку из истории.');
+      setApiRequestId(reason instanceof ApiError ? reason.requestId : null);
+      setError(userFacingError(reason, 'Не удалось открыть результат из истории. Обновите страницу или передайте номер задачи в поддержку.'));
     } finally {
       setBusy(false);
     }
   };
+
+  const insufficientCredits = Boolean(quote && (
+    (quote.balance !== null && quote.balance < quote.credits)
+    || (error && /недостаточно кредитов/i.test(error))
+  ));
 
   return (
     <section className="marketplace-workspace" aria-label="Карточки товаров для маркетплейсов">
@@ -476,7 +556,12 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           {quote.balance !== null && <p className="marketplace-balance">Баланс веб-приложения: <strong>{quote.balance}</strong> кредитов.</p>}
           {error
             ? <p className="marketplace-quote-error" role="alert">{error}</p>
-            : quote.balance !== null && quote.balance < quote.credits && <p className="marketplace-quote-error" role="status">Для запуска не хватает {quote.credits - quote.balance} кредитов в веб-приложении. Пополните этот баланс, затем нажмите «Рассчитать стоимость» ещё раз.</p>}
+            : quote.balance !== null && quote.balance < quote.credits && <p className="marketplace-quote-error" role="status">Не хватает {quote.credits - quote.balance} кредитов. Запуск недоступен, пока на балансе WebApp не появится нужная сумма.</p>}
+          {insufficientCredits && <div className="marketplace-credit-actions">
+            <a className="button secondary" href="/app?section=billing">Открыть баланс и операции</a>
+            <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>{supportCopied ? 'Обращение скопировано' : 'Скопировать обращение'}</button>
+            <a className="button secondary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
+          </div>}
         </div>
         <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || (quote.balance !== null && quote.balance < quote.credits)}>
           {busy ? 'Создаём карточку…' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
@@ -485,7 +570,15 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
 
       {task && <section className="marketplace-result" aria-live="polite">
         <div className="marketplace-result-title"><div><div className="marketplace-kicker">Результат</div><h2>{output === 'video' ? 'Видеообзор товара' : 'Материалы товара'}</h2></div><span className="marketplace-state">{statusLabel(task)}</span></div>
-        {task.error && <p className="marketplace-error">{task.error}</p>}
+        {['failed', 'retryable', 'cancelled'].includes(task.state) && <div className="marketplace-failure" role="alert">
+          <p>{task.state === 'cancelled' ? 'Задача отменена.' : 'Генерация не завершилась.'} Номер задачи: <code>{task.id}</code>.</p>
+          <p>Проверьте резерв и историю операций в личном кабинете. При повторной ошибке отправьте номер задачи в поддержку.</p>
+          <div className="marketplace-credit-actions">
+            <a className="button secondary" href="/app?section=billing">Баланс и операции</a>
+            <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>{supportCopied ? 'Обращение скопировано' : 'Скопировать обращение'}</button>
+            <a className="button secondary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
+          </div>
+        </div>}
         {videoResult && <article className="marketplace-video-result">
           <video src={videoResult.url} controls playsInline preload="metadata" />
           <div><strong>Вертикальный видеообзор · MP4</strong><a href={videoResult.url} download={videoResult.name}>Скачать MP4</a></div>
