@@ -100,6 +100,7 @@ export type ApiClient = {
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
   downloadVideo: (taskId: string) => Promise<string>;
+  downloadMarketplaceImage: (taskId: string, imageIndex: number) => Promise<string>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
   getMedicalOverview: () => Promise<MedicalOverview>;
@@ -172,6 +173,14 @@ export const apiClient: ApiClient = {
     if (token) headers.set('Authorization', `Bearer ${token}`);
     const response = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/video`, { headers });
     if (!response.ok) throw new Error(`Не удалось загрузить видео: ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  },
+  downloadMarketplaceImage: async (taskId, imageIndex) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/marketplace/tasks/${taskId}/images/${imageIndex}`, { headers });
+    if (!response.ok) throw new Error(`Не удалось загрузить изображение Marketplace: ${response.status}`);
     return URL.createObjectURL(await response.blob());
   },
   loginWithTelegram: async (initData) => {
