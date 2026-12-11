@@ -106,6 +106,25 @@ def init_schema(db_path: str) -> None:
             CREATE INDEX IF NOT EXISTS idx_payment_user_created
                 ON payment_events(user_id, created_ts DESC);
 
+            CREATE TABLE IF NOT EXISTS marketplace_topup_outbox (
+                payment_id TEXT PRIMARY KEY,
+                provider TEXT NOT NULL DEFAULT 'yookassa',
+                user_id INTEGER NOT NULL,
+                chat_id INTEGER NOT NULL,
+                message_id INTEGER,
+                credits INTEGER NOT NULL,
+                amount_rub INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                created_ts INTEGER NOT NULL,
+                updated_ts INTEGER NOT NULL,
+                paid_ts INTEGER,
+                delivered_ts INTEGER
+            );
+            CREATE INDEX IF NOT EXISTS idx_marketplace_topup_outbox_status
+                ON marketplace_topup_outbox(status, updated_ts);
+
             CREATE TABLE IF NOT EXISTS durable_jobs (
                 job_id TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
