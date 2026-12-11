@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from tests.test_seedance_aspect_selection import patched_source
+from test_seedance_aspect_selection import patched_source
 
 class TranslationOwnerPipelineTests(unittest.IsolatedAsyncioTestCase):
  async def test_test_access_can_be_scoped_to_a_persistent_file(self):
