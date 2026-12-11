@@ -54,12 +54,20 @@ def get_ledger(user: User = Depends(get_current_user), db: Database = Depends(ge
 def get_pricing(request: Request):
     bridge_secret = getattr(request.app.state.config, "billing_bridge_secret", "")
     topups_enabled = len(bridge_secret or "") >= 32
+    bot_username = str(getattr(request.app.state.config, "bot_username", "neyronixbot") or "neyronixbot").lstrip("@")
+    if not bot_username.replace("_", "").isalnum():
+        bot_username = "neyronixbot"
+    packages = [
+        {**item, "start_parameter": f"pay_marketplace_{item['credits']}"}
+        for item in MARKETPLACE_TOPUP_PACKAGES
+    ]
     return {
         "currency": "credits",
         "items": {"text": 1, "image": 10},
         "note": "Final cost is confirmed before generation.",
         "marketplace_topups_enabled": topups_enabled,
-        "topup_packages": MARKETPLACE_TOPUP_PACKAGES if topups_enabled else [],
+        "bot_username": bot_username,
+        "topup_packages": packages if topups_enabled else [],
     }
 
 
