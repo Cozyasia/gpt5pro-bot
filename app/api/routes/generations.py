@@ -321,10 +321,26 @@ def confirm_generation(
             if stored is not None:
                 stored.payload = task_payload
         task.payload = task_payload
+    credit_service = CreditService(db)
+    existing_reservation = credit_service.reservation_for_task(task.id)
+    already_reserved = existing_reservation is not None and existing_reservation.state.value == "reserved"
+    if not already_reserved:
+        available = credit_service.balance(user.id)
+        if available < estimate.credits:
+            service.discard_unreserved_draft(task.id)
+            raise HTTPException(
+                status_code=402,
+                detail=f"Недостаточно кредитов: нужно {estimate.credits}, доступно {available}. Пополните баланс WebApp.",
+            )
     try:
-        CreditService(db).reserve(user.id, task.id, estimate.credits)
+        credit_service.reserve(user.id, task.id, estimate.credits)
     except InsufficientCredits as exc:
-        raise HTTPException(status_code=402, detail="Not enough credits") from exc
+        available = credit_service.balance(user.id)
+        service.discard_unreserved_draft(task.id)
+        raise HTTPException(
+            status_code=402,
+            detail=f"Недостаточно кредитов: нужно {estimate.credits}, доступно {available}. Пополните баланс WebApp.",
+        ) from exc
     if task.state is TaskState.DRAFT:
         service.transition(task.id, TaskState.READY_FOR_CONFIRMATION)
         task = service.transition(task.id, TaskState.QUEUED)
