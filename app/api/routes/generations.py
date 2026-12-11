@@ -113,6 +113,45 @@ def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
         return resolved
 
 
+def validate_marketplace_request(payload: dict) -> None:
+    marketplace = str(payload.get("marketplace") or "")
+    if marketplace not in {"wildberries", "ozon", "yandex", "amazon", "generic", "avito"}:
+        raise HTTPException(status_code=422, detail="Выберите поддерживаемый маркетплейс")
+    if payload.get("output") != "infographics":
+        raise HTTPException(status_code=422, detail="Поддерживается комплект: главное фото и отдельная инфографика")
+    brief = payload.get("brief")
+    if not isinstance(brief, str) or not brief.strip() or len(brief) > 4000:
+        raise HTTPException(status_code=422, detail="Добавьте описание товара и подтверждённые характеристики")
+    asset_ids = payload.get("asset_ids")
+    if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30:
+        raise HTTPException(status_code=422, detail="Загрузите от 1 до 30 фотографий товара")
+    if len({str(item) for item in asset_ids}) != len(asset_ids):
+        raise HTTPException(status_code=422, detail="В списке фотографий есть дубликаты")
+
+
+def prepare_marketplace_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
+    asset_ids = payload.get("asset_ids") or []
+    paths: list[str] = []
+    mime_types: list[str] = []
+    with db.session() as session:
+        for asset_id in asset_ids:
+            asset = session.get(Asset, str(asset_id))
+            if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+                raise HTTPException(status_code=409, detail="Загруженное фото товара не найдено")
+            if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+                raise HTTPException(status_code=400, detail="Поддерживаются только JPEG, PNG и WebP")
+            if asset.size_bytes <= 0 or asset.size_bytes > 20_000_000:
+                raise HTTPException(status_code=400, detail="Размер каждой фотографии должен быть не более 20 МБ")
+            paths.append(asset.storage_path)
+            mime_types.append(asset.mime_type)
+    resolved = dict(payload)
+    resolved["reference_paths"] = paths
+    resolved["reference_mime_types"] = mime_types
+    resolved["task_id"] = task_id
+    resolved["user_id"] = user.id
+    return resolved
+
+
 def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str, data_dir: str) -> dict:
     """Resolve an optional owned image reference and reserve a server output path."""
     asset_ids = payload.get("asset_ids") or []
@@ -135,6 +174,19 @@ def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str,
 def public_task_result(task: GenerationTask) -> object:
     if task.kind == "selfie" and task.state is TaskState.COMPLETED:
         return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
+    if task.kind == "marketplace" and task.state is TaskState.COMPLETED:
+        result = task.result if isinstance(task.result, dict) else {}
+        raw_images = result.get("images") if isinstance(result.get("images"), list) else []
+        images = [
+            {"index": index, "name": item.get("name"), "label": item.get("label")}
+            for index, item in enumerate(raw_images)
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        ]
+        return {
+            "marketplace": result.get("marketplace"),
+            "model": result.get("model"),
+            "images": images,
+        }
     if task.kind == "video" and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         if result.get("video_path"):
@@ -156,6 +208,8 @@ def estimate_generation(
     user: User = Depends(get_current_user),
     db: Database = Depends(get_database),
 ):
+    if payload.kind == "marketplace":
+        validate_marketplace_request(payload.payload)
     validate_assets(db, user, payload.payload)
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
@@ -183,6 +237,8 @@ def confirm_generation(
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
+    if payload.kind == "marketplace":
+        validate_marketplace_request(payload.payload)
     validate_assets(db, user, payload.payload)
     estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
     if estimate.credits != payload.estimated_credits:
@@ -216,6 +272,13 @@ def confirm_generation(
         task.payload = task_payload
     elif payload.kind == "image" and payload.payload.get("asset_ids"):
         task_payload = prepare_image_payload(db, user, payload.payload)
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
+    elif payload.kind == "marketplace":
+        task_payload = prepare_marketplace_payload(db, user, payload.payload, task.id)
         with db.session() as session:
             stored = session.get(GenerationTask, task.id)
             if stored is not None:
