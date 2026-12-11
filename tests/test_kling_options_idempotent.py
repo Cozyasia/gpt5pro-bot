@@ -1,7 +1,7 @@
 import ast,unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from test_seedance_aspect_selection import patched_source
+from tests.test_seedance_aspect_selection import patched_source
 
 class KlingOptionTests(unittest.IsolatedAsyncioTestCase):
  def callback(self):
