@@ -2,7 +2,7 @@ import ast,unittest
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from test_seedance_aspect_selection import patched_source
+from tests.test_seedance_aspect_selection import patched_source
 
 class DeliveryReceiptTests(unittest.IsolatedAsyncioTestCase):
  def build(self,duplicate):
