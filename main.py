@@ -14842,8 +14842,78 @@ async def _handle_payment_start_payload(update: Update, context: ContextTypes.DE
         "pay_pack_3000": (3000, 2790),
         "pay_pack_7000": (7000, 6290),
     }
-    if payload not in sub_map and payload not in pack_map:
+    marketplace_pack_map = {
+        "pay_marketplace_1000": (1000, 990),
+        "pay_marketplace_3000": (3000, 2790),
+        "pay_marketplace_7000": (7000, 6290),
+    }
+    if payload not in sub_map and payload not in pack_map and payload not in marketplace_pack_map:
+        if payload.startswith("pay_marketplace_"):
+            await update.effective_message.reply_text(
+                "Пакет пополнения Marketplace не найден. Откройте личный кабинет и выберите пакет ещё раз."
+            )
+            return True
         return False
+
+    if payload in marketplace_pack_map:
+        bridge_url = (os.environ.get("BILLING_BRIDGE_URL") or "").strip()
+        bridge_secret = (os.environ.get("BILLING_BRIDGE_SECRET") or "").strip()
+        secure_payments = (os.environ.get("NEYRONIX_SECURE_PAYMENTS_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
+        if not secure_payments or not bridge_url.startswith("https://") or len(bridge_secret) < 32 or not callable(globals().get("_poll_yoo_marketplace_topup")):
+            await update.effective_message.reply_text(
+                "Пополнение баланса WebApp временно не настроено. Счёт не создан и деньги не списаны. Напишите в поддержку NEYRONIX."
+            )
+            return True
+        if not _yoo_direct_configured():
+            await update.effective_message.reply_text(
+                "Оплата ЮKassa сейчас не настроена. Счёт не создан и деньги не списаны. Напишите в поддержку."
+            )
+            return True
+        credits, amount_rub = marketplace_pack_map[payload]
+        payment_id = ""
+        try:
+            pay = await _yoo_create_credit_payment(user_id=update.effective_user.id, credits=credits, amount_rub=amount_rub)
+            payment_id = str(pay.get("id") or "")
+            conf = pay.get("confirmation") or {}
+            pay_url = str(conf.get("confirmation_url") or conf.get("confirmation_data") or conf.get("external_url") or "")
+            if not payment_id or not pay_url:
+                raise RuntimeError("YooKassa did not return payment id and confirmation URL")
+            from neyrobot_prod.payments import register_marketplace_topup, set_marketplace_topup_message
+            register_marketplace_topup(
+                DB_PATH,
+                payment_id=payment_id,
+                user_id=update.effective_user.id,
+                chat_id=update.effective_chat.id,
+                credits=credits,
+                amount_rub=amount_rub,
+            )
+            msg = await update.effective_message.reply_text(
+                f"🛍 Пополнение баланса Marketplace: {credits} кредитов за {amount_rub} ₽.\n"
+                "После оплаты сумма поступит в баланс WebApp. Если возникнет задержка, повторно платить не нужно — начисление будет повторено автоматически.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("Оплатить через ЮKassa", url=pay_url)],
+                ]),
+                disable_web_page_preview=True,
+            )
+            set_marketplace_topup_message(DB_PATH, payment_id, msg.message_id)
+            try:
+                context.application.create_task(
+                    _poll_yoo_marketplace_topup(
+                        context, msg.chat.id, msg.message_id, update.effective_user.id,
+                        payment_id, credits, amount_rub,
+                    )
+                )
+            except Exception:
+                log.exception("Marketplace top-up poll task was not scheduled payment_id=%s", payment_id)
+            return True
+        except Exception as exc:
+            log.exception("Marketplace WebApp top-up invoice failed payment_id=%s: %s", payment_id, exc)
+            await update.effective_message.reply_text(
+                "Не удалось создать счёт Marketplace. Если ссылка на оплату уже появилась, не оплачивайте её повторно и отправьте номер платежа в поддержку."
+                + (f" Номер: {payment_id}." if payment_id else "")
+            )
+            return True
+
     if not _yoo_direct_configured():
         await update.effective_message.reply_text(
             "Оплата ЮKassa сейчас не настроена. Откройте ⭐ Подписка · Помощь или напишите в поддержку."
@@ -22289,6 +22359,23 @@ async def _post_init_bot_profile(app):
             )
         except Exception as e:
             log.warning("Marketplace restart recovery was not scheduled: %s", e)
+
+
+    secure_payments = (os.environ.get("NEYRONIX_SECURE_PAYMENTS_ENABLED") or "").strip().lower() in ("1", "true", "yes", "on")
+    if secure_payments and getattr(app, "job_queue", None) is not None:
+        try:
+            import sys
+            from neyrobot_prod.payments import marketplace_topup_recovery_tick
+            app.job_queue.run_repeating(
+                marketplace_topup_recovery_tick,
+                interval=60,
+                first=10,
+                data={"mod": sys.modules[__name__]},
+                name="marketplace-topup-recovery",
+            )
+            log.info("Marketplace top-up recovery job scheduled")
+        except Exception as e:
+            log.warning("Marketplace top-up recovery job was not scheduled: %s", e)
 
 
 # ───────── Регистрация хендлеров и запуск ─────────
