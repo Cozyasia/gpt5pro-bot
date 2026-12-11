@@ -75,6 +75,9 @@ def credit_telegram_marketplace_payment(
         raise ValueError("Invalid payment amount")
     if currency != "RUB":
         raise ValueError("Unsupported payment currency")
+    expected_rub = {1000: 990, 3000: 2790, 7000: 6290}.get(credits)
+    if expected_rub is None or amount_minor != expected_rub * 100:
+        raise ValueError("Payment amount does not match the selected credit package")
 
     with db.session() as session:
         identity = session.scalar(
