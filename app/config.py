@@ -103,6 +103,7 @@ class RuntimeConfig:
     telegram_login_client_id: str
     telegram_login_client_secret: str
     session_secret: str
+    billing_bridge_secret: str
     database_url: str
     data_dir: str
     web_origins: tuple[str, ...]
@@ -148,6 +149,7 @@ class RuntimeConfig:
             telegram_login_client_id=_env("TELEGRAM_LOGIN_CLIENT_ID"),
             telegram_login_client_secret=_env("TELEGRAM_LOGIN_CLIENT_SECRET"),
             session_secret=_env("SESSION_SECRET"),
+            billing_bridge_secret=_env("BILLING_BRIDGE_SECRET"),
             database_url=_env("DATABASE_URL", "sqlite:////data/neyronix-web.db"),
             data_dir=_env("DATA_DIR", "/tmp/neyronix-data"),
             web_origins=origins,
