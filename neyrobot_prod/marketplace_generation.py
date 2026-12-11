@@ -90,6 +90,36 @@ MARKETPLACE_NAMES = {
 }
 
 
+def _image_style_brief(brief: str) -> str:
+    """Keep title and visual constraints out of seller-provided infographic copy."""
+    allowed = {"товар", "визуальный стиль и ограничения"}
+    known_non_visual = {
+        "точные характеристики", "дополнительные сведения", "факты для инфографики",
+        "факты для инфографики необязательно", "название товара",
+    }
+    selected: list[str] = []
+    current_allowed = False
+    structured = False
+    for raw_line in str(brief or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        label, separator, value = line.partition(":")
+        label_key = label.strip().casefold()
+        if separator and label_key in allowed:
+            structured = True
+            current_allowed = True
+            selected.append(f"{label.strip()}: {value.strip()}" if value.strip() else f"{label.strip()}:")
+        elif separator and label_key in known_non_visual:
+            structured = True
+            current_allowed = False
+        elif separator:
+            current_allowed = False
+        elif current_allowed:
+            selected.append(line)
+    return "\n".join(selected) if structured else str(brief or "").strip()
+
+
 def build_product_image_prompt(
     request: GenerationRequest,
     *,
@@ -141,17 +171,17 @@ def build_product_image_prompt(
         "фон и сцену выбирай по пожеланиям пользователя. "
         "Ограничения площадки и сохранение самого товара важнее декоративного стиля. "
         + (
-            "Для отдельной инфографики используй только подтверждённые факты; "
-            "на главном фото не размещай текст или графику."
-            if request.output in (Output.INFOGRAPHICS, Output.COMPLETE)
-            else "Для этого формата нужны только чистые фотографии без инфографики."
-        ) + " "
+            "Весь кадр заполняет одна цельная фотография. Не сжимай её и не помещай внутрь "
+        "рамки, колонки, макета или пустого поля. Запрещены любой текст и типографика, "
+        "инфографика, выноски, цветные или бежевые подложки, карточки и нижние полосы. "
+        "Для инфографики подтверждённые факты будут нанесены отдельно прямо на фотографию; "
+        "здесь оставь только чистый товарный кадр без графики."
+        + " "
         + visual_goal + shot + " "
         "Во всём наборе сохраняй одинаковые цвет товара, масштаб, характер освещения "
         "и общую палитру; меняй только указанный ракурс или сцену. "
-        "Бриф продавца: "
-
-        + request.brief
+        "Название товара и визуальные ограничения: "
+        + _image_style_brief(request.brief)
     )
 
 
