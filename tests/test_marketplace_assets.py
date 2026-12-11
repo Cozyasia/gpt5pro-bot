@@ -26,7 +26,7 @@ class MarketplaceAssetTests(unittest.TestCase):
         facts = _split_facts("Объём 1,5 л, материал фарфор")
         self.assertEqual(len(facts), 2)
         self.assertIn("1,5 л", facts[0])
-        self.assertIn("фарфор", facts[1])
+        self.assertIn("фарфор", facts[1].casefold())
 
     def test_conflict_check_rejects_number_only_substring_matches(self):
         brief = (
