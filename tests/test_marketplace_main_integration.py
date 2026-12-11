@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sqlite3
 import tempfile
@@ -41,16 +42,34 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
             self.assertFalse(main._configure_marketplace_app(app))
         self.assertNotIn("marketplace_usd_ledger", app.bot_data)
 
-    def test_restart_recovery_uses_injected_ledger(self):
+    def test_restart_recovery_uses_injected_provider_and_artifact_configuration(self):
         ledger = object()
-        app = SimpleNamespace(bot=object(), bot_data={"marketplace_usd_ledger": ledger})
+        provider = {"model": "seedance-2-5"}
+        app = SimpleNamespace(
+            bot=object(),
+            bot_data={
+                "marketplace_usd_ledger": ledger,
+                "marketplace_video_provider": provider,
+                "marketplace_artifact_dir": "/tmp/marketplace-jobs",
+            },
+        )
         with patch(
             "neyrobot_prod.marketplace_pipeline.recover_deliveries",
             new_callable=AsyncMock,
             return_value=2,
-        ) as recover:
-            self.assertEqual(asyncio.run(main._recover_marketplace_after_restart(app)), 2)
-        recover.assert_awaited_once_with(bot=app.bot, ledger=ledger)
+        ) as recover_images, patch(
+            "neyrobot_prod.marketplace_video_pipeline.recover_video_deliveries",
+            new_callable=AsyncMock,
+            return_value=3,
+        ) as recover_videos:
+            self.assertEqual(asyncio.run(main._recover_marketplace_after_restart(app)), 5)
+        recover_images.assert_awaited_once_with(bot=app.bot, ledger=ledger)
+        recover_videos.assert_awaited_once_with(
+            bot=app.bot,
+            ledger=ledger,
+            provider_config=provider,
+            artifact_dir="/tmp/marketplace-jobs",
+        )
 
     def test_generic_stale_cleanup_does_not_release_durable_marketplace_jobs(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -115,4 +134,3 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-import asyncio

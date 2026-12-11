@@ -19983,11 +19983,32 @@ async def _recover_marketplace_after_restart(app) -> int:
         return 0
     from neyrobot_prod.marketplace_pipeline import recover_deliveries
 
-    recovered = await recover_deliveries(bot=app.bot, ledger=ledger)
-    if recovered:
-        log.info("Marketplace restart recovery delivered %s job(s)", recovered)
-    return recovered
+    recovered_images = await recover_deliveries(bot=app.bot, ledger=ledger)
+    recovered_videos = 0
+    try:
+        from neyrobot_prod.marketplace_video_pipeline import recover_video_deliveries
 
+        recovered_videos = await recover_video_deliveries(
+            bot=app.bot,
+            ledger=ledger,
+            provider_config=app.bot_data.get("marketplace_video_provider") or {},
+            artifact_dir=(
+                app.bot_data.get("marketplace_artifact_dir")
+                or "/data/marketplace_jobs"
+            ),
+        )
+    except Exception:
+        # Keep the bot available if one persisted video cannot be reconciled.
+        log.exception("Marketplace video restart recovery failed safely")
+
+    recovered = recovered_images + recovered_videos
+    if recovered:
+        log.info(
+            "Marketplace restart recovery delivered %s image job(s) and %s video job(s)",
+            recovered_images,
+            recovered_videos,
+        )
+    return recovered
 
 async def _marketplace_voice_priority(update, context):
     """Transcribe voice/audio only while the product wizard awaits its brief."""
