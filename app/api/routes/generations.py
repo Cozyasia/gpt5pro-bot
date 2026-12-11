@@ -117,11 +117,26 @@ def validate_marketplace_request(payload: dict) -> None:
     marketplace = str(payload.get("marketplace") or "")
     if marketplace not in {"wildberries", "ozon", "yandex", "amazon", "generic", "avito"}:
         raise HTTPException(status_code=422, detail="Выберите поддерживаемый маркетплейс")
-    if payload.get("output") != "infographics":
-        raise HTTPException(status_code=422, detail="Поддерживается комплект: главное фото и отдельная инфографика")
+    output = str(payload.get("output") or "")
+    if output not in {"photos", "infographics", "video", "complete"}:
+        raise HTTPException(status_code=422, detail="Выберите формат результата Marketplace")
     brief = payload.get("brief")
     if not isinstance(brief, str) or not brief.strip() or len(brief) > 4000:
         raise HTTPException(status_code=422, detail="Добавьте описание товара и подтверждённые характеристики")
+    roles = payload.get("shot_roles", [])
+    if not isinstance(roles, list) or any(not isinstance(item, str) for item in roles):
+        raise HTTPException(status_code=422, detail="Проверьте выбранные дополнительные кадры")
+    required_roles = {"photos": 2, "complete": 3}.get(output, 0)
+    allowed_roles = {"angle", "detail", "lifestyle", "packaging", "contents"}
+    if len(roles) != required_roles or len(set(roles)) != len(roles) or any(item not in allowed_roles for item in roles):
+        raise HTTPException(status_code=422, detail="Проверьте число дополнительных кадров для выбранного комплекта")
+    if output == "video":
+        script = payload.get("video_script")
+        duration = payload.get("video_duration_seconds")
+        if not isinstance(script, str) or not script.strip() or len(script) > 1200 or len(script.split()) > 40:
+            raise HTTPException(status_code=422, detail="Для видео нужен проверенный текст озвучки до 40 слов")
+        if duration != 15 or payload.get("aspect_ratio") != "9:16":
+            raise HTTPException(status_code=422, detail="Видеобзор Marketplace создаётся в формате 9:16 длительностью 15 секунд")
     asset_ids = payload.get("asset_ids")
     if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30:
         raise HTTPException(status_code=422, detail="Загрузите от 1 до 30 фотографий товара")
@@ -176,6 +191,15 @@ def public_task_result(task: GenerationTask) -> object:
         return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
     if task.kind == "marketplace" and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
+        if result.get("media_type") == "video" and result.get("video_path"):
+            return {
+                "media_type": "video",
+                "marketplace": result.get("marketplace"),
+                "model": result.get("model"),
+                "video_url": f"/api/v1/marketplace/tasks/{task.id}/video",
+                "seconds": result.get("seconds"),
+                "size": result.get("size"),
+            }
         raw_images = result.get("images") if isinstance(result.get("images"), list) else []
         images = [
             {"index": index, "name": item.get("name"), "label": item.get("label")}
