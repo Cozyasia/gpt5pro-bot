@@ -1,5 +1,26 @@
 export type Project = { id: string; name: string };
 export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null; prompt?: string | null; model_id?: string | null; created_at?: string | null };
+export type CreditLedgerEntry = {
+  id: string;
+  kind: string;
+  amount: number;
+  task_id: string | null;
+  created_at: string | null;
+};
+export type CreditReservation = {
+  id: string;
+  task_id: string;
+  credits: number;
+  state: string;
+  release_reason: string | null;
+};
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number, readonly requestId: string | null) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 export type ModelDefinition = {
   id: string;
   name: string;
@@ -88,6 +109,8 @@ export type MedicalOverview = {
 
 export type ApiClient = {
   getBalance: () => Promise<{ credits: number }>;
+  getCreditLedger: () => Promise<CreditLedgerEntry[]>;
+  getCreditReservations: () => Promise<CreditReservation[]>;
   getProjects: () => Promise<Project[]>;
   createProject: (name: string) => Promise<Project>;
   loginWithTelegram: (initData: string) => Promise<Login>;
@@ -134,14 +157,24 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   });
   if (!response.ok) {
     let detail = '';
-    try { detail = (await response.json()).detail ?? ''; } catch { /* non-JSON error */ }
-    throw new Error(detail || `API request failed: ${response.status}`);
+    try {
+      const body = await response.json() as { detail?: unknown };
+      if (typeof body.detail === 'string') detail = body.detail;
+      else if (body.detail != null) detail = String(body.detail);
+    } catch { /* non-JSON error */ }
+    throw new ApiError(
+      detail || `API request failed: ${response.status}`,
+      response.status,
+      response.headers.get('X-Request-ID'),
+    );
   }
   return response.json() as Promise<T>;
 };
 
 export const apiClient: ApiClient = {
   getBalance: () => request<{ credits: number }>(`${API_BASE}/api/v1/billing/balance`),
+  getCreditLedger: () => request<CreditLedgerEntry[]>(`${API_BASE}/api/v1/billing/ledger`),
+  getCreditReservations: () => request<CreditReservation[]>(`${API_BASE}/api/v1/billing/reservations`),
   getProjects: () => request<Project[]>(`${API_BASE}/api/v1/projects`),
   createProject: (name) => request<Project>(`${API_BASE}/api/v1/projects`, { method: 'POST', body: JSON.stringify({ name }) }),
   getTasks: () => request<Task[]>(`${API_BASE}/api/v1/tasks`),
