@@ -345,7 +345,9 @@ def build_infographic(
     *,
     marketplace: str | None = None,
 ) -> bytes:
-    """Build a premium marketplace slide around the original product photo."""
+    """Overlay confirmed product facts on the full-frame product photograph."""
+    from PIL import Image, ImageDraw
+
     try:
         formatted = format_marketplace_image(source_png, marketplace)
         source = Image.open(io.BytesIO(formatted)).convert("RGBA")
@@ -355,145 +357,97 @@ def build_infographic(
     width, height = source.size
     scale = min(width, height) / 1200
     title, facts, palette_hint = _brief_content(confirmed_brief)
-    ink = (35, 43, 38, 255)
-    muted = (72, 105, 85, 255)
-    gold = (174, 137, 75, 255)
-    accent = (*_product_accent(palette_hint)[:3], 255)
-    profile = marketplace_profile(marketplace)
-
-    # A quiet editorial canvas mirrors strong marketplace slides: one large,
-    # intact product photograph, generous margins and a readable fact column.
-    canvas = Image.new("RGBA", (width, height), (250, 249, 245, 255))
-    draw = ImageDraw.Draw(canvas, "RGBA")
+    accent = _product_accent(palette_hint)
     margin = max(34, int(width * 0.055))
-    outer_inset = max(10, int(16 * scale))
-    draw.rounded_rectangle(
-        (outer_inset, outer_inset, width - outer_inset, height - outer_inset),
-        radius=max(8, int(18 * scale)),
-        outline=(*profile.accent[:3], 72),
-        width=max(1, int(2 * scale)),
-    )
 
-    card_facts = facts[:3]
+    # Keep the generated product photograph edge-to-edge at its original scale.
+    # Soft fades improve text contrast without replacing the scene with a blank
+    # white canvas or shrinking the product into a framed tile.
+    canvas = source.copy()
+    fades = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    fade_draw = ImageDraw.Draw(fades)
+    top_height = max(1, int(height * 0.23))
+    bottom_start = int(height * 0.78)
+    for y in range(top_height):
+        progress = y / top_height
+        alpha = int(150 * (1 - progress) ** 2)
+        if alpha:
+            fade_draw.line((0, y, width, y), fill=(7, 24, 18, alpha))
+    for y in range(bottom_start, height):
+        progress = (y - bottom_start) / max(1, height - bottom_start)
+        alpha = int(190 * progress ** 1.35)
+        if alpha:
+            fade_draw.line((0, y, width, y), fill=(7, 24, 18, alpha))
+    canvas = Image.alpha_composite(canvas, fades)
+    draw = ImageDraw.Draw(canvas, "RGBA")
 
-    # Match the reference composition: product photography owns the left
-    # column; the title and concise facts form a calm editorial column on the
-    # right. The original photograph is contained without cropping.
-    kicker = "ВАЖНОЕ О ТОВАРЕ"
-    photo_x = margin
-    photo_y = int(height * 0.235)
-    photo_width = int(width * 0.535)
-    photo_height = min(int(height * 0.535), int(photo_width * source.height / max(1, source.width)))
-    photo_radius = max(8, int(14 * scale))
-    photo_frame = (photo_x, photo_y, photo_x + photo_width, photo_y + photo_height)
-
-    column_x = int(width * 0.615)
-    column_width = width - margin - column_x
-    kicker_y = margin + int(8 * scale)
-    kicker_font = _font(max(15, int(19 * scale)), bold=True)
-    draw.text((column_x, kicker_y), kicker, font=kicker_font, fill=accent)
-    kicker_box = draw.textbbox((column_x, kicker_y), kicker, font=kicker_font)
-    title_y = kicker_box[3] + int(20 * scale)
-
-    title_size = int(43 * scale)
-    min_title_size = max(30, int(34 * scale))
-    title_font = _serif_font(title_size, bold=True)
-    title_lines = _wrap_to_width(title, title_font, column_width)
-    while (len(title_lines) > 4 or any(title_font.getlength(line) > column_width for line in title_lines)) and title_size > min_title_size:
+    # The title sits over the source image; it never creates an empty text
+    # column beside a reduced product photo.
+    title_size = max(34, int(54 * scale))
+    min_title_size = max(28, int(38 * scale))
+    title_font = _font(title_size, bold=True)
+    title_width = width - margin * 2
+    title_lines = _wrap_to_width(title, title_font, title_width)
+    while (
+        (len(title_lines) > 3 or any(title_font.getlength(line) > title_width for line in title_lines))
+        and title_size > min_title_size
+    ):
         title_size -= max(1, int(2 * scale))
-        title_font = _serif_font(title_size, bold=True)
-        title_lines = _wrap_to_width(title, title_font, column_width)
+        title_font = _font(title_size, bold=True)
+        title_lines = _wrap_to_width(title, title_font, title_width)
 
     title_line_height = int(title_size * 1.16)
-    for index, line in enumerate(title_lines[:4]):
-        draw.text((column_x, title_y + index * title_line_height), line,
-                  font=title_font, fill=ink)
-    title_bottom = title_y + min(len(title_lines), 4) * title_line_height
-    rule_y = title_bottom + int(24 * scale)
-    draw.rounded_rectangle(
-        (column_x, rule_y, column_x + int(78 * scale), rule_y + max(3, int(4 * scale))),
-        radius=max(1, int(2 * scale)), fill=gold,
-    )
-    facts_heading_y = rule_y + int(26 * scale)
-    facts_heading = "ПОДТВЕРЖДЁННЫЕ ФАКТЫ"
-    facts_heading_font = _font(max(13, int(16 * scale)), bold=True)
-    draw.text((column_x, facts_heading_y), facts_heading,
-              font=facts_heading_font, fill=muted)
-    facts_heading_box = draw.textbbox((column_x, facts_heading_y), facts_heading,
-                                     font=facts_heading_font)
+    for index, line in enumerate(title_lines[:3]):
+        y = margin + index * title_line_height
+        draw.text((margin + 2, y + 3), line, font=title_font, fill=(0, 0, 0, 155))
+        draw.text((margin, y), line, font=title_font, fill=(255, 255, 255, 255))
 
-    # Preserve every pixel of the provided product photo: contain it inside a
-    # softly framed tile instead of generating/cropping over product details.
-    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    shadow_draw = ImageDraw.Draw(shadow)
-    shadow_draw.rounded_rectangle(
-        (photo_x + int(5 * scale), photo_y + int(8 * scale),
-         photo_x + photo_width + int(5 * scale), photo_y + photo_height + int(8 * scale)),
-        radius=photo_radius, fill=(25, 30, 24, 35),
-    )
-    canvas.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(max(4, int(10 * scale)))))
-    draw = ImageDraw.Draw(canvas, "RGBA")
-    draw.rounded_rectangle(photo_frame, radius=photo_radius, fill=(255, 255, 255, 255))
-
-    inner = int(7 * scale)
-    available = (photo_width - inner * 2, photo_height - inner * 2)
-    photo = ImageOps.contain(
-        source.convert("RGB"), available, method=Image.Resampling.LANCZOS
-    ).convert("RGBA")
-    photo_mask = Image.new("L", photo.size, 0)
-    ImageDraw.Draw(photo_mask).rounded_rectangle(
-        (0, 0, photo.width - 1, photo.height - 1), radius=max(4, int(9 * scale)), fill=255
-    )
-    photo.putalpha(photo_mask)
-    photo_x_inner = photo_x + (photo_width - photo.width) // 2
-    photo_y_inner = photo_y + (photo_height - photo.height) // 2
-    canvas.alpha_composite(photo, (photo_x_inner, photo_y_inner))
-    draw = ImageDraw.Draw(canvas, "RGBA")
-    draw.rounded_rectangle(
-        photo_frame, radius=photo_radius,
-        outline=(*profile.accent[:3], 112), width=max(1, int(2 * scale)),
-    )
-
+    # Use compact translucent callouts over the bottom of the same photograph.
+    # Their contents come only from the seller-confirmed brief.
+    card_facts = facts[:3]
     if card_facts:
-        body_font_size = int(31 * scale)
-        min_body_font_size = max(20, int(24 * scale))
-        facts_top = facts_heading_box[3] + int(26 * scale)
-        facts_bottom = min(height - margin, facts_top + int(180 * scale) * len(card_facts))
-        available_height = max(1, facts_bottom - facts_top)
-        row_height = available_height // len(card_facts)
-        text_left = column_x + int(31 * scale)
-        max_fact_width = column_width - int(36 * scale)
-        wrapped_facts = []
+        gap = max(12, int(18 * scale))
+        chip_width = (width - margin * 2 - gap * (len(card_facts) - 1)) // len(card_facts)
+        body_size = max(20, int(29 * scale))
+        min_body_size = max(18, int(23 * scale))
+        padding_x = max(12, int(18 * scale))
+        padding_y = max(12, int(18 * scale))
+        max_fact_width = chip_width - padding_x * 2
         while True:
-            body_font = _font(body_font_size)
+            body_font = _font(body_size, bold=True)
             wrapped_facts = [
                 _wrap_to_width(fact, body_font, max_fact_width)
                 for fact in card_facts
             ]
-            if all(len(lines) * int(body_font_size * 1.2) <= row_height - int(22 * scale)
-                   for lines in wrapped_facts):
+            if all(len(lines) <= 2 for lines in wrapped_facts) or body_size <= min_body_size:
                 break
-            if body_font_size <= min_body_font_size:
-                break
-            body_font_size -= max(1, int(2 * scale))
+            body_size -= max(1, int(2 * scale))
 
-        body_font = _font(body_font_size)
-        bullet_radius = max(3, int(4 * scale))
+        body_font = _font(body_size, bold=True)
+        line_height = int(body_size * 1.2)
+        chip_height = max(
+            int(118 * scale),
+            max(len(lines) for lines in wrapped_facts) * line_height + padding_y * 2,
+        )
+        chip_y = height - margin - chip_height
         for index, lines in enumerate(wrapped_facts):
-            row_top = facts_top + index * row_height
-            line_height = int(body_font_size * 1.2)
-            text_height = len(lines) * line_height
-            text_y = row_top + max(0, (row_height - text_height) // 2)
-            draw.ellipse(
-                (column_x, text_y + int(body_font_size * 0.52) - bullet_radius,
-                 column_x + bullet_radius * 2,
-                 text_y + int(body_font_size * 0.52) + bullet_radius),
-                fill=accent,
+            chip_x = margin + index * (chip_width + gap)
+            draw.rounded_rectangle(
+                (chip_x, chip_y, chip_x + chip_width, chip_y + chip_height),
+                radius=max(12, int(22 * scale)),
+                fill=(*accent[:3], 218),
+                outline=(255, 255, 255, 155),
+                width=max(1, int(2 * scale)),
             )
+            text_height = len(lines) * line_height
+            text_y = chip_y + (chip_height - text_height) // 2
             for line_index, line in enumerate(lines):
+                text_x = chip_x + (chip_width - body_font.getlength(line)) / 2
                 draw.text(
-                    (text_left, text_y + line_index * line_height), line,
-                    font=body_font, fill=muted,
+                    (text_x, text_y + line_index * line_height),
+                    line,
+                    font=body_font,
+                    fill=(255, 255, 255, 255),
                 )
 
     output = io.BytesIO()
