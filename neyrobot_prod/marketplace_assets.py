@@ -345,7 +345,7 @@ def build_infographic(
     *,
     marketplace: str | None = None,
 ) -> bytes:
-    """Place confirmed product text over the original photograph, without panels or padding."""
+    """Overlay confirmed facts on the full photo, without a panel, frame, or canvas."""
     from PIL import Image, ImageDraw, ImageOps
 
     try:
@@ -356,22 +356,22 @@ def build_infographic(
 
     width, height = source.size
     scale = max(0.55, min(1.5, min(width, height) / 1200))
-    margin = max(22, int(width * 0.05))
+    margin = max(22, int(min(width, height) * 0.045))
     title, facts, _ = _brief_content(confirmed_brief)
 
     canvas = source.copy()
     draw = ImageDraw.Draw(canvas)
-    outline_width = max(2, int(3 * scale))
+    outline_width = max(2, int(2 * scale))
 
     def draw_overlay_text(x: int, y: int, text: str, font) -> None:
-        # Contrast comes from letter outlines only; no panel, band, frame, or canvas is added.
+        # Contrast is provided by a narrow outline around the letters only.
         draw.text(
             (x + 2, y + 2),
             text,
             font=font,
-            fill=(0, 0, 0, 125),
+            fill=(0, 0, 0, 110),
             stroke_width=outline_width + 1,
-            stroke_fill=(0, 0, 0, 110),
+            stroke_fill=(0, 0, 0, 95),
         )
         draw.text(
             (x, y),
@@ -382,50 +382,65 @@ def build_infographic(
             stroke_fill=(255, 255, 255, 245),
         )
 
-    title_width = width - margin * 2
-    title_size = max(27, int(52 * scale))
-    min_title_size = max(22, int(34 * scale))
+    text_width = max(1, width - margin * 2)
+    title_size = max(24, int(46 * scale))
+    min_title_size = max(19, int(28 * scale))
     title_font = _font(title_size, bold=True)
-    title_lines = _wrap_to_width(title, title_font, title_width)
+    title_lines = _wrap_to_width(title, title_font, text_width)
     while (
-        (len(title_lines) > 3 or any(title_font.getlength(line) > title_width for line in title_lines))
+        (len(title_lines) > 3 or any(title_font.getlength(line) > text_width for line in title_lines))
         and title_size > min_title_size
     ):
         title_size = max(min_title_size, title_size - max(1, int(2 * scale)))
         title_font = _font(title_size, bold=True)
-        title_lines = _wrap_to_width(title, title_font, title_width)
+        title_lines = _wrap_to_width(title, title_font, text_width)
 
-    title_line_height = int(title_size * 1.14)
-    for index, line in enumerate(title_lines[:3]):
-        draw_overlay_text(margin, margin + index * title_line_height, line, title_font)
-    title_bottom = margin + min(len(title_lines), 3) * title_line_height
+    body_size = max(18, int(28 * scale))
+    min_body_size = max(16, int(20 * scale))
+    fact_gap = max(6, int(9 * scale))
+    title_gap = max(10, int(16 * scale))
 
-    if facts:
-        body_size = max(20, int(30 * scale))
-        min_body_size = max(18, int(22 * scale))
-        fact_gap = max(8, int(11 * scale))
-        available_text_width = max(1, title_width - int(48 * scale))
+    def fact_layout(size: int):
+        font = _font(size, bold=True)
+        wrapped = [
+            _wrap_to_width(fact, font, max(1, text_width - int(18 * scale)))
+            for fact in facts[:3]
+        ]
+        line_height = int(size * 1.2)
+        total_height = sum(len(lines) * line_height for lines in wrapped)
+        total_height += max(0, len(wrapped) - 1) * fact_gap
+        return font, wrapped, line_height, total_height
 
-        while True:
-            body_font = _font(body_size, bold=True)
-            wrapped_facts = [
-                _wrap_to_width(fact, body_font, available_text_width)
-                for fact in facts[:3]
-            ]
-            line_height = int(body_size * 1.22)
-            facts_height = sum(len(lines) * line_height for lines in wrapped_facts)
-            facts_height += len(wrapped_facts) * fact_gap
-            facts_top = height - margin - facts_height
-            if facts_top > title_bottom + max(14, int(22 * scale)) or body_size <= min_body_size:
-                break
-            body_size = max(min_body_size, body_size - max(1, int(2 * scale)))
+    title_line_height = int(title_size * 1.12)
+    body_font, wrapped_facts, fact_line_height, facts_height = fact_layout(body_size)
+    max_text_height = int(height * 0.45)
+    while (
+        margin + len(title_lines) * title_line_height + title_gap + facts_height > max_text_height
+        and body_size > min_body_size
+    ):
+        body_size = max(min_body_size, body_size - max(1, int(2 * scale)))
+        body_font, wrapped_facts, fact_line_height, facts_height = fact_layout(body_size)
+    while (
+        margin + len(title_lines) * title_line_height + title_gap + facts_height > max_text_height
+        and title_size > min_title_size
+    ):
+        title_size = max(min_title_size, title_size - max(1, int(2 * scale)))
+        title_font = _font(title_size, bold=True)
+        title_lines = _wrap_to_width(title, title_font, text_width)
+        title_line_height = int(title_size * 1.12)
 
-        y = height - margin - facts_height
+    # Keep every label in the upper photo area; never reserve or paint a lower strip.
+    y = margin
+    for line in title_lines[:3]:
+        draw_overlay_text(margin, y, line, title_font)
+        y += title_line_height
+    if wrapped_facts:
+        y += title_gap
         for lines in wrapped_facts:
             for line_index, line in enumerate(lines):
                 prefix = "• " if line_index == 0 else "  "
                 draw_overlay_text(margin, y, prefix + line, body_font)
-                y += line_height
+                y += fact_line_height
             y += fact_gap
 
     output = io.BytesIO()
