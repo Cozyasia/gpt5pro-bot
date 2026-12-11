@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import hmac
 import json
+import os
 import time
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+
+import httpx
 
 from .db import connect, init_schema, record_event
 
@@ -194,6 +200,346 @@ def _format_until(ts: int) -> str:
 async def _edit(context: Any, chat_id: int, message_id: int, text: str) -> None:
     with contextlib.suppress(Exception):
         await context.bot.edit_message_text(chat_id=chat_id, message_id=message_id, text=text)
+
+
+
+MARKETPLACE_TOPUP_PACKAGES_RUB = {1000: 990, 3000: 2790, 7000: 6290}
+
+
+@contextmanager
+def _marketplace_db_connection(db_path: str):
+    con = connect(db_path)
+    try:
+        yield con
+        con.commit()
+    except Exception:
+        with contextlib.suppress(Exception):
+            con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+def register_marketplace_topup(
+    db_path: str,
+    *,
+    payment_id: str,
+    user_id: int,
+    chat_id: int,
+    credits: int,
+    amount_rub: int,
+) -> None:
+    """Persist an invoice before exposing its payment link to the user."""
+    payment_id = _clean_text(payment_id, 160)
+    user_id, chat_id = int(user_id), int(chat_id)
+    credits, amount_rub = int(credits), int(amount_rub)
+    if not payment_id or user_id <= 0 or chat_id == 0:
+        raise ValueError("Invalid Marketplace payment identity")
+    if MARKETPLACE_TOPUP_PACKAGES_RUB.get(credits) != amount_rub:
+        raise ValueError("Unknown Marketplace credit package")
+    init_schema(db_path)
+    con = connect(db_path)
+    now_ts = int(time.time())
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        row = con.execute(
+            "SELECT user_id,chat_id,credits,amount_rub FROM marketplace_topup_outbox WHERE payment_id=?",
+            (payment_id,),
+        ).fetchone()
+        if row:
+            if (int(row[0]), int(row[1]), int(row[2]), int(row[3])) != (user_id, chat_id, credits, amount_rub):
+                raise ValueError("Marketplace payment ID reused with conflicting terms")
+        else:
+            con.execute(
+                """INSERT INTO marketplace_topup_outbox(
+                       payment_id,provider,user_id,chat_id,credits,amount_rub,status,created_ts,updated_ts
+                   ) VALUES (?, 'yookassa', ?, ?, ?, ?, 'awaiting_payment', ?, ?)""",
+                (payment_id, user_id, chat_id, credits, amount_rub, now_ts, now_ts),
+            )
+        con.commit()
+    except Exception:
+        with contextlib.suppress(Exception):
+            con.rollback()
+        raise
+    finally:
+        con.close()
+
+
+def set_marketplace_topup_message(db_path: str, payment_id: str, message_id: int) -> None:
+    init_schema(db_path)
+    with _marketplace_db_connection(db_path) as con:
+        con.execute(
+            "UPDATE marketplace_topup_outbox SET message_id=?,updated_ts=? WHERE payment_id=?",
+            (int(message_id), int(time.time()), _clean_text(payment_id, 160)),
+        )
+
+
+def _marketplace_topup_row(db_path: str, payment_id: str) -> dict[str, Any] | None:
+    init_schema(db_path)
+    with _marketplace_db_connection(db_path) as con:
+        row = con.execute(
+            """SELECT payment_id,user_id,chat_id,message_id,credits,amount_rub,status,attempts
+               FROM marketplace_topup_outbox WHERE payment_id=?""",
+            (_clean_text(payment_id, 160),),
+        ).fetchone()
+    if row is None:
+        return None
+    return {
+        "payment_id": str(row[0]), "user_id": int(row[1]), "chat_id": int(row[2]),
+        "message_id": int(row[3] or 0), "credits": int(row[4]), "amount_rub": int(row[5]),
+        "status": str(row[6]), "attempts": int(row[7]),
+    }
+
+
+def _mark_marketplace_topup_paid(db_path: str, payment_id: str) -> None:
+    now_ts = int(time.time())
+    init_schema(db_path)
+    with _marketplace_db_connection(db_path) as con:
+        con.execute(
+            """UPDATE marketplace_topup_outbox
+               SET status=CASE WHEN status='delivered' THEN status ELSE 'paid_pending_delivery' END,
+                   paid_ts=COALESCE(paid_ts,?),updated_ts=?
+               WHERE payment_id=? AND status IN ('awaiting_payment','paid_pending_delivery','delivered')""",
+            (now_ts, now_ts, _clean_text(payment_id, 160)),
+        )
+
+
+def _mark_marketplace_topup_failed(db_path: str, payment_id: str, reason: str) -> None:
+    init_schema(db_path)
+    with _marketplace_db_connection(db_path) as con:
+        con.execute(
+            """UPDATE marketplace_topup_outbox SET status='failed',last_error=?,updated_ts=?
+               WHERE payment_id=? AND status='awaiting_payment'""",
+            (_clean_text(reason, 240), int(time.time()), _clean_text(payment_id, 160)),
+        )
+
+
+def _touch_marketplace_topup(db_path: str, payment_id: str) -> None:
+    init_schema(db_path)
+    with _marketplace_db_connection(db_path) as con:
+        con.execute(
+            "UPDATE marketplace_topup_outbox SET updated_ts=? WHERE payment_id=? AND status!='delivered'",
+            (int(time.time()), _clean_text(payment_id, 160)),
+        )
+
+
+async def _notify_marketplace_topup(application: Any, row: dict[str, Any], text: str) -> None:
+    message_id = int(row.get("message_id") or 0)
+    if message_id:
+        try:
+            await application.bot.edit_message_text(
+                chat_id=int(row["chat_id"]), message_id=message_id, text=text,
+                disable_web_page_preview=True,
+            )
+            return
+        except Exception:
+            pass
+    with contextlib.suppress(Exception):
+        await application.bot.send_message(
+            chat_id=int(row["chat_id"]), text=text, disable_web_page_preview=True
+        )
+
+
+async def _deliver_marketplace_topup(mod: Any, application: Any, payment_id: str) -> tuple[bool, str]:
+    db_path = str(getattr(mod, "DB_PATH", "") or "")
+    row = _marketplace_topup_row(db_path, payment_id)
+    if row is None:
+        return False, "pending"
+    if row["status"] == "delivered":
+        return True, "delivered"
+    if row["status"] not in {"paid_pending_delivery", "awaiting_payment"}:
+        return False, row["status"]
+
+    bridge_url = (os.environ.get("BILLING_BRIDGE_URL") or "").strip()
+    secret = (os.environ.get("BILLING_BRIDGE_SECRET") or "").strip()
+    if not bridge_url.startswith("https://") or len(secret) < 32:
+        error = "Marketplace billing bridge is not configured"
+        with _marketplace_db_connection(db_path) as con:
+            con.execute(
+                "UPDATE marketplace_topup_outbox SET attempts=attempts+1,last_error=?,updated_ts=? WHERE payment_id=?",
+                (error, int(time.time()), payment_id),
+            )
+        return False, "configuration"
+
+    event = {
+        "telegram_user_id": row["user_id"],
+        "provider": "yookassa",
+        "payment_id": row["payment_id"],
+        "credits": row["credits"],
+        "amount_minor": row["amount_rub"] * 100,
+        "currency": "RUB",
+    }
+    body = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        secret.encode("utf-8"), timestamp.encode("ascii") + b"." + body, hashlib.sha256
+    ).hexdigest()
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            response = await client.post(
+                bridge_url,
+                content=body,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Neyronix-Timestamp": timestamp,
+                    "X-Neyronix-Signature": signature,
+                },
+            )
+        if response.status_code == 200:
+            result = response.json()
+            if result.get("ok") is True and isinstance(result.get("balance"), int):
+                now_ts = int(time.time())
+                with _marketplace_db_connection(db_path) as con:
+                    con.execute(
+                        """UPDATE marketplace_topup_outbox SET status='delivered',attempts=attempts+1,
+                           last_error=NULL,delivered_ts=?,updated_ts=? WHERE payment_id=?""",
+                        (now_ts, now_ts, payment_id),
+                    )
+                await _notify_marketplace_topup(
+                    application, row,
+                    f"✅ Оплата ЮKassa подтверждена. В WebApp начислено {row['credits']} кредитов за {row['amount_rub']} ₽. Доступный баланс: {result['balance']} кредитов.",
+                )
+                return True, "delivered"
+        detail = "Telegram account is not linked to Marketplace" if response.status_code == 409 else f"bridge HTTP {response.status_code}"
+        if response.status_code == 409:
+            detail = "Аккаунт Telegram пока не связан с WebApp"
+        if response.status_code in {401, 403}:
+            detail = "Marketplace billing bridge rejected the signature"
+    except Exception as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+    with _marketplace_db_connection(db_path) as con:
+        con.execute(
+            """UPDATE marketplace_topup_outbox SET attempts=attempts+1,last_error=?,updated_ts=?
+               WHERE payment_id=? AND status!='delivered'""",
+            (_clean_text(detail, 240), int(time.time()), payment_id),
+        )
+    if detail == "Аккаунт Telegram пока не связан с WebApp":
+        await _notify_marketplace_topup(
+            application, row,
+            "⚠️ Платёж подтверждён, но аккаунт Telegram ещё не связан с WebApp. Откройте WebApp и войдите в него через Telegram этим же аккаунтом. Начисление повторится автоматически; повторно платить не нужно. Если баланс не обновится, отправьте поддержке номер платежа: "
+            + row["payment_id"],
+        )
+    else:
+        await _notify_marketplace_topup(
+            application, row,
+            "⌛ Платёж подтверждён, начисление в WebApp задерживается. Повторно платить не нужно: система повторит начисление автоматически. Если баланс не обновится, передайте поддержке номер платежа: "
+            + row["payment_id"],
+        )
+    return False, "pending"
+
+
+async def poll_yoo_marketplace_topup(
+    mod: Any, context: Any, chat_id: int, message_id: int, user_id: int,
+    payment_id: str, credits: int, amount_rub: int,
+) -> None:
+    db_path = str(getattr(mod, "DB_PATH", "") or "")
+    deadline = time.time() + max(60, int(getattr(mod, "YOO_PAYMENT_POLL_SECONDS", 900) or 900))
+    try:
+        while time.time() < deadline:
+            payment = await mod._yoo_get_payment(payment_id)
+            status = str((payment or {}).get("status") or "").lower()
+            if status == "succeeded":
+                amount = (payment or {}).get("amount") or {}
+                try:
+                    paid = float(amount.get("value") or 0)
+                except (TypeError, ValueError):
+                    paid = 0.0
+                expected = MARKETPLACE_TOPUP_PACKAGES_RUB.get(int(credits))
+                metadata = (payment or {}).get("metadata") or {}
+                if (
+                    str(metadata.get("kind") or "") != "marketplace_credit_topup"
+                    or int(metadata.get("user_id") or 0) != int(user_id)
+                    or int(metadata.get("credits") or 0) != int(credits)
+                    or int(metadata.get("amount_rub") or 0) != int(amount_rub)
+                    or expected != int(amount_rub)
+                    or str(amount.get("currency") or "").upper() != "RUB"
+                    or abs(paid - float(amount_rub)) > 0.001
+                ):
+                    raise ValueError("YooKassa Marketplace payment does not match the saved invoice")
+                _mark_marketplace_topup_paid(db_path, payment_id)
+                delivered, state = await _deliver_marketplace_topup(mod, context.application, payment_id)
+                if delivered:
+                    return
+                if state != "pending":
+                    await _edit(
+                        context, chat_id, message_id,
+                        "✅ Оплата подтверждена. Начисление в WebApp поставлено на повторную обработку. Повторно платить не нужно.",
+                    )
+                    return
+                return
+            if status in {"canceled", "cancelled", "failed"}:
+                _mark_marketplace_topup_failed(db_path, payment_id, f"YooKassa status: {status}")
+                await _edit(context, chat_id, message_id, f"❌ Оплата Marketplace не завершена. Статус: {status}.")
+                return
+            await asyncio.sleep(max(2.0, float(getattr(mod, "YOO_PAYMENT_POLL_INTERVAL_S", 5) or 5)))
+        await _edit(
+            context, chat_id, message_id,
+            "⌛ Оплата пока не подтверждена. Проверьте её позже в WebApp-балансе. Если деньги списались, повторно не платите — укажите этот номер платежа поддержке: "
+            + payment_id,
+        )
+    except Exception as exc:
+        logger = getattr(mod, "log", None)
+        if logger:
+            logger.exception("Marketplace YooKassa top-up failed payment_id=%s: %r", payment_id, exc)
+        await _edit(
+            context, chat_id, message_id,
+            "⚠️ Не удалось проверить пополнение Marketplace автоматически. Повторно платить не нужно. Номер платежа для поддержки: "
+            + payment_id,
+        )
+
+
+async def marketplace_topup_recovery_tick(context: Any) -> None:
+    mod = context.job.data["mod"]
+    application = context.application
+    db_path = str(getattr(mod, "DB_PATH", "") or "")
+    init_schema(db_path)
+    now_ts = int(time.time())
+    with _marketplace_db_connection(db_path) as con:
+        rows = con.execute(
+            """SELECT payment_id,user_id,chat_id,message_id,credits,amount_rub,status,attempts
+               FROM marketplace_topup_outbox
+               WHERE status IN ('awaiting_payment','paid_pending_delivery') AND updated_ts<=?
+               ORDER BY created_ts LIMIT 30""",
+            (now_ts - 50,),
+        ).fetchall()
+    for raw in rows:
+        row = {
+            "payment_id": str(raw[0]), "user_id": int(raw[1]), "chat_id": int(raw[2]),
+            "message_id": int(raw[3] or 0), "credits": int(raw[4]), "amount_rub": int(raw[5]),
+            "status": str(raw[6]), "attempts": int(raw[7]),
+        }
+        try:
+            _touch_marketplace_topup(db_path, row["payment_id"])
+            if row["status"] == "awaiting_payment":
+                payment = await mod._yoo_get_payment(row["payment_id"])
+                status = str((payment or {}).get("status") or "").lower()
+                if status in {"canceled", "cancelled", "failed"}:
+                    _mark_marketplace_topup_failed(db_path, row["payment_id"], f"YooKassa status: {status}")
+                    continue
+                if status != "succeeded":
+                    continue
+                amount = (payment or {}).get("amount") or {}
+                metadata = (payment or {}).get("metadata") or {}
+                try:
+                    paid = float(amount.get("value") or 0)
+                except (TypeError, ValueError):
+                    paid = 0.0
+                if (
+                    str(metadata.get("kind") or "") != "marketplace_credit_topup"
+                    or int(metadata.get("user_id") or 0) != row["user_id"]
+                    or int(metadata.get("credits") or 0) != row["credits"]
+                    or int(metadata.get("amount_rub") or 0) != row["amount_rub"]
+                    or MARKETPLACE_TOPUP_PACKAGES_RUB.get(row["credits"]) != row["amount_rub"]
+                    or str(amount.get("currency") or "").upper() != "RUB"
+                    or abs(paid - float(row["amount_rub"])) > 0.001
+                ):
+                    raise ValueError("YooKassa Marketplace payment does not match the saved invoice")
+                _mark_marketplace_topup_paid(db_path, row["payment_id"])
+            await _deliver_marketplace_topup(mod, application, row["payment_id"])
+        except Exception as exc:
+            logger = getattr(mod, "log", None)
+            if logger:
+                logger.exception("Marketplace top-up recovery failed payment_id=%s: %r", row["payment_id"], exc)
 
 
 def _parse_telegram_payload(mod: Any, payload: str, rub: float) -> tuple[str, dict[str, Any]]:
@@ -439,6 +785,9 @@ def patch_runtime(mod: Any) -> bool:
     async def yoo_credit(context: Any, chat_id: int, message_id: int, user_id: int, payment_id: str, credits: int, amount_rub: int):
         return await poll_yoo_credit(mod, context, chat_id, message_id, user_id, payment_id, credits, amount_rub)
 
+    async def yoo_marketplace(context: Any, chat_id: int, message_id: int, user_id: int, payment_id: str, credits: int, amount_rub: int):
+        return await poll_yoo_marketplace_topup(mod, context, chat_id, message_id, user_id, payment_id, credits, amount_rub)
+
     async def crypto_wallet(context: Any, chat_id: int, message_id: int, user_id: int, invoice_id: str, usd_amount: float):
         return await poll_crypto_wallet(mod, context, chat_id, message_id, user_id, invoice_id, usd_amount)
 
@@ -457,11 +806,13 @@ def patch_runtime(mod: Any) -> bool:
 
     yoo_sub._prod_v119_payment = True  # type: ignore[attr-defined]
     yoo_credit._prod_v119_payment = True  # type: ignore[attr-defined]
+    yoo_marketplace._prod_v119_payment = True  # type: ignore[attr-defined]
     crypto_wallet._prod_v119_payment = True  # type: ignore[attr-defined]
     crypto_sub._prod_v119_payment = True  # type: ignore[attr-defined]
     successful._prod_v119_payment = True  # type: ignore[attr-defined]
     mod._poll_yoo_subscription_payment = yoo_sub
     mod._poll_yoo_credit_payment = yoo_credit
+    mod._poll_yoo_marketplace_topup = yoo_marketplace
     mod._poll_crypto_invoice = crypto_wallet
     mod._poll_crypto_sub_invoice = crypto_sub
     mod.on_successful_payment = successful
@@ -474,5 +825,9 @@ __all__ = [
     "process_once",
     "successful_payment_handler",
     "precheckout_handler",
+    "register_marketplace_topup",
+    "set_marketplace_topup_message",
+    "marketplace_topup_recovery_tick",
+    "poll_yoo_marketplace_topup",
     "patch_runtime",
 ]
