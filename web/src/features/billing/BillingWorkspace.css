@@ -32,3 +32,13 @@
 .credit-support-actions{display:flex;flex-direction:column;gap:10px;min-width:220px}
 .credit-workspace .alert code{display:inline-block;margin-left:4px}
 @media(max-width:700px){.credit-heading,.credit-support{align-items:stretch;grid-template-columns:1fr;flex-direction:column;padding:17px}.credit-summary{grid-template-columns:1fr}.credit-panel{padding:17px}.credit-support-actions{min-width:0}.credit-ledger-row{align-items:flex-start}.credit-ledger-row b{font-size:13px}}
+
+.credit-topup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:14px 0}
+.credit-topup-option{display:grid;gap:7px;min-height:74px;padding:13px;border:1px solid #b8d5ee;border-radius:14px;background:#fff;color:#183252;text-align:left;cursor:pointer}
+.credit-topup-option:hover{border-color:#468bd2;background:#f7fbff}
+.credit-topup-option strong{font-size:15px}
+.credit-topup-option span{color:#1768bd;font-size:17px;font-weight:850}
+.credit-topup-return{display:grid;gap:10px;margin-top:12px;padding:13px;border:1px solid #c5ddf6;border-radius:14px;background:#fff;color:#425a72;line-height:1.45}
+.credit-topup-unavailable{padding:10px;border-radius:12px;background:#fff4e8;color:#785321}
+.credit-topup-return .button{justify-self:start}
+@media(max-width:700px){.credit-topup-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.credit-topup-return .button{width:100%}}
