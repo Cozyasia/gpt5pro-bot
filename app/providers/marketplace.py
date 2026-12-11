@@ -88,40 +88,84 @@ def _write_image(directory: Path, filename: str, content: bytes) -> Path:
 
 
 def _voiceover_config() -> dict[str, str]:
+    provider = os.getenv("MARKETPLACE_TTS_PROVIDER", "auto").strip().lower() or "auto"
+    if provider not in {"auto", "openai", "yandex"}:
+        raise RuntimeError("MARKETPLACE_TTS_PROVIDER должен быть auto, openai или yandex.")
+
+    yandex_api_key = (
+        os.getenv("YANDEX_SPEECHKIT_API_KEY", "").strip()
+        or os.getenv("YANDEX_API_KEY", "").strip()
+    )
+    use_yandex = provider == "yandex" or (provider == "auto" and bool(yandex_api_key))
+    if use_yandex:
+        if not yandex_api_key:
+            raise RuntimeError(
+                "Для голоса Yandex SpeechKit задайте YANDEX_SPEECHKIT_API_KEY "
+                "для сервисного аккаунта с ролью ai.speechkit-tts.user."
+            )
+        speed = float(os.getenv("MARKETPLACE_YANDEX_SPEED", "1.0"))
+        if not 0.1 <= speed <= 3.0:
+            raise RuntimeError("MARKETPLACE_YANDEX_SPEED должен быть в диапазоне от 0.1 до 3.0.")
+        return {
+            "provider": "yandex",
+            "api_key": yandex_api_key,
+            "voice": os.getenv("MARKETPLACE_YANDEX_VOICE", "marina").strip() or "marina",
+            "emotion": os.getenv("MARKETPLACE_YANDEX_EMOTION", "friendly").strip() or "friendly",
+            "speed": str(speed),
+        }
+
     api_key = os.getenv("OPENAI_TTS_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key or api_key.startswith("sk-or-"):
         raise RuntimeError("Для AI-озвучки Marketplace не настроен OpenAI TTS.")
     return {
+        "provider": "openai",
         "api_key": api_key,
         "base_url": (os.getenv("OPENAI_TTS_BASE_URL", "").strip() or "https://api.openai.com/v1").rstrip("/"),
         "model": os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip(),
-        "voice": "nova",
+        "voice": os.getenv("OPENAI_TTS_VOICE", "nova").strip() or "shimmer",
     }
 
 
 def _create_voiceover(text: str, config: dict[str, str]) -> bytes:
-    payload: dict[str, str] = {
-        "model": config["model"],
-        "voice": config["voice"],
-        "input": text,
-        "response_format": "mp3",
-    }
-    if config["model"] == "gpt-4o-mini-tts":
-        payload["instructions"] = (
-            "Speak the supplied text exactly as written in natural standard Russian (ru-RU), "
-            "with a warm, clear advertising voice and a measured pace. Do not translate, rewrite, "
-            "omit words, or add product claims."
-        )
     timeout = httpx.Timeout(connect=20.0, read=180.0, write=30.0, pool=20.0)
     try:
-        response = httpx.post(
-            f"{config['base_url']}/audio/speech",
-            headers={"Authorization": f"Bearer {config['api_key']}", "Content-Type": "application/json"},
-            json=payload,
-            timeout=timeout,
-            follow_redirects=True,
-            trust_env=False,
-        )
+        if config["provider"] == "yandex":
+            response = httpx.post(
+                "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize",
+                headers={"Authorization": f"Api-Key {config['api_key']}"},
+                data={
+                    "text": text,
+                    "lang": "ru-RU",
+                    "voice": config["voice"],
+                    "emotion": config["emotion"],
+                    "speed": config["speed"],
+                    "format": "mp3",
+                },
+                timeout=timeout,
+                follow_redirects=True,
+                trust_env=False,
+            )
+        else:
+            payload: dict[str, str] = {
+                "model": config["model"],
+                "voice": config["voice"],
+                "input": text,
+                "response_format": "mp3",
+            }
+            if config["model"] == "gpt-4o-mini-tts":
+                payload["instructions"] = (
+                    "Speak the supplied text exactly as written in natural standard Russian (ru-RU), "
+                    "with a warm, clear advertising voice and a measured pace. Do not translate, rewrite, "
+                    "omit words, or add product claims."
+                )
+            response = httpx.post(
+                f"{config['base_url']}/audio/speech",
+                headers={"Authorization": f"Bearer {config['api_key']}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=timeout,
+                follow_redirects=True,
+                trust_env=False,
+            )
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         raise RuntimeError(f"Сервис AI-озвучки вернул HTTP {exc.response.status_code}.") from exc
@@ -131,7 +175,6 @@ def _create_voiceover(text: str, config: dict[str, str]) -> bytes:
     if not audio or len(audio) > 8 * 1024 * 1024:
         raise RuntimeError("Сервис AI-озвучки вернул пустой или слишком большой файл.")
     return audio
-
 
 def _ffmpeg_binary() -> str:
     ffmpeg = os.getenv("FFMPEG_BIN", "").strip() or shutil.which("ffmpeg")
@@ -155,7 +198,7 @@ def _mux_voiceover(video_path: Path, audio_bytes: bytes, duration_seconds: int) 
             [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(video_path), "-i", str(audio_path),
-                "-filter:a", "atempo=1.15,apad,atrim=duration=" + str(duration_seconds),
+                "-filter:a", "apad,atrim=duration=" + str(duration_seconds),
                 "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration_seconds),
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
                 "-movflags", "+faststart", str(output_path),

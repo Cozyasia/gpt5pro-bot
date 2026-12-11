@@ -131,6 +131,7 @@ export type ApiClient = {
   downloadVideo: (taskId: string) => Promise<string>;
   downloadMarketplaceImage: (taskId: string, imageIndex: number) => Promise<string>;
   downloadMarketplaceVideo: (taskId: string) => Promise<string>;
+  createMarketplaceVideoDownload: (taskId: string) => Promise<{ url: string; file_name: string; expires_in: number }>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
   getMedicalOverview: () => Promise<MedicalOverview>;
@@ -232,6 +233,7 @@ export const apiClient: ApiClient = {
     if (!response.ok) throw new Error(`Не удалось загрузить видео Marketplace: ${response.status}`);
     return URL.createObjectURL(await response.blob());
   },
+  createMarketplaceVideoDownload: (taskId) => request(`${API_BASE}/api/v1/marketplace/tasks/${taskId}/video/download-link`, { method: 'POST' }),
   loginWithTelegram: async (initData) => {
     const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram`, { method: 'POST', body: JSON.stringify({ init_data: initData }) });
     window.localStorage.setItem(TOKEN_KEY, response.access_token);

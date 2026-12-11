@@ -1,4 +1,4 @@
-import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, FormEvent, MouseEvent, useEffect, useRef, useState } from 'react';
 import { ApiError, apiClient, Task } from '../../api/client';
 import './MarketplaceWorkspace.css';
 
@@ -102,6 +102,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   const [history, setHistory] = useState<Task[]>([]);
   const [result, setResult] = useState<OutputImage[]>([]);
   const [videoResult, setVideoResult] = useState<{ url: string; name: string } | null>(null);
+  const [videoDownloadBusy, setVideoDownloadBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -360,6 +361,47 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     setVideoResult(null);
     setResult(loaded);
     setTask(item);
+  };
+
+  const handleMarketplaceVideoDownload = async (event: MouseEvent<HTMLAnchorElement>) => {
+    const webApp = window.Telegram?.WebApp;
+    if (!webApp) return;
+    event.preventDefault();
+    if (!task || videoDownloadBusy) return;
+
+    setVideoDownloadBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const file = await apiClient.createMarketplaceVideoDownload(task.id);
+      if (webApp.downloadFile) {
+        webApp.downloadFile({ url: file.url, file_name: file.file_name }, (accepted) => {
+          setVideoDownloadBusy(false);
+          setNotice(accepted ? 'Telegram начал скачивание MP4.' : 'Скачивание MP4 отменено.');
+        });
+        return;
+      }
+
+      if (webApp.openLink) {
+        webApp.openLink(file.url);
+        setVideoDownloadBusy(false);
+        setNotice('Открываю MP4 для скачивания.');
+        return;
+      }
+
+      const link = document.createElement('a');
+      link.href = file.url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setVideoDownloadBusy(false);
+      setNotice('Открываю MP4 для скачивания.');
+    } catch (downloadError) {
+      setVideoDownloadBusy(false);
+      setError(downloadError instanceof Error ? downloadError.message : 'Не удалось подготовить MP4 к скачиванию.');
+    }
   };
 
   const confirm = async () => {
@@ -664,7 +706,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         </div>}
         {videoResult && <article className="marketplace-video-result">
           <video src={videoResult.url} controls playsInline preload="metadata" />
-          <div><strong>Вертикальный видеообзор · MP4</strong><a href={videoResult.url} download={videoResult.name}>Скачать MP4</a></div>
+          <div><strong>Вертикальный видеообзор · MP4</strong><a href={videoResult.url} download={videoResult.name} onClick={(event) => void handleMarketplaceVideoDownload(event)}>{videoDownloadBusy ? "Готовлю MP4…" : "Скачать MP4"}</a></div>
         </article>}
         {result.length > 0 && <div className="marketplace-result-grid">{result.map((image) => (
           <article className="marketplace-result-card" key={task.id + '-' + image.index}>
