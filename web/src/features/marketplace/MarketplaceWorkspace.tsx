@@ -12,7 +12,8 @@ type Quote = {
 };
 type OutputImage = { index: number; label: string; name: string; url: string };
 type PublicImage = { index: number; label?: string; name?: string };
-type MarketplaceTaskResult = { images?: PublicImage[]; marketplace?: string; model?: string };
+type OutputMode = 'photos' | 'infographics' | 'video' | 'complete';
+type MarketplaceTaskResult = { images?: PublicImage[]; marketplace?: string; model?: string; media_type?: string; video_url?: string; seconds?: number };
 
 const marketplaces = [
   { id: 'wildberries', label: 'Wildberries' },
@@ -25,6 +26,30 @@ const marketplaces = [
 
 function marketplaceName(value: string) {
   return marketplaces.find((item) => item.id === value)?.label || value;
+}
+
+const outputOptions: Array<{ id: OutputMode; title: string; description: string }> = [
+  { id: 'photos', title: 'Студийные фото', description: '3 кадра: главное фото и два выбранных ракурса' },
+  { id: 'infographics', title: 'Главное фото + инфографика', description: '2 файла: чистая обложка и отдельная инфографика' },
+  { id: 'video', title: 'Видеообзор товара', description: 'Вертикальный ролик 9:16 · 15 секунд · AI-озвучка' },
+  { id: 'complete', title: 'Полный комплект', description: '4 студийных фото и отдельная инфографика · 5 файлов' },
+];
+
+const shotRoleOptions = [
+  { id: 'angle', label: 'Дополнительный ракурс' },
+  { id: 'detail', label: 'Крупная деталь' },
+  { id: 'lifestyle', label: 'Сцена использования' },
+  { id: 'packaging', label: 'Товар и упаковка' },
+  { id: 'contents', label: 'Комплектация' },
+];
+
+const defaultShotRoles: Record<'photos' | 'complete', string[]> = {
+  photos: ['angle', 'detail'],
+  complete: ['angle', 'detail', 'lifestyle'],
+};
+
+function outputSummary(output: OutputMode) {
+  return outputOptions.find((item) => item.id === output)?.description || 'Комплект товара';
 }
 
 function resultImages(task: Task): PublicImage[] {
@@ -45,10 +70,13 @@ function statusLabel(task: Task) {
 
 export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
   const [marketplace, setMarketplace] = useState('wildberries');
+  const [output, setOutput] = useState<OutputMode>('infographics');
+  const [shotRoles, setShotRoles] = useState<string[]>([]);
   const [product, setProduct] = useState('');
   const [characteristics, setCharacteristics] = useState('');
   const [infographicFacts, setInfographicFacts] = useState('');
   const [style, setStyle] = useState('');
+  const [videoScript, setVideoScript] = useState('');
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [prepared, setPrepared] = useState<{ projectId: string; assetIds: string[] } | null>(null);
@@ -56,6 +84,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   const [task, setTask] = useState<Task | null>(null);
   const [history, setHistory] = useState<Task[]>([]);
   const [result, setResult] = useState<OutputImage[]>([]);
+  const [videoResult, setVideoResult] = useState<{ url: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -65,6 +94,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     resultUrls.current.forEach((url) => URL.revokeObjectURL(url));
     resultUrls.current = [];
     setResult([]);
+    setVideoResult(null);
     setTask(null);
   };
 
@@ -98,6 +128,12 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     setQuote(null);
     setError(null);
     clearResult();
+  };
+
+  const suggestVideoScript = () => {
+    const facts = [characteristics.trim(), infographicFacts.trim()].filter(Boolean).join('. ');
+    const draft = ['Знакомьтесь: ' + product.trim() + '.', facts, 'Показываем товар крупно и со всех важных сторон.'].filter(Boolean).join(' ');
+    changeForm(() => setVideoScript(draft.slice(0, 1200)));
   };
 
   const handleFiles = (event: ChangeEvent<HTMLInputElement>) => {
@@ -154,6 +190,14 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       setError('Добавьте фотографии товара, его название и подтверждённые характеристики.');
       return;
     }
+    if ((output === 'photos' || output === 'complete') && shotRoles.length !== (output === 'photos' ? 2 : 3)) {
+      setError('Выберите нужное количество дополнительных кадров.');
+      return;
+    }
+    if (output === 'video' && (!videoScript.trim() || videoScript.trim().split(/\s+/).length > 40 || videoScript.length > 1200)) {
+      setError('Для ролика добавьте текст озвучки до 40 слов. Проверьте его перед расчётом.');
+      return;
+    }
     if (!isAuthenticated) {
       setNotice('Войдите через Telegram, чтобы сохранить фотографии и рассчитать стоимость.');
       onRequireAuth?.();
@@ -171,8 +215,12 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         project_id: uploaded.projectId,
         asset_ids: uploaded.assetIds,
         marketplace,
-        output: 'infographics',
+        output,
         brief: buildBrief(),
+        shot_roles: output === 'photos' || output === 'complete' ? shotRoles : [],
+        video_script: output === 'video' ? videoScript.trim() : '',
+        video_duration_seconds: output === 'video' ? 15 : undefined,
+        aspect_ratio: output === 'video' ? '9:16' : undefined,
       };
       const estimate = await apiClient.estimate('marketplace', payload);
       setQuote({
@@ -200,9 +248,21 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     throw new Error('Создание занимает дольше обычного. Проверьте результат во вкладке Marketplace через минуту.');
   };
 
-  const loadImages = async (item: Task) => {
+  const loadResult = async (item: Task) => {
+    const value = item.result && typeof item.result === 'object' && !Array.isArray(item.result)
+      ? item.result as MarketplaceTaskResult
+      : {};
+    if (value.media_type === 'video' || value.video_url) {
+      const url = await apiClient.downloadMarketplaceVideo(item.id);
+      resultUrls.current.forEach((previous) => URL.revokeObjectURL(previous));
+      resultUrls.current = [url];
+      setResult([]);
+      setVideoResult({ url, name: 'marketplace-product-review.mp4' });
+      setTask(item);
+      return;
+    }
     const images = resultImages(item);
-    if (!images.length) throw new Error('Готовые изображения не найдены в результате.');
+    if (!images.length) throw new Error('Готовые файлы не найдены в результате.');
     const loaded: OutputImage[] = [];
     for (const image of images) {
       const url = await apiClient.downloadMarketplaceImage(item.id, image.index);
@@ -215,6 +275,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     }
     resultUrls.current.forEach((url) => URL.revokeObjectURL(url));
     resultUrls.current = loaded.map((image) => image.url);
+    setVideoResult(null);
     setResult(loaded);
     setTask(item);
   };
@@ -243,10 +304,10 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       if (completed.state !== 'completed') {
         throw new Error(completed.error || 'Не удалось создать карточку товара. Если кредиты резервировались, они будут возвращены.');
       }
-      await loadImages(completed);
+      await loadResult(completed);
       setQuote(null);
       setHistory((items) => [completed, ...items.filter((item) => item.id !== completed.id)]);
-      setNotice('Готово: главное фото и отдельная инфографика сохранены в истории задач.');
+      setNotice('Готово: ' + outputSummary(output) + '. Результат сохранён в истории Marketplace.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось создать карточку товара.');
     } finally {
@@ -264,7 +325,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     setBusy(true);
     setError(null);
     try {
-      await loadImages(item);
+      await loadResult(item);
       setNotice('Открыт сохранённый результат.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось открыть карточку из истории.');
@@ -279,9 +340,9 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         <div>
           <div className="eyebrow">🛍️ AI-студия товаров</div>
           <h1>Marketplace</h1>
-          <p>Создайте комплект товара прямо в WebApp: чистое главное фото и отдельную инфографику на основе ваших подтверждённых фактов.</p>
+          <p>Создавайте студийные фото, инфографику, вертикальные видеообзоры или полный комплект для выбранной площадки.</p>
         </div>
-        <div className="marketplace-badge">Главное фото + инфографика</div>
+        <div className="marketplace-badge">4 формата результата</div>
       </div>
 
       <div className="marketplace-guideline">
@@ -292,7 +353,38 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
 
       <form className="marketplace-form" onSubmit={(event) => void estimate(event)}>
         <div className="marketplace-section">
-          <div className="marketplace-kicker">01 · Площадка</div>
+          <div className="marketplace-kicker">01 · Формат результата</div>
+          <div className="marketplace-output-grid" role="radiogroup" aria-label="Формат Marketplace">
+            {outputOptions.map((item) => <button
+              className={'marketplace-output-option' + (output === item.id ? ' selected' : '')}
+              key={item.id}
+              type="button"
+              role="radio"
+              aria-checked={output === item.id}
+              onClick={() => changeForm(() => {
+                setOutput(item.id);
+                setShotRoles(item.id === 'photos' || item.id === 'complete' ? [...defaultShotRoles[item.id]] : []);
+              })}
+            ><strong>{item.title}</strong><span>{item.description}</span></button>)}
+          </div>
+          {(output === 'photos' || output === 'complete') && <div className="marketplace-shot-choices">
+            <strong>Дополнительные кадры</strong>
+            <span>Выберите ровно {output === 'photos' ? '2' : '3'} кадра. Главное фото уже включено.</span>
+            <div className="marketplace-shot-grid">{shotRoleOptions.map((item) => {
+              const checked = shotRoles.includes(item.id);
+              const limit = output === 'photos' ? 2 : 3;
+              return <label className={'marketplace-shot-option' + (checked ? ' selected' : '')} key={item.id}>
+                <input type="checkbox" checked={checked} disabled={!checked && shotRoles.length >= limit} onChange={() => changeForm(() => setShotRoles((roles) => checked ? roles.filter((role) => role !== item.id) : [...roles, item.id]))} />
+                <span>{item.label}</span>
+              </label>;
+            })}</div>
+            <small>Выбрано: {shotRoles.length} из {output === 'photos' ? '2' : '3'}.</small>
+          </div>}
+          {output === 'video' && <p className="marketplace-video-note">Для ролика используется первое загруженное фото. Формат — вертикальный 9:16, 15 секунд; текст озвучки будет показан и проверен до расчёта.</p>}
+        </div>
+
+        <div className="marketplace-section">
+          <div className="marketplace-kicker">02 · Площадка</div>
           <label className="marketplace-field">
             <span>Где разместите товар?</span>
             <select value={marketplace} onChange={(event) => changeForm(() => setMarketplace(event.target.value))}>
@@ -302,7 +394,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         </div>
 
         <div className="marketplace-section">
-          <div className="marketplace-kicker">02 · Фотографии товара</div>
+          <div className="marketplace-kicker">03 · Фотографии товара</div>
           <div className="marketplace-upload-row">
             <div>
               <h2>Загрузите исходные фото</h2>
@@ -324,7 +416,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         </div>
 
         <div className="marketplace-section">
-          <div className="marketplace-kicker">03 · Подтверждённое описание</div>
+          <div className="marketplace-kicker">04 · Подтверждённое описание</div>
           <label className="marketplace-field">
             <span>Название товара</span>
             <input value={product} onChange={(event) => changeForm(() => setProduct(event.target.value))} maxLength={180} placeholder="Например: малахитовый флакон для духов Bohemia" />
@@ -341,6 +433,11 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
             <span>Стиль и ограничения <small>необязательно</small></span>
             <input value={style} onChange={(event) => changeForm(() => setStyle(event.target.value))} maxLength={500} placeholder="Например: сохранить цвет флакона и золотую крышку" />
           </label>
+          {output === 'video' && <label className="marketplace-field">
+            <span>Текст озвучки <small>до 40 слов</small></span>
+            <textarea value={videoScript} onChange={(event) => changeForm(() => setVideoScript(event.target.value))} rows={4} maxLength={1200} placeholder="Только проверенные сведения о товаре. Этот текст будет произнесён в ролике." />
+            <button className="button secondary marketplace-script-draft" type="button" onClick={suggestVideoScript} disabled={!product.trim() || !characteristics.trim()}>Собрать черновик из заполненных фактов</button>
+          </label>}
         </div>
 
         <div className="marketplace-submit-row">
@@ -352,15 +449,19 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       </form>
 
       {quote && <section className="marketplace-quote" aria-live="polite">
-        <div><div className="marketplace-kicker">Расчёт готов · {marketplaceName(marketplace)}</div><h2>{quote.credits} кредитов</h2><p>Провайдер: {quote.provider}. Создадим два файла: главное фото и отдельную инфографику.</p></div>
+        <div><div className="marketplace-kicker">Расчёт готов · {marketplaceName(marketplace)}</div><h2>{quote.credits} кредитов</h2><p>Провайдер: {quote.provider}. Результат: {outputSummary(output)}. Запуск после отдельного подтверждения.</p></div>
         <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy}>
           {busy ? 'Создаём карточку…' : 'Подтвердить за ' + quote.credits + ' кредитов'}
         </button>
       </section>}
 
       {task && <section className="marketplace-result" aria-live="polite">
-        <div className="marketplace-result-title"><div><div className="marketplace-kicker">Результат</div><h2>Карточка товара</h2></div><span className="marketplace-state">{statusLabel(task)}</span></div>
+        <div className="marketplace-result-title"><div><div className="marketplace-kicker">Результат</div><h2>{output === 'video' ? 'Видеообзор товара' : 'Материалы товара'}</h2></div><span className="marketplace-state">{statusLabel(task)}</span></div>
         {task.error && <p className="marketplace-error">{task.error}</p>}
+        {videoResult && <article className="marketplace-video-result">
+          <video src={videoResult.url} controls playsInline preload="metadata" />
+          <div><strong>Вертикальный видеообзор · MP4</strong><a href={videoResult.url} download={videoResult.name}>Скачать MP4</a></div>
+        </article>}
         {result.length > 0 && <div className="marketplace-result-grid">{result.map((image) => (
           <article className="marketplace-result-card" key={task.id + '-' + image.index}>
             <img src={image.url} alt={image.label} />
