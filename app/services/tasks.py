@@ -4,7 +4,7 @@ import json
 from sqlalchemy import select, update
 
 from app.db import Database
-from app.models import GenerationTask, TaskState
+from app.models import CreditReservation, GenerationTask, TaskState
 
 
 _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
@@ -74,6 +74,21 @@ class TaskService:
             session.add(task)
             session.flush()
             return task
+
+    def discard_unreserved_draft(self, task_id: str) -> bool:
+        """Remove a draft when payment cannot be reserved, leaving no phantom task."""
+        with self.db.session() as session:
+            task = session.get(GenerationTask, task_id)
+            if task is None or task.state is not TaskState.DRAFT:
+                return False
+            reservation = session.scalar(
+                select(CreditReservation).where(CreditReservation.task_id == task_id)
+            )
+            if reservation is not None:
+                return False
+            session.delete(task)
+            session.flush()
+            return True
 
     def claim(self, task_id: str) -> GenerationTask | None:
         with self.db.session() as session:
