@@ -1,12 +1,34 @@
-from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
 from app.models import CreditReservation, User
+from app.services.billing_bridge import (
+    BillingAccountNotFound,
+    BillingPaymentConflict,
+    credit_telegram_marketplace_payment,
+    verify_bridge_signature,
+)
 from app.services.credits import CreditService
 
 
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
+
+MARKETPLACE_TOPUP_PACKAGES = [
+    {"credits": 1000, "amount_rub": 990},
+    {"credits": 3000, "amount_rub": 2790},
+    {"credits": 7000, "amount_rub": 6290},
+]
+
+
+class MarketplaceTopupEvent(BaseModel):
+    telegram_user_id: int = Field(gt=0)
+    provider: str
+    payment_id: str = Field(min_length=1, max_length=160)
+    credits: int = Field(gt=0, le=100_000)
+    amount_minor: int = Field(gt=0, le=100_000_000)
+    currency: str
 
 
 @router.get("/balance")
@@ -29,12 +51,53 @@ def get_ledger(user: User = Depends(get_current_user), db: Database = Depends(ge
 
 
 @router.get("/pricing")
-def get_pricing():
+def get_pricing(request: Request):
+    bridge_secret = getattr(request.app.state.config, "billing_bridge_secret", "")
+    topups_enabled = len(bridge_secret or "") >= 32
     return {
         "currency": "credits",
         "items": {"text": 1, "image": 10},
         "note": "Final cost is confirmed before generation.",
+        "marketplace_topups_enabled": topups_enabled,
+        "topup_packages": MARKETPLACE_TOPUP_PACKAGES if topups_enabled else [],
     }
+
+
+@router.post("/internal/marketplace-topups")
+async def receive_marketplace_topup(request: Request, db: Database = Depends(get_database)):
+    secret = getattr(request.app.state.config, "billing_bridge_secret", "")
+    if len(secret or "") < 32:
+        raise HTTPException(status_code=503, detail="Marketplace payment bridge is not configured")
+    body = await request.body()
+    if len(body) > 4096:
+        raise HTTPException(status_code=413, detail="Payment event is too large")
+    timestamp = request.headers.get("X-Neyronix-Timestamp", "")
+    signature = request.headers.get("X-Neyronix-Signature", "")
+    if not verify_bridge_signature(body, timestamp, signature, secret):
+        raise HTTPException(status_code=401, detail="Invalid payment bridge signature")
+    try:
+        event = MarketplaceTopupEvent.model_validate_json(body)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="Invalid payment event") from exc
+    try:
+        result = credit_telegram_marketplace_payment(
+            db,
+            telegram_user_id=event.telegram_user_id,
+            provider=event.provider,
+            payment_id=event.payment_id,
+            credits=event.credits,
+            amount_minor=event.amount_minor,
+            currency=event.currency,
+        )
+    except BillingAccountNotFound as exc:
+        raise HTTPException(status_code=409, detail="Telegram account is not linked to Marketplace") from exc
+    except BillingPaymentConflict as exc:
+        raise HTTPException(status_code=409, detail="Payment ID was reused with different terms") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    result["ok"] = True
+    return result
 
 
 @router.get("/reservations")
