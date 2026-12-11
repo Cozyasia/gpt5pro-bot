@@ -174,13 +174,13 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
           <div className="eyebrow">ПОПОЛНЕНИЕ И ПОМОЩЬ</div>
           <h2>Нужны кредиты или помощь с операцией?</h2>
           <p>Платёж из Telegram-бота сейчас не переносится автоматически в WebApp-баланс. Чтобы не отправить вас на оплату в другой кошелёк, сначала уточните пополнение у поддержки.</p>
-          <p>Скопируйте сообщение с балансом и временем, затем откройте Telegram-бота NEYRONIX.</p>
+          <p>Скопируйте обращение, откройте чат NEYRONIX в Telegram и передайте текст администратору. В нём уже будут баланс, время и код запроса.</p>
         </div>
         <div className="credit-support-actions">
           <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>
             {copyState === 'copied' ? 'Сообщение скопировано' : copyState === 'failed' ? 'Не удалось скопировать' : 'Скопировать обращение'}
           </button>
-          <a className="button primary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть Telegram</a>
+          <a className="button primary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
         </div>
       </section>
     </section>
