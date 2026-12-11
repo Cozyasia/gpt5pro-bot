@@ -332,12 +332,13 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         edit_model_allowlist=settings.comet_web_image_edit_models,
         credits=settings.comet_web_image_credits,
     )
+    comet_video_client = CometOpenAIVideoClient(
+        settings.comet_api_key,
+        settings.comet_base_url,
+        settings.comet_timeout_s,
+    )
     comet_video_provider = CometVideoProvider(
-        CometOpenAIVideoClient(
-            settings.comet_api_key,
-            settings.comet_base_url,
-            settings.comet_timeout_s,
-        ),
+        comet_video_client,
         model_allowlist=settings.comet_web_video_models,
         credits=settings.comet_web_video_credits,
         enabled=settings.comet_video_enabled,
@@ -348,6 +349,10 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         edit_model_allowlist=settings.comet_web_image_edit_models,
         credits=settings.comet_web_image_credits,
         data_dir=settings.data_dir,
+        video_client=comet_video_client,
+        video_model_allowlist=settings.comet_web_video_models,
+        video_credits=settings.comet_web_video_credits,
+        video_enabled=settings.comet_video_enabled,
     )
     if not api_key:
         return {
