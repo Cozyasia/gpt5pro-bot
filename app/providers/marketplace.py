@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import base64
 import ipaddress
-import re
+import os
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -11,11 +13,24 @@ from uuid import UUID
 import httpx
 
 from neyrobot_prod.marketplace_assets import build_infographic, format_marketplace_image
-from neyrobot_prod.marketplace_generation import GenerationRequest, build_product_image_prompt
+from neyrobot_prod.marketplace_generation import (
+    GenerationRequest,
+    build_product_image_prompt,
+    build_product_video_prompt,
+)
 from neyrobot_prod.marketplace_image_provider import ReferenceImage, _image_file
 from neyrobot_prod.marketplace_profiles import marketplace_profile
-from neyrobot_prod.marketplace_studio import Marketplace, Output
+from neyrobot_prod.marketplace_studio import Marketplace, Output, SHOT_ROLE_INSTRUCTIONS, SHOT_ROLE_NAMES
 from app.providers.base import CostEstimate, ProviderCapabilities, ProviderRequest, ProviderResult
+
+
+_IMAGE_OUTPUTS = {Output.PHOTOS, Output.INFOGRAPHICS, Output.COMPLETE}
+_ROLE_COUNTS = {Output.PHOTOS: 2, Output.INFOGRAPHICS: 0, Output.VIDEO: 0, Output.COMPLETE: 3}
+_MAIN_SHOTS = {
+    Output.PHOTOS: ("main", "главное изображение товара, ракурс три четверти, весь товар в кадре"),
+    Output.INFOGRAPHICS: ("main", "главное фото товара целиком, крупно, по центру; чистая обложка без текста и графики"),
+    Output.COMPLETE: ("main", "главное фото товара целиком, крупно, ракурс три четверти; чистая обложка без текста и графики"),
+}
 
 
 def _is_public_image_url(value: str) -> bool:
@@ -72,8 +87,93 @@ def _write_image(directory: Path, filename: str, content: bytes) -> Path:
     return destination
 
 
+def _voiceover_config() -> dict[str, str]:
+    api_key = os.getenv("OPENAI_TTS_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
+    if not api_key or api_key.startswith("sk-or-"):
+        raise RuntimeError("Для AI-озвучки Marketplace не настроен OpenAI TTS.")
+    return {
+        "api_key": api_key,
+        "base_url": (os.getenv("OPENAI_TTS_BASE_URL", "").strip() or "https://api.openai.com/v1").rstrip("/"),
+        "model": os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip(),
+        "voice": "nova",
+    }
+
+
+def _create_voiceover(text: str, config: dict[str, str]) -> bytes:
+    payload: dict[str, str] = {
+        "model": config["model"],
+        "voice": config["voice"],
+        "input": text,
+        "response_format": "mp3",
+    }
+    if config["model"] == "gpt-4o-mini-tts":
+        payload["instructions"] = (
+            "Speak the supplied text exactly as written in natural standard Russian (ru-RU), "
+            "with a warm, clear advertising voice and a measured pace. Do not translate, rewrite, "
+            "omit words, or add product claims."
+        )
+    timeout = httpx.Timeout(connect=20.0, read=180.0, write=30.0, pool=20.0)
+    try:
+        response = httpx.post(
+            f"{config['base_url']}/audio/speech",
+            headers={"Authorization": f"Bearer {config['api_key']}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=timeout,
+            follow_redirects=True,
+            trust_env=False,
+        )
+        response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise RuntimeError(f"Сервис AI-озвучки вернул HTTP {exc.response.status_code}.") from exc
+    except httpx.HTTPError as exc:
+        raise RuntimeError("Не удалось создать AI-озвучку ролика.") from exc
+    audio = bytes(response.content or b"")
+    if not audio or len(audio) > 8 * 1024 * 1024:
+        raise RuntimeError("Сервис AI-озвучки вернул пустой или слишком большой файл.")
+    return audio
+
+
+def _ffmpeg_binary() -> str:
+    ffmpeg = os.getenv("FFMPEG_BIN", "").strip() or shutil.which("ffmpeg")
+    if not ffmpeg:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError) as exc:
+            raise RuntimeError("FFmpeg недоступен для сборки ролика с AI-озвучкой.") from exc
+    return ffmpeg
+
+
+def _mux_voiceover(video_path: Path, audio_bytes: bytes, duration_seconds: int) -> None:
+    ffmpeg = _ffmpeg_binary()
+    with tempfile.TemporaryDirectory(prefix="neyronix-marketplace-voice-") as temp_dir:
+        root = Path(temp_dir)
+        audio_path = root / "voiceover.mp3"
+        output_path = root / "product-review.mp4"
+        audio_path.write_bytes(audio_bytes)
+        result = subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(video_path), "-i", str(audio_path),
+                "-filter:a", "atempo=1.15,apad,atrim=duration=" + str(duration_seconds),
+                "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration_seconds),
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
+                "-movflags", "+faststart", str(output_path),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=int(os.getenv("FFMPEG_MUX_TIMEOUT_S", "240")),
+            check=False,
+        )
+        if result.returncode != 0 or not output_path.is_file() or output_path.stat().st_size < 1024:
+            raise RuntimeError("Не удалось собрать видеообзор с AI-озвучкой.")
+        replacement = video_path.with_suffix(".vo.mp4")
+        replacement.write_bytes(output_path.read_bytes())
+        replacement.replace(video_path)
+
+
 class MarketplaceProvider:
-    """Generate the approved main photo and separate full-frame infographic."""
+    """Generate the selected marketplace photo package or a vertical product video."""
 
     def __init__(
         self,
@@ -83,6 +183,10 @@ class MarketplaceProvider:
         edit_model_allowlist: tuple[str, ...],
         credits: int,
         data_dir: str,
+        video_client=None,
+        video_model_allowlist: tuple[str, ...] = (),
+        video_credits: int = 45,
+        video_enabled: bool = False,
     ):
         allowed = set(model_allowlist)
         self.model = next(
@@ -92,27 +196,83 @@ class MarketplaceProvider:
         self.client = client
         self.credits = max(1, int(credits))
         self.data_dir = data_dir
+        self.video_client = video_client
+        self.video_model = next(
+            (str(item).strip().removeprefix("comet:") for item in video_model_allowlist if str(item).strip()),
+            "",
+        )
+        self.video_credits = max(1, int(video_credits))
+        self.video_enabled = bool(video_enabled)
+
+    @property
+    def image_available(self) -> bool:
+        return bool(self.model and getattr(self.client, "available", False))
+
+    @property
+    def video_available(self) -> bool:
+        return bool(
+            self.video_enabled
+            and self.video_model
+            and self.video_client
+            and getattr(self.video_client, "available", False)
+        )
 
     @property
     def available(self) -> bool:
-        return bool(self.model and getattr(self.client, "available", False))
+        return self.image_available or self.video_available
 
     def capabilities(self) -> ProviderCapabilities:
-        return ProviderCapabilities(frozenset({"marketplace", "image_edit"}), "comet-marketplace")
+        return ProviderCapabilities(
+            frozenset({"marketplace", "image_edit", "product_video", "voiceover"}),
+            "comet-marketplace",
+        )
+
+    @staticmethod
+    def _shot_plan(output: Output, raw_roles: object) -> tuple[tuple[str, str], ...]:
+        if output not in _IMAGE_OUTPUTS:
+            raise ValueError("Для видео используется отдельный видеоконвейер.")
+        roles = raw_roles if isinstance(raw_roles, list) else []
+        required = _ROLE_COUNTS[output]
+        if (
+            len(roles) != required
+            or len(set(roles)) != len(roles)
+            or any(not isinstance(role, str) or role not in SHOT_ROLE_INSTRUCTIONS for role in roles)
+        ):
+            raise ValueError("План дополнительных кадров не соответствует выбранному комплекту.")
+        main = _MAIN_SHOTS[output]
+        return (main, *((role, SHOT_ROLE_INSTRUCTIONS[role]) for role in roles))
 
     def estimate_cost(self, request: ProviderRequest) -> CostEstimate:
-        if not self.available:
+        payload = request.payload
+        try:
+            output = Output(str(payload.get("output") or ""))
+        except ValueError as exc:
+            raise ValueError("Выберите формат результата Marketplace.") from exc
+        if output == Output.VIDEO:
+            if not self.video_available:
+                raise RuntimeError("Видеогенерация Marketplace через Comet сейчас не настроена.")
+            script = str(payload.get("video_script") or "").strip()
+            if not script or len(script.split()) > 40 or len(script) > 1200:
+                raise ValueError("Для видеоролика нужен проверенный текст озвучки до 40 слов.")
+            if payload.get("video_duration_seconds") != 15 or payload.get("aspect_ratio") != "9:16":
+                raise ValueError("Видеоролик Marketplace создаётся в формате 9:16 длительностью 15 секунд.")
+            _voiceover_config()
+            _ffmpeg_binary()
+            return CostEstimate(credits=self.video_credits, provider_name="comet-marketplace-video")
+        if not self.image_available:
             raise RuntimeError("Comet marketplace image editing is not configured")
         if not self.model:
             raise RuntimeError("No Comet image-edit model is enabled for Marketplace")
-        return CostEstimate(credits=self.credits, provider_name="comet-marketplace")
+        shots = self._shot_plan(output, payload.get("shot_roles", []))
+        return CostEstimate(credits=self.credits * len(shots), provider_name="comet-marketplace")
 
     def create(self, request: ProviderRequest) -> ProviderResult:
         payload = request.payload
         try:
             marketplace = Marketplace(str(payload.get("marketplace") or ""))
+            output = Output(str(payload.get("output") or ""))
         except ValueError as exc:
-            raise ValueError("Выберите поддерживаемый маркетплейс.") from exc
+            raise ValueError("Выберите поддерживаемую площадку и формат Marketplace.") from exc
         brief = str(payload.get("brief") or "").strip()
         asset_ids = payload.get("asset_ids")
         reference_paths = payload.get("reference_paths")
@@ -139,59 +299,107 @@ class MarketplaceProvider:
                 ReferenceImage(filename=f"reference-{index}{path.suffix or '.jpg'}", content=content, mime_type=mime_type)
             )
 
-        task_id = str(UUID(str(payload.get("task_id") or "")))
+        try:
+            task_id = str(UUID(str(payload.get("task_id") or "")))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Некорректный ID задания Marketplace.") from exc
         try:
             user_id = int(payload.get("user_id"))
         except (TypeError, ValueError) as exc:
             raise ValueError("Не удалось определить владельца задания.") from exc
-        profile = marketplace_profile(marketplace.value)
+        task_directory = Path(self.data_dir).resolve() / "generated" / str(user_id) / f"marketplace-{task_id}"
+        task_directory.mkdir(parents=True, exist_ok=True)
+
         generation = GenerationRequest(
-            output=Output.INFOGRAPHICS,
+            output=output,
             marketplace=marketplace.value,
             reference_file_ids=tuple(str(item) for item in asset_ids),
             brief=brief,
-        )
-        prompt = build_product_image_prompt(
-            generation,
-            shot_instruction="главное фото товара целиком, крупно, по центру; чистая обложка без текста и графики",
+            video_script=str(payload.get("video_script") or "").strip(),
+            video_duration_seconds=int(payload.get("video_duration_seconds") or 15),
+            aspect_ratio=str(payload.get("aspect_ratio") or "9:16"),
+            shot_roles=tuple(str(item) for item in payload.get("shot_roles", []) if isinstance(item, str)),
         )
 
+        if output == Output.VIDEO:
+            if not self.video_available:
+                raise RuntimeError("Видеогенерация Marketplace через Comet сейчас не настроена.")
+            script = generation.video_script
+            voice_config = _voiceover_config()
+            video_path = task_directory / "01-product-review.mp4"
+            self.video_client.generate(
+                model=self.video_model,
+                prompt=build_product_video_prompt(generation),
+                input_reference_path=str(Path(reference_paths[0]).resolve()),
+                mime_type=references[0].mime_type,
+                seconds=15,
+                size="720x1280",
+                output_path=str(video_path),
+            )
+            if not video_path.is_file() or video_path.stat().st_size < 1024:
+                raise RuntimeError("Comet не сохранил готовое видео Marketplace.")
+            audio = _create_voiceover(script, voice_config)
+            _mux_voiceover(video_path, audio, 15)
+            return ProviderResult(
+                {
+                    "media_type": "video",
+                    "marketplace": marketplace.value,
+                    "model": self.video_model,
+                    "video_path": str(video_path),
+                    "seconds": 15,
+                    "size": "720x1280",
+                },
+                {"kind": "marketplace", "provider": "comet-marketplace-video", "model": self.video_model},
+            )
+
+        if not self.image_available:
+            raise RuntimeError("Comet marketplace image editing is not configured")
+        shots = self._shot_plan(output, payload.get("shot_roles", []))
         image_file = _image_file(tuple(references))
         image_name = Path(getattr(image_file, "name", "product-reference.jpg")).name
         input_mime = references[0].mime_type if len(references) == 1 else "image/jpeg"
+        generated: list[tuple[str, Path]] = []
         try:
-            with tempfile.TemporaryDirectory(prefix="neyronix-marketplace-") as temp_dir:
-                reference_path = Path(temp_dir) / image_name
-                image_file.seek(0)
-                reference_path.write_bytes(image_file.read())
-                response = self.client.edit(
-                    model=self.model,
-                    prompt=prompt,
-                    image_path=str(reference_path),
-                    mime_type=input_mime,
-                    size=profile.provider_size,
-                    quality="medium",
-                    output_format="png",
-                )
+            for index, (name, instruction) in enumerate(shots, start=1):
+                with tempfile.TemporaryDirectory(prefix="neyronix-marketplace-") as temp_dir:
+                    reference_path = Path(temp_dir) / image_name
+                    image_file.seek(0)
+                    reference_path.write_bytes(image_file.read())
+                    response = self.client.edit(
+                        model=self.model,
+                        prompt=build_product_image_prompt(generation, shot_instruction=instruction),
+                        image_path=str(reference_path),
+                        mime_type=input_mime,
+                        size=marketplace_profile(marketplace.value).provider_size,
+                        quality="medium",
+                        output_format="png",
+                    )
+                image_url = response.get("image_url") if isinstance(response, dict) else None
+                if not isinstance(image_url, str) or not image_url:
+                    raise RuntimeError("Comet did not return a product image")
+                image_content = format_marketplace_image(_image_bytes(image_url), marketplace.value)
+                image_path = _write_image(task_directory, f"{index:02d}-{name}.png", image_content)
+                generated.append((name, image_path))
         finally:
             image_file.close()
 
-        image_url = response.get("image_url") if isinstance(response, dict) else None
-        if not isinstance(image_url, str) or not image_url:
-            raise RuntimeError("Comet did not return a product image")
-        main_image = format_marketplace_image(_image_bytes(image_url), marketplace.value)
-        infographic = build_infographic(main_image, brief, marketplace=marketplace.value)
+        if output in {Output.INFOGRAPHICS, Output.COMPLETE}:
+            infographic = build_infographic(
+                generated[0][1].read_bytes(),
+                brief,
+                marketplace=marketplace.value,
+            )
+            generated.append(
+                ("infographic", _write_image(task_directory, f"{len(generated) + 1:02d}-infographic.png", infographic))
+            )
 
-        task_directory = Path(self.data_dir).resolve() / "generated" / str(user_id) / f"marketplace-{task_id}"
-        task_directory.mkdir(parents=True, exist_ok=True)
-        main_path = _write_image(task_directory, "01-main.png", main_image)
-        infographic_path = _write_image(task_directory, "02-infographic.png", infographic)
         result = {
+            "media_type": "images",
             "marketplace": marketplace.value,
             "model": self.model,
             "images": [
-                {"path": str(main_path), "name": "01-main.png", "label": "Главное фото"},
-                {"path": str(infographic_path), "name": "02-infographic.png", "label": "Инфографика"},
+                {"path": str(path), "name": path.name, "label": "Инфографика" if name == "infographic" else "Главное фото" if name == "main" else SHOT_ROLE_NAMES.get(name, name)}
+                for name, path in generated
             ],
         }
         return ProviderResult(
