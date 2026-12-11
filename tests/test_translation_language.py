@@ -1,5 +1,5 @@
 import ast,re,unittest
-from test_seedance_aspect_selection import patched_source
+from tests.test_seedance_aspect_selection import patched_source
 
 class TestTranslationLanguage(unittest.TestCase):
  @classmethod
