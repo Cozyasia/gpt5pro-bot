@@ -599,7 +599,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           </div>}
         </div>
         <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || Boolean(acceptedTaskId) || (quote.balance !== null && quote.balance < quote.credits)}>
-          {busy ? 'Запускаем…' : acceptedTaskId ? `Задача ${acceptedTaskId.slice(0, 8)} принята — генерация идёт` : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
+          {busy ? 'Запускаем…' : acceptedTaskId ? 'Генерация выполняется' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
         </button>
       </section>}
 
