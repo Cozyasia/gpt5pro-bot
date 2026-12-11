@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 from dataclasses import dataclass
 
@@ -58,6 +60,22 @@ DEFAULT_COMET_WEB_VIDEO_MODELS: tuple[str, ...] = (
 
 def _env(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
+
+
+def _billing_bridge_secret() -> str:
+    explicit = _env("BILLING_BRIDGE_SECRET")
+    if explicit:
+        return explicit
+    # Domain-separated key derived from the Telegram bot token already shared by
+    # the bot and Web API; this avoids adding another Render env var.
+    bot_token = _env("BOT_TOKEN") or _env("TELEGRAM_BOT_TOKEN")
+    if not bot_token:
+        return ""
+    return hmac.new(
+        bot_token.encode("utf-8"),
+        b"neyronix-marketplace-topup-bridge:v1",
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -149,7 +167,7 @@ class RuntimeConfig:
             telegram_login_client_id=_env("TELEGRAM_LOGIN_CLIENT_ID"),
             telegram_login_client_secret=_env("TELEGRAM_LOGIN_CLIENT_SECRET"),
             session_secret=_env("SESSION_SECRET"),
-            billing_bridge_secret=_env("BILLING_BRIDGE_SECRET"),
+            billing_bridge_secret=_billing_bridge_secret(),
             database_url=_env("DATABASE_URL", "sqlite:////data/neyronix-web.db"),
             data_dir=_env("DATA_DIR", "/tmp/neyronix-data"),
             web_origins=origins,
