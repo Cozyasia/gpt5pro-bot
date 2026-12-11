@@ -347,7 +347,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       return;
     }
     const estimateToConfirm = quote;
-    let acceptedTaskId: string | null = null;
+    let serverAcceptedTaskId: string | null = null;
     setBusy(true);
     setError(null);
     setApiRequestId(null);
@@ -361,7 +361,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         estimated_credits: estimateToConfirm.credits,
         estimate_token: estimateToConfirm.estimate_token,
       });
-      acceptedTaskId = created.id;
+      serverAcceptedTaskId = created.id;
       const started: Task = { ...created, result: null };
       setTask(started);
       setAcceptedTaskId(created.id);
@@ -415,8 +415,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           ? ' Откройте личный кабинет, выберите пакет пополнения и после оплаты вернитесь к генерации.'
           : ' Пополнение пока не настроено; откройте личный кабинет или отправьте обращение в поддержку.';
         setError(`Недостаточно кредитов в балансе WebApp.${balanceText} Запрос отклонён до создания задачи: генерация не запускалась, кредиты не списаны и не зарезервированы.${topupAdvice}`);
-      } else if (acceptedTaskId) {
-        setAcceptedTaskId(acceptedTaskId);
+      } else if (serverAcceptedTaskId) {
+        setAcceptedTaskId(serverAcceptedTaskId);
         setNotice(null);
         setError(`Сервер принял задачу ${acceptedTaskId}, но сейчас не удалось получить её статус или открыть файл. Не отправляйте запуск повторно: проверьте историю Marketplace и баланс, затем передайте номер задачи в поддержку.`);
       } else if (/Credit estimate is stale|Estimate expired|Estimate does not match request|Invalid or expired estimate token/i.test(message) || apiError?.status === 409) {
