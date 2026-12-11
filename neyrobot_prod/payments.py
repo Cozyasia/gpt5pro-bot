@@ -10,6 +10,7 @@ import json
 import os
 import time
 import sqlite3
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -206,6 +207,38 @@ async def _edit(context: Any, chat_id: int, message_id: int, text: str) -> None:
 MARKETPLACE_TOPUP_PACKAGES_RUB = {1000: 990, 3000: 2790, 7000: 6290}
 
 
+def marketplace_billing_bridge_config() -> tuple[str, str]:
+    bridge_url = (os.environ.get("BILLING_BRIDGE_URL") or "").strip()
+    if not bridge_url:
+        webapp_url = (os.environ.get("WEBAPP_URL") or "").strip()
+        host = urlsplit(webapp_url).hostname or ""
+        if host == "neyronix-web.onrender.com":
+            bridge_url = "https://neyronix-web-api.onrender.com/api/v1/billing/internal/marketplace-topups"
+
+    secret = (os.environ.get("BILLING_BRIDGE_SECRET") or "").strip()
+    if not secret:
+        bot_token = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+        if bot_token:
+            secret = hmac.new(
+                bot_token.encode("utf-8"),
+                b"neyronix-marketplace-topup-bridge:v1",
+                hashlib.sha256,
+            ).hexdigest()
+    return bridge_url, secret
+
+
+def secure_payments_enabled() -> bool:
+    configured = os.environ.get("NEYRONIX_SECURE_PAYMENTS_ENABLED")
+    if configured is not None and configured.strip():
+        return configured.strip().lower() in {"1", "true", "yes", "on"}
+    staging = (os.environ.get("NEYRONIX_STAGING") or "").strip().lower()
+    if staging:
+        return staging in {"1", "true", "yes", "on"}
+    return "staging" in " ".join(
+        (os.environ.get("PUBLIC_URL") or "", os.environ.get("WEBAPP_URL") or "")
+    ).lower()
+
+
 @contextmanager
 def _marketplace_db_connection(db_path: str):
     con = connect(db_path)
@@ -350,8 +383,7 @@ async def _deliver_marketplace_topup(mod: Any, application: Any, payment_id: str
     if row["status"] not in {"paid_pending_delivery", "awaiting_payment"}:
         return False, row["status"]
 
-    bridge_url = (os.environ.get("BILLING_BRIDGE_URL") or "").strip()
-    secret = (os.environ.get("BILLING_BRIDGE_SECRET") or "").strip()
+    bridge_url, secret = marketplace_billing_bridge_config()
     if not bridge_url.startswith("https://") or len(secret) < 32:
         error = "Marketplace billing bridge is not configured"
         with _marketplace_db_connection(db_path) as con:
