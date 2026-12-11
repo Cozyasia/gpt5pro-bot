@@ -144,6 +144,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     action();
     setQuote(null);
     setError(null);
+    setApiRequestId(null);
+    setSupportCopied(false);
     clearResult();
   };
 
@@ -165,6 +167,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     setFiles(next);
     setPrepared(null);
     setQuote(null);
+    setApiRequestId(null);
+    setSupportCopied(false);
     setError(rejected ? 'Принимаются JPG, PNG или WebP до 20 МБ каждый.' : null);
     setNotice(next.length ? 'Добавлено фотографий: ' + next.length + '. Можно прикрепить до 30.' : null);
     clearResult();
@@ -574,7 +578,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           </div>}
         </div>
         <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || (quote.balance !== null && quote.balance < quote.credits)}>
-          {busy ? 'Создаём карточку…' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
+          {busy ? 'Запускаем…' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
         </button>
       </section>}
 
