@@ -359,6 +359,7 @@ class MarketplaceProvider:
         image_name = Path(getattr(image_file, "name", "product-reference.jpg")).name
         input_mime = references[0].mime_type if len(references) == 1 else "image/jpeg"
         generated: list[tuple[str, Path]] = []
+        infographic_source: bytes | None = None
         try:
             for index, (name, instruction) in enumerate(shots, start=1):
                 with tempfile.TemporaryDirectory(prefix="neyronix-marketplace-") as temp_dir:
@@ -377,15 +378,20 @@ class MarketplaceProvider:
                 image_url = response.get("image_url") if isinstance(response, dict) else None
                 if not isinstance(image_url, str) or not image_url:
                     raise RuntimeError("Comet did not return a product image")
-                image_content = format_marketplace_image(_image_bytes(image_url), marketplace.value)
+                raw_image_content = _image_bytes(image_url)
+                if index == 1:
+                    infographic_source = raw_image_content
+                image_content = format_marketplace_image(raw_image_content, marketplace.value)
                 image_path = _write_image(task_directory, f"{index:02d}-{name}.png", image_content)
                 generated.append((name, image_path))
         finally:
             image_file.close()
 
         if output in {Output.INFOGRAPHICS, Output.COMPLETE}:
+            if infographic_source is None:
+                raise RuntimeError("Не удалось сохранить полноформатную основу инфографики.")
             infographic = build_infographic(
-                generated[0][1].read_bytes(),
+                infographic_source,
                 brief,
                 marketplace=marketplace.value,
             )
