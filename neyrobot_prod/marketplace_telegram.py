@@ -11,6 +11,7 @@ from .marketplace_studio import (
     approve_video_script, shot_role_options, required_shot_roles,
     toggle_shot_role, confirm_shotlist,
 )
+from .marketplace_assets import brief_fact_conflicts
 from .marketplace_flags import marketplace_video_generation_enabled
 from .marketplace_navigation import back, cancel
 from .marketplace_profiles import marketplace_profile
@@ -199,7 +200,7 @@ def buttons(project, *, video_enabled=None, unlimited=False):
                  ('Avito', 'avito'), ('Amazon', 'amazon'), ('Универсальный', 'generic')]]
     if project.stage == Stage.REFERENCES:
         add_photo_label = (
-            '📎 Добавить ещё фото' if project.reference_ids else '📎 Как загрузить фото'
+            '📎 Добавить ещё фото' if project.reference_ids else '📎 Добавить фото'
         )
         return [(add_photo_label, 'mp:more'), ('Продолжить', 'mp:continue'),
                 ('Назад', 'mp:back'), ('Отмена', 'mp:cancel')]
@@ -245,8 +246,8 @@ def buttons(project, *, video_enabled=None, unlimited=False):
 
 _BRIEF_PROMPTS = (
     "📝 Шаг 1/4 — товар. Как называется товар? Укажите категорию и бренд/модель, если известны. Если не уверены — опишите предмет своими словами, мы не будем угадывать скрытые сведения.",
-    "📋 Шаг 2/4 — характеристики. Какие точные данные известны: размер или объём, материал, цвет, комплектация, совместимость? Укажите только то, что подтверждено; неизвестные сведения можно пропустить.",
-    "⭐ Шаг 3/4 — факты для инфографики. Назовите до трёх подтверждённых преимуществ или характеристик, которые можно показать на карточке. Не добавляем обещания, сертификаты и свойства, которых вы не подтвердили.",
+    "📋 Шаг 2/4 — характеристики. Какие точные данные известны: размер или объём, материал, цвет, комплектация, совместимость? Укажите только подтверждённое и исправьте ошибки голосового ввода; неизвестные сведения можно пропустить.",
+    "⭐ Шаг 3/4 — факты для инфографики. Назовите до трёх коротких подтверждённых фактов или преимуществ. Если повторяете объём, материал, цвет, размер или комплектацию, используйте те же данные, что и в шаге 2. Не добавляйте обещания, сертификаты и непроверенные свойства.",
     "🎨 Шаг 4/4 — оформление. Какой фон и настроение нужны: светлая студия, премиальный тёмный фон или сцена использования? Укажите, что в товаре и упаковке нельзя менять."
 )
 
@@ -281,11 +282,18 @@ def prompt(project):
         return _BRIEF_PROMPTS[step]
     if project.stage == Stage.REVIEW:
         profile = marketplace_profile(project.marketplace.value if project.marketplace else None)
-        return (f'Проверьте бриф для {profile.name} ({profile.ratio_label}):\n\n'
-                + (project.brief or '—')
-                + '\n\nФотографий: ' + str(len(project.reference_ids))
-                + '\nПравила макета: ' + profile.summary
-                + '\nПодтвердите характеристики или вернитесь к последнему ответу.')
+        review = (f'Проверьте бриф для {profile.name} ({profile.ratio_label}):\n\n'
+                  + (project.brief or '—')
+                  + '\n\nФотографий: ' + str(len(project.reference_ids))
+                  + '\nПравила макета: ' + profile.summary)
+        conflicts = brief_fact_conflicts(project.brief)
+        if conflicts:
+            review += ('\n\n⚠️ Проверьте несовпадение между характеристиками и фактами инфографики:\n'
+                       + '\n'.join('• ' + item for item in conflicts)
+                       + '\nИсправьте последний ответ перед подтверждением.')
+        else:
+            review += '\nПодтвердите характеристики или вернитесь к последнему ответу.'
+        return review
     if project.stage == Stage.SCRIPT_REVIEW:
         return (
             'Проверьте текст, который произнесёт AI-аватар. Исправьте любые неточные '
@@ -334,6 +342,12 @@ def apply_action(project, action):
         return previous_brief_answer(project)
     if action == 'confirm':
         from .marketplace_studio import confirm_attributes
+        conflicts = brief_fact_conflicts(project.brief)
+        if conflicts:
+            raise ValueError(
+                'Нельзя подтвердить бриф: ' + '; '.join(conflicts)
+                + '. Исправьте последний ответ, затем проверьте бриф снова.'
+            )
         return confirm_attributes(project)
     if action == 'script:approve':
         return approve_video_script(project)
