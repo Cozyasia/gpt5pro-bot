@@ -102,6 +102,7 @@ def create_app(
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
     )
     app.state.db = db
     app.state.bot_token = bot_token
