@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError, apiClient, CreditLedgerEntry, CreditReservation } from '../../api/client';
+import { ApiError, apiClient, BillingPricing, CreditLedgerEntry, CreditReservation } from '../../api/client';
 import './BillingWorkspace.css';
 
 type Props = { isAuthenticated: boolean; onRequireAuth?: () => void };
@@ -36,6 +36,9 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [requestId, setRequestId] = useState<string | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [pricing, setPricing] = useState<BillingPricing | null>(null);
+  const [pricingLoaded, setPricingLoaded] = useState(false);
+  const [topupMessage, setTopupMessage] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!isAuthenticated) return;
@@ -66,6 +69,28 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    let active = true;
+    void apiClient.getBillingPricing()
+      .then((value) => { if (active) setPricing(value); })
+      .catch(() => { if (active) setPricing(null); })
+      .finally(() => { if (active) setPricingLoaded(true); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const refreshWhenReturning = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    window.addEventListener('focus', refreshWhenReturning);
+    document.addEventListener('visibilitychange', refreshWhenReturning);
+    return () => {
+      window.removeEventListener('focus', refreshWhenReturning);
+      document.removeEventListener('visibilitychange', refreshWhenReturning);
+    };
+  }, [isAuthenticated, refresh]);
+
   const reserved = reservations
     .filter((item) => item.state === 'reserved')
     .reduce((sum, item) => sum + item.credits, 0);
@@ -86,6 +111,15 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
     } catch {
       setCopyState('failed');
     }
+  };
+
+  const openMarketplaceTopup = (startParameter: string) => {
+    const username = (pricing?.bot_username || 'neyronixbot').replace(/^@/, '');
+    const url = `https://t.me/${username}?start=${encodeURIComponent(startParameter)}`;
+    setTopupMessage('Оплатите пакет в чате Telegram, затем вернитесь сюда. Баланс обновится автоматически; можно также нажать кнопку обновления.');
+    const webApp = window.Telegram?.WebApp;
+    if (webApp?.openTelegramLink) webApp.openTelegramLink(url);
+    else window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   if (!isAuthenticated) {
@@ -172,9 +206,24 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
       <section className="credit-support">
         <div>
           <div className="eyebrow">ПОПОЛНЕНИЕ И ПОМОЩЬ</div>
-          <h2>Нужны кредиты или помощь с операцией?</h2>
-          <p>Платёж из Telegram-бота сейчас не переносится автоматически в WebApp-баланс. Чтобы не отправить вас на оплату в другой кошелёк, сначала уточните пополнение у поддержки.</p>
-          <p>Скопируйте обращение, откройте чат NEYRONIX в Telegram и передайте текст администратору. В нём уже будут баланс, время и код запроса.</p>
+          <h2>Пополнить баланс WebApp</h2>
+          <p>Выберите пакет и оплатите его в чате NEYRONIX в Telegram. После подтверждения кредиты поступят именно сюда, в баланс WebApp.</p>
+          {pricingLoaded && pricing?.marketplace_topups_enabled && <div className="credit-topup-grid">
+            {pricing.topup_packages.map((item) => (
+              <button className="credit-topup-option" type="button" key={item.credits} onClick={() => openMarketplaceTopup(item.start_parameter)}>
+                <strong>{formatCredits(item.credits)}</strong>
+                <span>{item.amount_rub.toLocaleString('ru-RU')} ₽</span>
+              </button>
+            ))}
+          </div>}
+          {pricingLoaded && !pricing?.marketplace_topups_enabled && <p className="credit-topup-unavailable">Автоматическое пополнение временно не настроено. Напишите в поддержку — оплату не начинайте по старым ссылкам.</p>}
+          {!pricingLoaded && <p role="status">Проверяем доступные пакеты пополнения…</p>}
+          {topupMessage && <div className="credit-topup-return" role="status">
+            <span>{topupMessage}</span>
+            <button className="button secondary" type="button" onClick={() => void refresh()} disabled={loading}>
+              {loading ? 'Обновляем…' : 'Я оплатил — обновить баланс'}
+            </button>
+          </div>}
         </div>
         <div className="credit-support-actions">
           <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>
