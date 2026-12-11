@@ -97,6 +97,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   const [prepared, setPrepared] = useState<{ projectId: string; assetIds: string[] } | null>(null);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [task, setTask] = useState<Task | null>(null);
+  const [acceptedTaskId, setAcceptedTaskId] = useState<string | null>(null);
+  const [topupsEnabled, setTopupsEnabled] = useState(false);
   const [history, setHistory] = useState<Task[]>([]);
   const [result, setResult] = useState<OutputImage[]>([]);
   const [videoResult, setVideoResult] = useState<{ url: string; name: string } | null>(null);
@@ -126,6 +128,12 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   }, []);
 
   useEffect(() => {
+    void apiClient.getBillingPricing()
+      .then((pricing) => setTopupsEnabled(pricing.marketplace_topups_enabled))
+      .catch(() => setTopupsEnabled(false));
+  }, []);
+
+  useEffect(() => {
     if (!isAuthenticated) {
       setHistory([]);
       return;
@@ -141,6 +149,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   }, [isAuthenticated, initialTasks]);
 
   const changeForm = (action: () => void) => {
+    if (busy || acceptedTaskId) return;
     action();
     setQuote(null);
     setError(null);
@@ -248,6 +257,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
     setError(null);
     setNotice(null);
     setApiRequestId(null);
+    setAcceptedTaskId(null);
     clearResult();
     try {
       const uploaded = prepared && prepared.assetIds.length === files.length
@@ -268,6 +278,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       const availableBalance = await apiClient.getBalance()
         .then(({ credits }) => credits)
         .catch(() => null);
+      setAcceptedTaskId(null);
       setQuote({
         payload,
         provider: estimate.provider,
@@ -329,7 +340,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
   };
 
   const confirm = async () => {
-    if (!quote || busy) return;
+    if (!quote || busy || acceptedTaskId) return;
     if (!isAuthenticated) {
       setNotice('Войдите через Telegram, чтобы создать карточку.');
       onRequireAuth?.();
@@ -353,8 +364,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       acceptedTaskId = created.id;
       const started: Task = { ...created, result: null };
       setTask(started);
+      setAcceptedTaskId(created.id);
       setHistory((items) => [started, ...items.filter((item) => item.id !== started.id)]);
-      setQuote(null);
       setNotice(`Запрос принят. Задача ${created.id} запущена; видео может обрабатываться несколько минут.`);
 
       const completed = await pollTask(created.id);
@@ -366,6 +377,8 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         return;
       }
       if (completed.state === 'failed' || completed.state === 'retryable' || completed.state === 'cancelled') {
+        setQuote(null);
+        setAcceptedTaskId(null);
         setError(null);
         setNotice(completed.state === 'cancelled'
           ? 'Задача отменена. Ниже указан её номер и действия для проверки резерва.'
@@ -375,11 +388,15 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       try {
         await loadResult(completed);
       } catch {
+        setQuote(null);
+        setAcceptedTaskId(null);
         setNotice(null);
         setApiRequestId(null);
         setError(`Генерация завершилась, но файл не удалось открыть. Задача ${completed.id} сохранена в истории Marketplace; проверьте её там или отправьте номер задачи в поддержку.`);
         return;
       }
+      setQuote(null);
+      setAcceptedTaskId(null);
       setError(null);
       setNotice('Готово: ' + outputSummary(output) + '. Результат сохранён в истории Marketplace.');
     } catch (reason) {
@@ -394,13 +411,17 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
         const balanceText = availableBalance === null
           ? ` Требуется: ${estimateToConfirm.credits} кредитов; текущий баланс не удалось загрузить.`
           : ` Доступно: ${availableBalance}; требуется: ${estimateToConfirm.credits} кредитов.`;
-        setError(`Недостаточно кредитов в балансе WebApp.${balanceText} Запрос отклонён до создания задачи: генерация не запускалась, кредиты не списаны и не зарезервированы. Пополнение WebApp ещё не подключено; откройте личный кабинет или отправьте обращение в поддержку.`);
+        const topupAdvice = topupsEnabled
+          ? ' Откройте личный кабинет, выберите пакет пополнения и после оплаты вернитесь к генерации.'
+          : ' Пополнение пока не настроено; откройте личный кабинет или отправьте обращение в поддержку.';
+        setError(`Недостаточно кредитов в балансе WebApp.${balanceText} Запрос отклонён до создания задачи: генерация не запускалась, кредиты не списаны и не зарезервированы.${topupAdvice}`);
       } else if (acceptedTaskId) {
-        setQuote(null);
+        setAcceptedTaskId(acceptedTaskId);
         setNotice(null);
         setError(`Сервер принял задачу ${acceptedTaskId}, но сейчас не удалось получить её статус или открыть файл. Не отправляйте запуск повторно: проверьте историю Marketplace и баланс, затем передайте номер задачи в поддержку.`);
       } else if (/Credit estimate is stale|Estimate expired|Estimate does not match request|Invalid or expired estimate token/i.test(message) || apiError?.status === 409) {
         setQuote(null);
+        setAcceptedTaskId(null);
         setError('Расчёт устарел или изменились его параметры. Пересчитайте стоимость перед запуском. Генерация не запускалась.');
       } else {
         setError(userFacingError(reason, 'Не удалось подтвердить запуск. Проверьте историю Marketplace и баланс; если запрос не появился, пересчитайте стоимость и попробуйте ещё раз.'));
@@ -572,13 +593,13 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
             ? <p className="marketplace-quote-error" role="alert">{error}</p>
             : quote.balance !== null && quote.balance < quote.credits && <p className="marketplace-quote-error" role="status">Не хватает {quote.credits - quote.balance} кредитов. Запуск недоступен, пока на балансе WebApp не появится нужная сумма.</p>}
           {insufficientCredits && <div className="marketplace-credit-actions">
-            <a className="button secondary" href="/app?section=billing">Открыть баланс и операции</a>
+            <a className="button secondary" href="/app?section=billing">{topupsEnabled ? 'Пополнить WebApp-баланс' : 'Открыть баланс и операции'}</a>
             <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>{supportCopied ? 'Обращение скопировано' : 'Скопировать обращение'}</button>
             <a className="button secondary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
           </div>}
         </div>
-        <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || (quote.balance !== null && quote.balance < quote.credits)}>
-          {busy ? 'Запускаем…' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
+        <button className="button primary" type="button" onClick={() => void confirm()} disabled={busy || Boolean(acceptedTaskId) || (quote.balance !== null && quote.balance < quote.credits)}>
+          {busy ? 'Запускаем…' : acceptedTaskId ? 'Генерация выполняется' : quote.balance !== null && quote.balance < quote.credits ? 'Недостаточно кредитов' : 'Подтвердить за ' + quote.credits + ' кредитов'}
         </button>
       </section>}
 
