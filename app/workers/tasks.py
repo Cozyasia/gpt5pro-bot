@@ -1,17 +1,25 @@
+import logging
+
 from app.db import Database
-from app.models import CreditLedgerEntry, CreditReservation, GenerationTask, ReservationState, TaskState
+from app.models import CreditLedgerEntry, CreditReservation, GenerationTask, ReservationState, TaskState, utcnow
+from app.providers.comet import CometVideoTaskPending
 from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
 from sqlalchemy import select
+
+log = logging.getLogger(__name__)
 
 
 def run_generation_task(
     task_id: str,
     db: Database,
     providers: dict[str, ProviderAdapter],
+    allow_stale_recovery: bool = False,
 ) -> None:
     service = TaskService(db)
     task = service.claim(task_id)
+    if task is None and allow_stale_recovery:
+        task = service.claim_stale_running(task_id)
     if task is None:
         return
     model_id = str(task.payload.get("model_id") or "")
@@ -21,8 +29,26 @@ def run_generation_task(
         _settle_failure(db, task.id, f"No provider for task kind: {task.kind}", "unavailable")
         return
     try:
-        result = provider.create(ProviderRequest(kind=task.kind, payload=task.payload))
+        on_update = None
+        if task.kind == "marketplace" and str(task.payload.get("output") or "") == "video":
+            on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
+        result = provider.create(
+            ProviderRequest(
+                kind=task.kind,
+                payload=task.payload,
+                on_provider_update=on_update,
+            )
+        )
+    except CometVideoTaskPending as exc:
+        _settle_pending(db, task.id, exc, provider.capabilities().provider_name)
+        return
     except Exception as exc:
+        log.error(
+            "Generation task failed: task_id=%s provider=%s exception=%s",
+            task.id,
+            provider.capabilities().provider_name,
+            type(exc).__name__,
+        )
         _settle_failure(db, task.id, str(exc), provider.capabilities().provider_name)
         return
     _settle_success(db, task.id, result.output, provider.capabilities().provider_name)
@@ -55,3 +81,71 @@ def _settle_failure(db: Database, task_id: str, error: str, provider_name: str) 
         if reservation is not None and reservation.state is ReservationState.RESERVED:
             reservation.release_reason = error[:200]
             reservation.state = ReservationState.RELEASED
+
+
+def _persist_provider_progress(db: Database, task_id: str, progress: dict[str, str]) -> None:
+    provider_task_id = str(progress.get("provider_task_id") or "").strip()
+    if not provider_task_id:
+        return
+    status = str(progress.get("status") or "processing")[:40]
+    status_changed = False
+    with db.session() as session:
+        task = session.get(GenerationTask, task_id)
+        if task is None or task.state is not TaskState.RUNNING:
+            return
+        payload = dict(task.payload or {})
+        previous = payload.get("provider_progress")
+        previous = previous if isinstance(previous, dict) else {}
+        status_changed = (
+            str(previous.get("provider_task_id") or "") != provider_task_id
+            or str(previous.get("status") or "") != status
+        )
+        payload["provider_progress"] = {
+            "provider_task_id": provider_task_id,
+            "status": status,
+        }
+        task.payload = payload
+        task.updated_at = utcnow()
+    if status_changed:
+        log.info(
+            "Marketplace provider progress saved: task_id=%s provider_task_id=%s status=%s",
+            task_id,
+            provider_task_id,
+            status,
+        )
+
+
+def _settle_pending(
+    db: Database,
+    task_id: str,
+    error: CometVideoTaskPending,
+    provider_name: str,
+) -> None:
+    try:
+        _persist_provider_progress(
+            db,
+            task_id,
+            {
+                "provider_task_id": error.provider_task_id,
+                "status": error.status,
+            },
+        )
+    except Exception as persist_error:
+        log.error(
+            "Could not persist unresolved provider task: task_id=%s exception=%s",
+            task_id,
+            type(persist_error).__name__,
+        )
+    with db.session() as session:
+        task = session.get(GenerationTask, task_id)
+        if task is None or task.state is not TaskState.RUNNING:
+            return
+        task.provider = provider_name
+        task.error = str(error)[:500]
+        task.updated_at = utcnow()
+    log.warning(
+        "Provider task remains unresolved; credits stay reserved: task_id=%s provider_task_id=%s status=%s",
+        task_id,
+        error.provider_task_id,
+        error.status,
+    )

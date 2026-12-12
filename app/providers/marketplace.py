@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import logging
 import os
 import shutil
 import subprocess
@@ -31,6 +32,21 @@ _MAIN_SHOTS = {
     Output.INFOGRAPHICS: ("main", "главное фото товара целиком, крупно, по центру; чистая обложка без текста и графики"),
     Output.COMPLETE: ("main", "главное фото товара целиком, крупно, ракурс три четверти; чистая обложка без текста и графики"),
 }
+log = logging.getLogger(__name__)
+
+
+def _notify_provider_stage(request: ProviderRequest, provider_task_id: str, status: str) -> None:
+    callback = request.on_provider_update
+    if not provider_task_id or callback is None:
+        return
+    try:
+        callback({"provider_task_id": provider_task_id, "status": status})
+    except Exception as exc:
+        log.warning(
+            "Could not persist Marketplace video stage: exception=%s status=%s",
+            type(exc).__name__,
+            status,
+        )
 
 
 def _is_public_image_url(value: str) -> bool:
@@ -320,27 +336,34 @@ class MarketplaceProvider:
         asset_ids = payload.get("asset_ids")
         reference_paths = payload.get("reference_paths")
         mime_types = payload.get("reference_mime_types")
+        progress = payload.get("provider_progress")
+        progress = progress if isinstance(progress, dict) else {}
+        provider_task_id = str(progress.get("provider_task_id") or "").strip()
+        if str(progress.get("status") or "").casefold() in {"failed", "error"}:
+            provider_task_id = ""
         if not brief or len(brief) > 4000:
             raise ValueError("Добавьте описание товара и подтверждённые характеристики.")
         if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30:
             raise ValueError("Загрузите от 1 до 30 фотографий товара.")
-        if not isinstance(reference_paths, list) or len(reference_paths) != len(asset_ids):
-            raise ValueError("Не удалось подготовить фотографии товара.")
-        if not isinstance(mime_types, list) or len(mime_types) != len(asset_ids):
-            raise ValueError("Не удалось проверить форматы фотографий товара.")
+        if not provider_task_id:
+            if not isinstance(reference_paths, list) or len(reference_paths) != len(asset_ids):
+                raise ValueError("Не удалось подготовить фотографии товара.")
+            if not isinstance(mime_types, list) or len(mime_types) != len(asset_ids):
+                raise ValueError("Не удалось проверить форматы фотографий товара.")
 
         references: list[ReferenceImage] = []
-        for index, (raw_path, raw_mime) in enumerate(zip(reference_paths, mime_types), start=1):
-            path = Path(str(raw_path)).resolve()
-            mime_type = str(raw_mime or "")
-            if mime_type not in {"image/jpeg", "image/png", "image/webp"} or not path.is_file():
-                raise ValueError("Поддерживаются только загруженные JPEG, PNG и WebP фотографии.")
-            content = path.read_bytes()
-            if not content or len(content) > 20_000_000:
-                raise ValueError("Фотография пуста или превышает 20 МБ.")
-            references.append(
-                ReferenceImage(filename=f"reference-{index}{path.suffix or '.jpg'}", content=content, mime_type=mime_type)
-            )
+        if not provider_task_id:
+            for index, (raw_path, raw_mime) in enumerate(zip(reference_paths, mime_types), start=1):
+                path = Path(str(raw_path)).resolve()
+                mime_type = str(raw_mime or "")
+                if mime_type not in {"image/jpeg", "image/png", "image/webp"} or not path.is_file():
+                    raise ValueError("Поддерживаются только загруженные JPEG, PNG и WebP фотографии.")
+                content = path.read_bytes()
+                if not content or len(content) > 20_000_000:
+                    raise ValueError("Фотография пуста или превышает 20 МБ.")
+                references.append(
+                    ReferenceImage(filename=f"reference-{index}{path.suffix or '.jpg'}", content=content, mime_type=mime_type)
+                )
 
         try:
             task_id = str(UUID(str(payload.get("task_id") or "")))
@@ -370,18 +393,29 @@ class MarketplaceProvider:
             script = generation.video_script
             voice_config = _voiceover_config()
             video_path = task_directory / "01-product-review.mp4"
-            self.video_client.generate(
+            video_result = self.video_client.generate(
                 model=self.video_model,
                 prompt=build_product_video_prompt(generation),
-                input_reference_path=str(Path(reference_paths[0]).resolve()),
-                mime_type=references[0].mime_type,
+                input_reference_path=(
+                    str(Path(reference_paths[0]).resolve())
+                    if reference_paths and not provider_task_id
+                    else None
+                ),
+                mime_type=references[0].mime_type if references else "image/jpeg",
                 seconds=15,
                 size="720x1280",
                 output_path=str(video_path),
+                provider_task_id=provider_task_id or None,
+                on_update=request.on_provider_update,
             )
             if not video_path.is_file() or video_path.stat().st_size < 1024:
                 raise RuntimeError("Comet не сохранил готовое видео Marketplace.")
+            provider_task_id = str(
+                video_result.get("provider_task_id") if isinstance(video_result, dict) else ""
+            ).strip() or provider_task_id
+            _notify_provider_stage(request, provider_task_id, "voiceover")
             audio = _create_voiceover(script, voice_config)
+            _notify_provider_stage(request, provider_task_id, "assembling")
             _mux_voiceover(video_path, audio, 15)
             return ProviderResult(
                 {

@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from contextlib import nullcontext
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 import httpx
 
@@ -483,68 +483,96 @@ class CometOpenAIVideoClient:
         seconds: int = 5,
         size: str = "1280x720",
         output_path: str | None = None,
+        provider_task_id: str | None = None,
+        on_update: Callable[[dict[str, str]], None] | None = None,
     ) -> dict[str, Any]:
         if not self.available:
             raise RuntimeError("Comet video provider is not configured")
         clean_prompt = prompt.strip()
         if not clean_prompt:
             raise ValueError("Video prompt is required")
-        if input_reference_path and not Path(input_reference_path).is_file():
+        if (
+            not provider_task_id
+            and input_reference_path
+            and not Path(input_reference_path).is_file()
+        ):
             raise RuntimeError("Uploaded reference image is unavailable")
         if seconds < 4 or seconds > 30:
             raise ValueError("Video duration must be between 4 and 30 seconds")
 
-        data = {
-            "model": model,
-            "prompt": clean_prompt,
-            "seconds": str(seconds),
-            "size": size,
-        }
-        reference_context = (
-            open(input_reference_path, "rb")
-            if input_reference_path
-            else nullcontext(None)
-        )
-        try:
-            with reference_context as reference_handle:
-                files = None
-                if reference_handle is not None:
-                    files = {"input_reference": ("reference", reference_handle, mime_type)}
-                response = httpx.post(
-                    f"{self.base_url}/v1/videos",
-                    headers={
-                        "Authorization": f"Bearer {self.api_key}",
-                        "Accept": "application/json",
-                    },
-                    data=data,
-                    files=files,
-                    timeout=min(self.timeout_s, 90.0),
-                    follow_redirects=True,
-                    trust_env=False,
-                )
-                response.raise_for_status()
-                created = response.json()
-        except FileNotFoundError as exc:
-            raise RuntimeError("Uploaded reference image is unavailable") from exc
-        except httpx.HTTPStatusError as exc:
-            detail = exc.response.text[:400].replace("\n", " ")
-            raise RuntimeError(f"Comet video request failed ({exc.response.status_code}): {detail}") from exc
-        except (httpx.HTTPError, ValueError) as exc:
-            raise RuntimeError(f"Comet video request failed: {exc}") from exc
+        def notify(task_id: str, payload: dict[str, Any]) -> None:
+            if on_update is None:
+                return
+            update = {
+                "provider_task_id": task_id,
+                "status": _video_status(payload) or "queued",
+            }
+            try:
+                on_update(update)
+            except Exception as exc:
+                raise CometVideoTaskPending(
+                    task_id,
+                    update["status"],
+                    "Could not persist the provider task state",
+                ) from exc
 
-        task_id = _video_task_id(created)
-        if not task_id:
-            raise RuntimeError("Comet returned no video task id")
+        task_id = str(provider_task_id or "").strip()
+        if task_id:
+            latest: dict[str, Any] = {}
+            notify(task_id, {"status": "resuming"})
+        else:
+            data = {
+                "model": model,
+                "prompt": clean_prompt,
+                "seconds": str(seconds),
+                "size": size,
+            }
+            reference_context = (
+                open(input_reference_path, "rb")
+                if input_reference_path
+                else nullcontext(None)
+            )
+            try:
+                with reference_context as reference_handle:
+                    files = None
+                    if reference_handle is not None:
+                        files = {"input_reference": ("reference", reference_handle, mime_type)}
+                    response = httpx.post(
+                        f"{self.base_url}/v1/videos",
+                        headers={
+                            "Authorization": f"Bearer {self.api_key}",
+                            "Accept": "application/json",
+                        },
+                        data=data,
+                        files=files,
+                        timeout=min(self.timeout_s, 90.0),
+                        follow_redirects=True,
+                        trust_env=False,
+                    )
+                    response.raise_for_status()
+                    created = response.json()
+            except FileNotFoundError as exc:
+                raise RuntimeError("Uploaded reference image is unavailable") from exc
+            except httpx.HTTPStatusError as exc:
+                detail = exc.response.text[:400].replace("\n", " ")
+                raise RuntimeError(f"Comet video request failed ({exc.response.status_code}): {detail}") from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                raise RuntimeError(f"Comet video request failed: {exc}") from exc
+
+            task_id = _video_task_id(created)
+            if not task_id:
+                raise RuntimeError("Comet returned no video task id")
+            latest = created if isinstance(created, dict) else {}
+            notify(task_id, latest)
 
         deadline = time.monotonic() + self.timeout_s
         terminal = {"completed", "succeeded", "success", "failed", "error"}
-        latest: dict[str, Any] = created if isinstance(created, dict) else {}
         while True:
             status = _video_status(latest)
             if status in terminal:
                 break
             if time.monotonic() >= deadline:
-                raise RuntimeError("Comet video task timed out while rendering")
+                raise CometVideoTaskPending(task_id, status or "processing", "Provider polling deadline reached")
             time.sleep(self.poll_s)
             try:
                 response = httpx.get(
@@ -557,11 +585,19 @@ class CometOpenAIVideoClient:
                 response.raise_for_status()
                 payload = response.json()
             except httpx.HTTPStatusError as exc:
-                detail = exc.response.text[:400].replace("\n", " ")
-                raise RuntimeError(f"Comet video status failed ({exc.response.status_code}): {detail}") from exc
+                raise CometVideoTaskPending(
+                    task_id,
+                    _video_status(latest) or "processing",
+                    f"Comet status endpoint returned HTTP {exc.response.status_code}",
+                ) from exc
             except (httpx.HTTPError, ValueError) as exc:
-                raise RuntimeError(f"Comet video status failed: {exc}") from exc
+                raise CometVideoTaskPending(
+                    task_id,
+                    _video_status(latest) or "processing",
+                    "Comet status could not be reached",
+                ) from exc
             latest = payload if isinstance(payload, dict) else {}
+            notify(task_id, latest)
 
         status = _video_status(latest)
         if status in {"failed", "error"}:
@@ -580,12 +616,14 @@ class CometOpenAIVideoClient:
         }
         if output_path and video_url:
             try:
+                notify(task_id, {"status": "downloading"})
                 saved_path = Path(output_path)
                 saved_path.parent.mkdir(parents=True, exist_ok=True)
                 media = httpx.get(video_url, timeout=min(self.timeout_s, 180.0), follow_redirects=True, trust_env=False)
                 media.raise_for_status()
                 saved_path.write_bytes(media.content)
                 result["video_path"] = str(saved_path)
+                notify(task_id, {"status": "downloaded"})
             except (httpx.HTTPError, OSError) as exc:
                 # The signed provider URL is still useful for this first room;
                 # the Web task result can fall back to it if local persistence
@@ -594,6 +632,18 @@ class CometOpenAIVideoClient:
         if not result.get("video_url") and not result.get("video_path"):
             raise RuntimeError("Comet completed the video task without a video result")
         return result
+
+
+class CometVideoTaskPending(RuntimeError):
+    """Comet accepted the video, but its final state is not yet known."""
+
+    def __init__(self, provider_task_id: str, status: str, reason: str):
+        self.provider_task_id = str(provider_task_id)
+        self.status = str(status or "processing")
+        super().__init__(
+            f"Comet video task {self.provider_task_id} is still unresolved "
+            f"(status={self.status}; {reason})"
+        )
 
 
 class CometVideoProvider:

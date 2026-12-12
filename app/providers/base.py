@@ -1,11 +1,14 @@
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 
 @dataclass(frozen=True)
 class ProviderRequest:
     kind: str
     payload: dict[str, Any]
+    on_provider_update: Callable[[dict[str, str]], None] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True)

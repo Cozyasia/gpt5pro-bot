@@ -1,10 +1,11 @@
 import hashlib
 import json
+from datetime import timedelta
 
 from sqlalchemy import select, update
 
 from app.db import Database
-from app.models import CreditReservation, GenerationTask, TaskState
+from app.models import CreditReservation, GenerationTask, TaskState, utcnow
 
 
 _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
@@ -32,6 +33,19 @@ _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
     TaskState.REFUNDED: set(),
     TaskState.CANCELLED: set(),
 }
+
+
+def marketplace_video_recovery_stale_seconds(task: GenerationTask) -> int:
+    payload = task.payload if isinstance(task.payload, dict) else {}
+    progress = payload.get("provider_progress")
+    status = str(progress.get("status") or "").casefold() if isinstance(progress, dict) else ""
+    if status in {"completed", "downloading"}:
+        return 600
+    if status in {"downloaded", "voiceover"}:
+        return 480
+    if status == "assembling":
+        return 300
+    return 120
 
 
 class TaskService:
@@ -100,6 +114,29 @@ class TaskService:
             if result.rowcount != 1:
                 return None
             return session.get(GenerationTask, task_id)
+
+    def claim_stale_running(self, task_id: str) -> GenerationTask | None:
+        """Atomically hand an abandoned Marketplace video poll to a new worker."""
+        with self.db.session() as session:
+            task = session.scalar(
+                select(GenerationTask)
+                .where(GenerationTask.id == task_id)
+                .with_for_update()
+            )
+            if task is None or task.state is not TaskState.RUNNING:
+                return None
+            if task.updated_at is None:
+                return None
+            payload = task.payload if isinstance(task.payload, dict) else {}
+            progress = payload.get("provider_progress")
+            if not isinstance(progress, dict) or not str(progress.get("provider_task_id") or "").strip():
+                return None
+            stale_before = utcnow() - timedelta(seconds=marketplace_video_recovery_stale_seconds(task))
+            if task.updated_at > stale_before:
+                return None
+            task.updated_at = utcnow()
+            session.flush()
+            return task
 
     def transition(
         self,

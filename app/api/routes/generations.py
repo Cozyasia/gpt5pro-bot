@@ -1,4 +1,5 @@
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -7,9 +8,9 @@ from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
-from app.models import Asset, GenerationTask, TaskState, User
+from app.models import Asset, GenerationTask, TaskState, User, utcnow
 from app.providers.base import ProviderRequest
-from app.services.tasks import TaskService
+from app.services.tasks import TaskService, marketplace_video_recovery_stale_seconds
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.model_catalog import default_model_for_kind, get_model_definition
@@ -378,6 +379,8 @@ def list_tasks(user: User = Depends(get_current_user), db: Database = Depends(ge
 @router.get("/tasks/{task_id}")
 def get_task(
     task_id: str,
+    background_tasks: BackgroundTasks,
+    http_request: Request,
     user: User = Depends(get_current_user),
     db: Database = Depends(get_database),
 ):
@@ -385,6 +388,31 @@ def get_task(
         task = TaskService(db).get_task(task_id, user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Task not found") from exc
+    payload = task.payload if isinstance(task.payload, dict) else {}
+    progress = payload.get("provider_progress")
+    has_provider_task = (
+        isinstance(progress, dict)
+        and bool(str(progress.get("provider_task_id") or "").strip())
+    )
+    is_stale = (
+        task.updated_at is not None
+        and task.updated_at
+        <= utcnow() - timedelta(seconds=marketplace_video_recovery_stale_seconds(task))
+    )
+    if (
+        http_request.app.state.run_tasks
+        and task.kind == "marketplace"
+        and task.state is TaskState.RUNNING
+        and has_provider_task
+        and is_stale
+    ):
+        background_tasks.add_task(
+            run_generation_task,
+            task.id,
+            db,
+            http_request.app.state.providers,
+            True,
+        )
     return {
         **public_task_history(task),
         "provider": task.provider,
