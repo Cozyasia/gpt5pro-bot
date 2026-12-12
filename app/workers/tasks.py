@@ -12,6 +12,7 @@ from app.services.work_inputs import resolve_work_input
 from app.providers.avatar import resolve_avatar_input, telegram_id
 from app.services.telegram_entitlements import has_owner_unlimited
 from app.providers.character import resolve_character, KINDS
+from app.providers.music_clip import resolve_clip
 from sqlalchemy import select
 
 log = logging.getLogger(__name__)
@@ -37,9 +38,18 @@ def run_generation_task(
         return
     try:
         on_update = None
-        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_anchor", "character_video"}:
+        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_anchor", "character_video", "music_clip"}:
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
         provider_payload = task.payload
+        if task.kind=="music_clip":
+            provider_payload=dict(task.payload)
+            inputs=resolve_clip(db,task.user_id,{k:v for k,v in task.payload.items() if k not in {'provider_progress','_clip_hashes'}})
+            if inputs["hashes"]!=task.payload.get("_clip_hashes"):
+                raise ValueError("Исходные файлы изменились")
+            if not task.payload.get("provider_progress") and not has_owner_unlimited(db,task.user_id,provider.token):
+                raise ValueError("Закрытый тест доступен только владельцу")
+            provider_payload["_clip_inputs"]=inputs
+            provider_payload["_clip_output"]=str(Path(os.getenv("DATA_DIR","/tmp/neyronix-data"))/"generated"/str(task.user_id)/f"{task.id}.mp4")
         if task.kind in KINDS:
             provider_payload=dict(task.payload)
             inputs=resolve_character(db,task.user_id,task.kind,{k:v for k,v in task.payload.items() if k not in {'provider_progress','_character_hashes'}})
