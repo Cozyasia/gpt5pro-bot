@@ -22,6 +22,7 @@ function ledgerLabel(kind: string) {
     welcome: 'Стартовые кредиты',
     topup: 'Пополнение',
     generation: 'Успешная генерация',
+    generation_unlimited: 'Генерация по безлимиту (без списания)',
     refund: 'Возврат кредитов',
     subscription: 'Начисление по тарифу',
   };
@@ -30,6 +31,7 @@ function ledgerLabel(kind: string) {
 
 export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
   const [balance, setBalance] = useState<number | null>(null);
+  const [unlimited,setUnlimited] = useState<boolean|null>(null);
   const [ledger, setLedger] = useState<CreditLedgerEntry[]>([]);
   const [reservations, setReservations] = useState<CreditReservation[]>([]);
   const [loading, setLoading] = useState(false);
@@ -52,6 +54,7 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
         apiClient.getCreditReservations(),
       ]);
       setBalance(current.credits);
+      setUnlimited(current.unlimited ?? null);
       setLedger(entries);
       setReservations(activeReservations);
     } catch (reason) {
@@ -97,7 +100,7 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
   const total = balance === null ? null : balance + reserved;
   const supportMessage = [
     'Здравствуйте. Нужна помощь с балансом NEYRONIX WebApp.',
-    `Доступно: ${balance === null ? 'не удалось загрузить' : formatCredits(balance)}.`,
+    `Доступно: ${unlimited===true?'безлимитный тариф':balance === null ? 'не удалось загрузить' : formatCredits(balance)}.`,
     `Зарезервировано: ${formatCredits(reserved)}.`,
     requestId ? `Код запроса: ${requestId}.` : '',
     `Время: ${new Date().toLocaleString('ru-RU')}.`,
@@ -155,7 +158,7 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
       <div className="credit-summary" aria-live="polite">
         <article className="credit-card credit-card-main">
           <span>Доступно для запуска</span>
-          <strong>{balance === null ? '—' : formatCredits(balance)}</strong>
+          <strong>{unlimited===true?'Безлимит':balance === null ? '—' : formatCredits(balance)}</strong>
           <small>Эти кредиты можно использовать сейчас</small>
         </article>
         <article className="credit-card">
