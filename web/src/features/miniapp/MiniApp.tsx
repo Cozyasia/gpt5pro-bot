@@ -83,13 +83,28 @@ export function MiniApp() {
     const url = new URL(window.location.href);
     if (next === 'home') url.searchParams.delete('feature');
     else url.searchParams.set('feature', next);
-    if (next !== 'work') {
-      url.searchParams.delete('workflow');
-      setSelectedWorkflow(null);
-    }
-    if (replace) window.history.replaceState({ miniappFeature: next }, '', `${url.pathname}${url.search}${url.hash}`);
-    else window.history.pushState({ miniappFeature: next }, '', `${url.pathname}${url.search}${url.hash}`);
+    url.searchParams.delete('workflow');
+    setSelectedWorkflow(null);
+    const state = { miniappRoute: true, miniappFeature: next, miniappWorkflow: null };
+    if (replace) window.history.replaceState(state, '', `${url.pathname}${url.search}${url.hash}`);
+    else window.history.pushState(state, '', `${url.pathname}${url.search}${url.hash}`);
     setFeature(next);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, []);
+
+  const selectWorkWorkflow = useCallback((workflow: string | null) => {
+    const currentState = window.history.state as { miniappRoute?: boolean; miniappFeature?: Feature; miniappWorkflow?: string | null } | null;
+    if (!workflow && currentState?.miniappRoute && currentState.miniappFeature === 'work' && currentState.miniappWorkflow) {
+      window.history.back();
+      return;
+    }
+    const url = new URL(window.location.href);
+    if (workflow) url.searchParams.set('workflow', workflow);
+    else url.searchParams.delete('workflow');
+    const state = { miniappRoute: true, miniappFeature: 'work', miniappWorkflow: workflow };
+    if (workflow) window.history.pushState(state, '', `${url.pathname}${url.search}${url.hash}`);
+    else window.history.replaceState(state, '', `${url.pathname}${url.search}${url.hash}`);
+    setSelectedWorkflow(workflow);
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, []);
 
@@ -123,14 +138,24 @@ export function MiniApp() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  const handleBack = useCallback(() => {
+    if (feature === 'work' && selectedWorkflow) {
+      selectWorkWorkflow(null);
+      return;
+    }
+    const state = window.history.state as { miniappRoute?: boolean; miniappFeature?: Feature } | null;
+    if (state?.miniappRoute && state.miniappFeature === feature) window.history.back();
+    else navigate('home', true);
+  }, [feature, navigate, selectWorkWorkflow, selectedWorkflow]);
+
   useEffect(() => {
     const telegramBack = window.Telegram?.WebApp?.BackButton;
     if (!telegramBack) return undefined;
-    const goBack = () => navigate('home', true);
+    const goBack = () => handleBack();
     if (feature === 'home') telegramBack.hide();
     else { telegramBack.show(); telegramBack.onClick(goBack); }
     return () => { telegramBack.offClick(goBack); };
-  }, [feature, navigate]);
+  }, [feature, handleBack]);
 
   const requestAuth = () => setAuthError('Не вижу активную Telegram-сессию. Перезапустите WebApp через кнопку NEYRONIX в чате с ботом.');
   const billingHref = '?feature=billing';
@@ -171,7 +196,9 @@ export function MiniApp() {
         {authError && <div className="miniapp-auth-notice" role="status">{authError}</div>}
 
         {feature !== 'home' && feature !== 'billing' && <section className="miniapp-mode-controls" aria-label="Навигация по направлению">
-          <button type="button" className="miniapp-back-to-modes" onClick={() => navigate('home')}>← Все направления</button>
+          <button type="button" className="miniapp-back-to-modes" onClick={handleBack}>
+            {feature === 'work' && selectedWorkflow ? '← Работа / Бизнес' : '← Все направления'}
+          </button>
         </section>}
 
         {feature === 'home' && <>
@@ -182,7 +209,7 @@ export function MiniApp() {
 
         {feature === 'marketplace' && <MarketplaceWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
         {feature === 'music' && <MusicWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
-        {feature === 'work' && <WorkWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow={selectedWorkflow || undefined} onWorkflowSelect={setSelectedWorkflow} onOpenMarketplace={() => navigate('marketplace')} />}
+        {feature === 'work' && <WorkWorkspace key={selectedWorkflow || 'work-tools'} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow={selectedWorkflow || undefined} onWorkflowSelect={selectWorkWorkflow} onOpenMarketplace={() => navigate('marketplace')} />}
         {feature === 'study' && <TextWorkspace mode="study" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
