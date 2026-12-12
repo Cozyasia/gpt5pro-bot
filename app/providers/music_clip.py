@@ -44,7 +44,7 @@ def resolve_clip(db,user_id,p):
     scenes=p.get("scenes")
     if not isinstance(scenes,list) or len(scenes)!=2 or any(not isinstance(s,str) or not 1<=len(s.strip())<=700 for s in scenes):
         raise ValueError("Опишите две сцены (до 700 символов каждая)")
-    if p.get("aspect") not in SIZES or type(p.get("start")) is not int or not 0<=p["start"]<=600:
+    if not isinstance(p.get("aspect"),str) or p["aspect"] not in SIZES or type(p.get("start")) is not int or not 0<=p["start"]<=600:
         raise ValueError("Некорректный формат или начало фрагмента")
     root=Path(os.getenv("DATA_DIR","/tmp/neyronix-data")).resolve()
     def asset(ident,mimes,limit):
@@ -117,8 +117,8 @@ def save(path,data):
     os.replace(temp,path)
 
 class MusicClipProvider:
-    def __init__(self,video,token):
-        self.video,self.token=video,token
+    def __init__(self,video,token,downloader=download_provider_video):
+        self.video,self.token,self.downloader=video,token,downloader
         self.provider_name="neyronix-music-clip-owner-pilot"
     @property
     def available(self):
@@ -188,7 +188,7 @@ class MusicClipProvider:
                 ident=str(progress.get("provider_task_id") or "")
                 if ident:
                     scene["remote"]=ident
-                    scene["state"]="processing"
+                    scene["state"]="failed" if str(progress.get("status","")).lower() in {"failed","error","cancelled","canceled"} else "processing"
                     save(manifest,data)
                 notify("processing")
             try:
@@ -203,12 +203,14 @@ class MusicClipProvider:
             except CometVideoSubmissionUnknown as exc:
                 raise pending("processing","Приём сцены не подтверждён; не запускайте повторно") from exc
             except Exception as exc:
+                if scene.get("state")=="failed":
+                    raise ValueError("Провайдер подтвердил ошибку сцены "+str(i+1)) from exc
                 # A known provider ID may still yield a result. Never submit again automatically.
                 raise pending("processing","Не удалось проверить сцену "+str(i+1)) from exc
             try:
                 notify("downloading")
                 part=local.with_suffix(".partial.mp4")
-                download_provider_video(result["video_url"],part)
+                self.downloader(result["video_url"],part)
                 if abs(probe(part)["seconds"]-8)>.5:
                     raise ValueError("Некорректная длительность сцены")
                 os.replace(part,local)
