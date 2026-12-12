@@ -11,6 +11,7 @@ from app.services.tasks import TaskService
 from app.services.work_inputs import resolve_work_input
 from app.providers.avatar import resolve_avatar_input, telegram_id
 from app.services.telegram_entitlements import has_owner_unlimited
+from app.providers.character import resolve_character, KINDS
 from sqlalchemy import select
 
 log = logging.getLogger(__name__)
@@ -36,9 +37,19 @@ def run_generation_task(
         return
     try:
         on_update = None
-        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar"}:
+        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_anchor", "character_video"}:
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
         provider_payload = task.payload
+        if task.kind in KINDS:
+            provider_payload=dict(task.payload)
+            inputs=resolve_character(db,task.user_id,task.kind,{k:v for k,v in task.payload.items() if k not in {'provider_progress','_character_hashes'}})
+            if inputs['input_hashes']!=task.payload.get('_character_hashes'):
+                raise ValueError('Исходные файлы изменились; рассчитайте новую задачу')
+            if not task.payload.get('provider_progress') and not has_owner_unlimited(db,task.user_id,provider.token):
+                raise ValueError('Закрытый тест доступен только владельцу')
+            provider_payload['_character_inputs']=inputs
+            provider_payload['_character_output']=str(Path(os.getenv('DATA_DIR','/tmp/neyronix-data'))/'generated'/str(task.user_id)/(task.id+('.jpg' if task.kind=='character_anchor' else '.mp4')))
+            provider_payload['_character_telegram_id']=telegram_id(db,task.user_id)
         if task.kind == 'talking_avatar':
             provider_payload = dict(task.payload)
             provider_payload['_avatar_sources'] = resolve_avatar_input(db,task.user_id,{k:v for k,v in task.payload.items() if k!='provider_progress'})
