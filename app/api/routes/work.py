@@ -220,3 +220,72 @@ def download_speech(task_id: str, token: str, request: Request, db: Database = D
         raise HTTPException(403, "Ссылка недействительна или устарела") from exc
     return FileResponse(_speech_file(task_id, request, user_id, db), media_type="audio/mpeg", filename=f"neyronix-{task_id}.mp3",
                         headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff", "Access-Control-Allow-Origin":"https://web.telegram.org"})
+
+
+@lru_cache(maxsize=1)
+def _continuation_smoke():
+    from tempfile import TemporaryDirectory
+    from app.providers.video_continue import run_checked, source_meta, extract_frame, join, canvas_size
+    try:
+        with TemporaryDirectory() as tmp:
+            a,b,frame,out=[Path(tmp)/name for name in ("source.mp4","next.mp4","last.jpg","final.mp4")]
+            run_checked("-v","error","-f","lavfi","-i","color=c=blue:s=180x320:r=24","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","2","-c:v","libx264","-threads","1","-pix_fmt","yuv420p","-c:a","aac",a)
+            run_checked("-v","error","-f","lavfi","-i","color=c=red:s=320x180:r=24","-t","4","-c:v","libx264","-threads","1","-pix_fmt","yuv420p",b)
+            meta=source_meta(a)
+            extract_frame(a,frame,meta)
+            final=join(a,b,out)
+            return {"frame":frame.stat().st_size>100,"portrait":canvas_size(meta)==(720,1280) and final["width"]<final["height"],
+                    "assembly":abs(final["seconds"]-6)<.35,"audio":final["audio"]}
+    except Exception:
+        return {"frame":False,"portrait":False,"assembly":False,"audio":False}
+
+
+@router.get("/video-status")
+def video_status(request: Request):
+    checks=_continuation_smoke()
+    provider=request.app.state.providers.get("video_continue")
+    return {"continuation":bool(provider and provider.available) and all(checks.values()),"checks":checks}
+
+
+def _video_file(task_id, request, user_id, db):
+    try:
+        task=TaskService(db).get_task(task_id,user_id)
+    except KeyError as exc:
+        raise HTTPException(404,"Видео не найдено") from exc
+    if task.kind not in {"video","video_continue"} or task.state is not TaskState.COMPLETED:
+        raise HTTPException(409,"Видео ещё не готово")
+    result=task.result if isinstance(task.result,dict) else {}
+    path=Path(str(result.get("video_path") or "")).resolve()
+    root=Path(request.app.state.storage_dir).resolve()
+    if not path.is_relative_to(root/"generated"/str(user_id)) or not path.is_file() or path.suffix!=".mp4":
+        raise HTTPException(404,"Сохранённый MP4 недоступен")
+    return path
+
+
+@router.post("/tasks/{task_id}/video/download-link")
+def video_download_link(task_id: str,request:Request,user:User=Depends(get_current_user),db:Database=Depends(get_database)):
+    _video_file(task_id,request,user.id,db)
+    encoded=base64.urlsafe_b64encode(json.dumps({"task":task_id,"fmt":"mp4","sub":user.id,"exp":int(time.time())+300},separators=(",",":")).encode()).decode().rstrip("=")
+    token=encoded+"."+_download_signature(encoded,request.app.state.token_secret)
+    url=request.url_for("work_video_file",task_id=task_id)
+    if url.scheme!="https" and url.hostname not in {"localhost","127.0.0.1"}:
+        url=url.replace(scheme="https")
+    return {"url":f"{url}?{urlencode({'token':token})}","file_name":f"neyronix-{task_id}.mp4","expires_in":300}
+
+
+@router.get("/tasks/{task_id}/video/file",name="work_video_file")
+def download_video_file(task_id:str,token:str,request:Request,db:Database=Depends(get_database)):
+    try:
+        if len(token)>2048:
+            raise ValueError("invalid token")
+        encoded,signature=token.split(".",1)
+        if not hmac.compare_digest(signature,_download_signature(encoded,request.app.state.token_secret)):
+            raise ValueError("invalid signature")
+        claims=json.loads(base64.urlsafe_b64decode(encoded+"="*(-len(encoded)%4)))
+        if claims["task"]!=task_id or claims["fmt"]!="mp4" or int(claims["exp"])<=int(time.time()):
+            raise ValueError("invalid claims")
+        user_id=int(claims["sub"])
+    except (ValueError,TypeError,KeyError) as exc:
+        raise HTTPException(403,"Ссылка недействительна или устарела") from exc
+    return FileResponse(_video_file(task_id,request,user_id,db),media_type="video/mp4",filename=f"neyronix-{task_id}.mp4",
+                        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Access-Control-Allow-Origin":"https://web.telegram.org"})
