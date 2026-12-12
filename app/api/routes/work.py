@@ -252,7 +252,7 @@ def _video_file(task_id, request, user_id, db):
         task=TaskService(db).get_task(task_id,user_id)
     except KeyError as exc:
         raise HTTPException(404,"Видео не найдено") from exc
-    if task.kind not in {"video","video_continue"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(409,"Видео ещё не готово")
     result=task.result if isinstance(task.result,dict) else {}
     path=Path(str(result.get("video_path") or "")).resolve()
@@ -289,3 +289,49 @@ def download_video_file(task_id:str,token:str,request:Request,db:Database=Depend
         raise HTTPException(403,"Ссылка недействительна или устарела") from exc
     return FileResponse(_video_file(task_id,request,user_id,db),media_type="video/mp4",filename=f"neyronix-{task_id}.mp4",
                         headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Access-Control-Allow-Origin":"https://web.telegram.org"})
+
+
+@lru_cache(maxsize=1)
+def _translation_smoke():
+    from tempfile import TemporaryDirectory
+    from app.providers.video_translation import validate_source, fit_audio, mux, audio_duration
+    from app.providers.video_continue import run_checked
+    try:
+        with TemporaryDirectory() as tmp:
+            source,raw,dub,out=[Path(tmp)/name for name in ("source.mp4","raw.mp3","dub.mp3","out.mp4")]
+            run_checked("-v","error","-f","lavfi","-i","color=c=blue:s=180x320:r=24","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","3","-c:v","libx264","-threads","1","-pix_fmt","yuv420p","-c:a","aac",source)
+            run_checked("-v","error","-f","lavfi","-i","sine=frequency=880:sample_rate=48000","-t","3.6","-c:a","libmp3lame",raw)
+            meta=validate_source(source,True)
+            fit_audio(raw,dub,meta["seconds"])
+            final=mux(source,dub,out,meta["seconds"])
+            return {"source":True,"timing":abs(audio_duration(dub)-3)<.25,"mux":final["audio"] and abs(final["seconds"]-3)<.35,"portrait":final["width"]<final["height"]}
+    except Exception:
+        return {"source":False,"timing":False,"mux":False,"portrait":False}
+
+
+@router.get("/translation-status")
+def translation_status(request: Request):
+    checks=_translation_smoke()
+    dub=request.app.state.providers.get("video_dub")
+    lip=request.app.state.providers.get("video_translate_lipsync")
+    return {"dub":bool(dub and dub.available) and all(checks.values()),
+            "lipsync":bool(lip and lip.available) and all(checks.values()),
+            "checks":checks,"lipsync_pricing_configured":bool(lip and lip.credits)}
+
+
+@router.get("/translation-input/{task_id}/{filename}")
+def provider_translation_input(task_id:str,filename:str,expires:int,signature:str,request:Request):
+    import re
+    from app.providers.video_translation import input_signature, ASSETS
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",task_id) or filename not in ASSETS:
+        raise HTTPException(404,"Файл не найден")
+    now=int(time.time())
+    expected=input_signature(request.app.state.token_secret,task_id,filename,expires)
+    if expires<=now or expires>now+1800 or len(signature)!=64 or not hmac.compare_digest(signature,expected):
+        raise HTTPException(403,"Ссылка недействительна")
+    root=Path(request.app.state.storage_dir).resolve()/"translation_inputs"
+    path=(root/task_id/filename).resolve()
+    if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size>50_000_000:
+        raise HTTPException(404,"Файл не найден")
+    return FileResponse(path,media_type="video/mp4" if filename.endswith(".mp4") else "audio/mpeg",
+                        headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
