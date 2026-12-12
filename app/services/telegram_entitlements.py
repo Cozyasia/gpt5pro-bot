@@ -50,9 +50,9 @@ def call_bridge(token,payload):
         raise EntitlementUnavailable("Не удалось подтвердить тариф Telegram. Генерация не запущена.") from exc
 
 
-def has_unlimited(db,user_id,token):
+def account_entitlement(db,user_id,token):
     if not bridge_enabled():
-        return False
+        return {"unlimited":False,"owner":False}
     with db.session() as session:
         identity=session.scalar(select(AccountIdentity).where(AccountIdentity.user_id==user_id,AccountIdentity.provider=="telegram"))
         if identity is None or not identity.subject.isdigit():
@@ -61,4 +61,13 @@ def has_unlimited(db,user_id,token):
     result=call_bridge(token,{"telegram_user_id":telegram_id})
     if type(result.get("unlimited")) is not bool:
         raise EntitlementUnavailable("Не удалось подтвердить тариф Telegram")
-    return result["unlimited"]
+    return result
+
+
+def has_unlimited(db,user_id,token):
+    return account_entitlement(db,user_id,token)["unlimited"]
+
+
+def has_owner_unlimited(db,user_id,token):
+    result=account_entitlement(db,user_id,token)
+    return result.get("owner") is True and result.get("unlimited") is True
