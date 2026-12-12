@@ -38,6 +38,7 @@ from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
 from app.providers.work_tools import WorkAnalysisProvider, WorkSpeechProvider
 from app.providers.video_continue import ContinuationProvider
+from app.providers.video_translation import TranslationProvider
 from app.services.comet_catalog import CometCatalog
 
 
@@ -112,6 +113,7 @@ def create_app(
     app.state.token_secret = session_secret
     app.state.config = settings
     app.state.providers = _build_providers(settings)
+    _register_translation(app.state.providers, settings, session_secret)
     app.state.comet_catalog = CometCatalog(
         enabled=settings.comet_catalog_enabled,
         url=settings.comet_catalog_url,
@@ -402,3 +404,17 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "marketplace": marketplace_provider,
         "audio": suno_music_provider,
     }
+
+
+def _register_translation(providers, settings, secret):
+    import os
+    from openai import OpenAI
+    def client(key, base):
+        return OpenAI(api_key=key, base_url=base or None, max_retries=0) if key else None
+    text_client=client(settings.openai_api_key, settings.openai_base_url)
+    stt=client(os.getenv("OPENAI_STT_KEY") or settings.openai_api_key, os.getenv("OPENAI_STT_BASE_URL") or settings.openai_base_url)
+    tts=client(os.getenv("OPENAI_TTS_KEY") or settings.openai_api_key, os.getenv("OPENAI_TTS_BASE_URL") or settings.openai_base_url)
+    common=(stt,text_client,tts,settings.openai_model,settings.comet_api_key,settings.comet_base_url,
+            settings.data_dir,secret,os.getenv("WEB_TRANSLATION_PUBLIC_BASE","https://neyronix-web-api.onrender.com"))
+    providers["video_dub"]=TranslationProvider(*common)
+    providers["video_translate_lipsync"]=TranslationProvider(*common,lip_sync=True)
