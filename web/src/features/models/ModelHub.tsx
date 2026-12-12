@@ -161,7 +161,7 @@ function deliveryLabel(model: ModelDefinition) {
   return 'В каталоге';
 }
 
-function resultValue(task: Task | null, mediaUrl: string | null, mediaError: string | null) {
+function resultValue(task: Task | null, mediaUrl: string | null, mediaError: string | null, onDownload?: () => void) {
   if (!task?.result) return null;
   if (typeof task.result === 'string') return <pre className="model-result-text">{displayText(task.result)}</pre>;
   const value = task.result as Record<string, unknown>;
@@ -170,7 +170,7 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
   const isProtectedVideo = Boolean(videoRawUrl && videoRawUrl.startsWith('/api/'));
   if (isProtectedVideo && !mediaUrl) return <p>{mediaError || 'Подготавливаем видеоплеер…'}</p>;
   const url = mediaUrl || (rawUrl ? apiMediaUrl(rawUrl) : null);
-  if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><div className="model-result-actions"><a className="button primary" href={url} download={"neyronix-video-" + task.id + ".mp4"}>Скачать видео ↓</a><small>Файл сохранится в загрузки устройства.</small></div></div>;
+  if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><div className="model-result-actions">{onDownload && isProtectedVideo ? <button className="button primary" type="button" onClick={onDownload}>Скачать видео ↓</button> : <a className="button primary" href={url} download={"neyronix-video-" + task.id + ".mp4"}>Скачать видео ↓</a>}<small>Файл сохранится в загрузки устройства.</small></div></div>;
   if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a></div>;
   return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
 }
@@ -345,11 +345,17 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     const existing = pollingTasksRef.current.get(taskId);
     if (existing) return existing;
     const pending = (async () => {
-      for (let attempt = 0; attempt < 180; attempt += 1) {
-        const current = await apiClient.getTask(taskId);
+      for (let attempt = 0; attempt < 600; attempt += 1) {
+        let current: Task;
+        try { current = await apiClient.getTask(taskId); }
+        catch (reason) {
+          if (reason && typeof reason === 'object' && 'status' in reason && [401,403,404].includes(Number(reason.status))) throw reason;
+          await new Promise(resolve => window.setTimeout(resolve, 3000));
+          continue;
+        }
         if (activeTaskIdRef.current === taskId) updateTask(current);
         if (['completed', 'failed', 'retryable'].includes(current.state)) return current;
-        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        await new Promise((resolve) => window.setTimeout(resolve, 2000));
       }
       throw new Error('Задача занимает больше обычного времени. Результат можно открыть из истории.');
     })();
@@ -365,6 +371,18 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     });
   }, [task?.id]);
 
+  const downloadResult = async () => {
+    if (!task || task.kind !== 'video') return;
+    try {
+      const file = await apiClient.createVideoDownload(task.id);
+      const tg = window.Telegram?.WebApp;
+      if (tg?.downloadFile) tg.downloadFile({url:file.url,file_name:file.file_name}, accepted => {if(!accepted)setNotice('Скачивание не подтверждено.');});
+      else if (tg?.openLink) tg.openLink(file.url);
+      else {const link=document.createElement('a');link.href=file.url;link.download=file.file_name;link.rel='noreferrer';document.body.appendChild(link);link.click();link.remove();}
+    } catch (reason) {setError(reason instanceof Error ? reason.message : 'Не удалось скачать видео.');}
+  };
+
+  const requireConfirmation = Boolean(workspaceScope || selected?.category === 'video');
   const activeQuote = pendingQuote && pendingQuote.modelId === selected?.id && pendingQuote.prompt === prompt.trim() && pendingQuote.reference === referenceFile ? pendingQuote : null;
 
   const submit = async (event: FormEvent) => {
@@ -379,7 +397,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     setBusy(true); setError(null); setNotice(null);
     try {
       if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-генерация для этой модели ещё не подключена.');
-      let quote = workspaceScope ? activeQuote : null;
+      let quote = requireConfirmation ? activeQuote : null;
       if (!quote) {
       const payload: Record<string, unknown> = { prompt: prompt.trim(), model_id: selected.id };
       if (referenceFile && supportsReference) {
@@ -391,7 +409,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
       }
       const estimate = await apiClient.estimate(selected.kind, payload);
       quote = { modelId: selected.id, kind: selected.kind, prompt: prompt.trim(), reference: referenceFile, payload, estimate, idempotencyKey: 'web-model-' + crypto.randomUUID() };
-      if (workspaceScope) { setPendingQuote(quote); return; }
+      if (requireConfirmation) { setPendingQuote(quote); return; }
       }
       const confirmed = await apiClient.confirm({ kind: quote.kind, payload: quote.payload, idempotency_key: quote.idempotencyKey, estimated_credits: quote.estimate.credits, estimate_token: quote.estimate.estimate_token });
       setPendingQuote(null);
@@ -422,7 +440,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
         <div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div>
       </div>
       <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Смотрите результат в истории</span></div>
-      {task && <section className="model-result model-result--pinned" aria-live="polite"><div className="section-title"><h3>{task.kind === 'video' ? 'Результат видео' : 'Результат изображения'}</h3><span>{taskStateLabel(task.state)}</span></div>{task.state === 'completed' ? resultValue(task, videoMediaUrl, videoMediaError) : <p>{displayText(task.error || 'Обрабатываем задачу…')}</p>}{modelHistory.length > 0 && <details className="model-result-history"><summary>Недавние результаты ({modelHistory.length})</summary><div className="model-result-history-list">{modelHistory.map((item) => { const result = item.result && typeof item.result === 'object' ? item.result as Record<string, unknown> : {}; const modelName = typeof result.model === 'string' ? models.find((model) => model.provider_model === result.model || model.id === 'comet:' + result.model)?.name : undefined; return <button key={item.id} type="button" onClick={() => selectTask(item)}><span>{modelName || (item.kind === 'video' ? 'Видео' : 'Изображение')}</span><small>{taskStateLabel(item.state)}</small></button>; })}</div></details>}</section>}
+      {task && <section className="model-result model-result--pinned" aria-live="polite"><div className="section-title"><h3>{task.kind === 'video' ? 'Результат видео' : 'Результат изображения'}</h3><span>{taskStateLabel(task.state)}</span></div>{task.state === 'completed' ? resultValue(task, videoMediaUrl, videoMediaError, () => void downloadResult()) : <p>{displayText(task.error || 'Обрабатываем задачу…')}</p>}{modelHistory.length > 0 && <details className="model-result-history"><summary>Недавние результаты ({modelHistory.length})</summary><div className="model-result-history-list">{modelHistory.map((item) => { const result = item.result && typeof item.result === 'object' ? item.result as Record<string, unknown> : {}; const modelName = typeof result.model === 'string' ? models.find((model) => model.provider_model === result.model || model.id === 'comet:' + result.model)?.name : undefined; return <button key={item.id} type="button" onClick={() => selectTask(item)}><span>{modelName || (item.kind === 'video' ? 'Видео' : 'Изображение')}</span><small>{taskStateLabel(item.state)}</small></button>; })}</div></details>}</section>}
       <div className="model-toolbar">
         <div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div>
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" />
@@ -455,7 +473,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
           {referencePreview && <div className="model-reference-preview-wrap"><img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" /><div className="model-reference-preview-actions"><small>{referenceSaving ? 'Сохраняем изображение…' : 'Изображение сохранено в браузере'}</small><button className="model-reference-remove" type="button" onClick={() => chooseReference(null)}>Убрать изображение</button></div></div>}{!supportsReference && referenceFile && <small>Для выбранной модели загрузка изображения недоступна; файл сохранён и не будет отправлен.</small>}
           {requireImageReference && !referenceFile && <p>Загрузите изображение, которое вы вправе редактировать.</p>}
           {activeQuote && <div className="medical-notice" role="status">Стоимость: {activeQuote.estimate.credits} кредитов. Генерация ещё не запущена.<button type="button" className="button ghost" disabled={busy} onClick={() => setPendingQuote(null)}>Отменить расчёт</button></div>}
-          <div className="model-submit-row"><span>{activeQuote ? `${activeQuote.estimate.credits} кредитов` : selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim() || (requireImageReference && (!referenceFile || !supportsReference))}>{busy ? 'Обрабатываем…' : !isAuthenticated ? 'Войти и запустить' : workspaceScope ? (activeQuote ? 'Подтвердить и запустить ✨' : 'Рассчитать стоимость') : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
+          <div className="model-submit-row"><span>{activeQuote ? `${activeQuote.estimate.credits} кредитов` : selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim() || (requireImageReference && (!referenceFile || !supportsReference))}>{busy ? 'Обрабатываем…' : !isAuthenticated ? 'Войти и запустить' : requireConfirmation ? (activeQuote ? 'Подтвердить и запустить ✨' : 'Рассчитать стоимость') : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
         </form>}
 
       </section>}
