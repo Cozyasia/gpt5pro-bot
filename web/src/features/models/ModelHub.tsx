@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient, apiMediaUrl, ModelDefinition, Task } from '../../api/client';
 
-type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; initialCategory?: 'image' | 'video' };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; initialCategory?: 'image' | 'video'; workspaceScope?: string; requireImageReference?: boolean };
 
 const MODEL_WORKSPACE_SESSION_KEY = 'neyronix:model-workspace:v1';
 const MODEL_ACTIVE_TASK_KEY = 'neyronix:model-active-task:v1';
@@ -11,34 +11,36 @@ const MODEL_REFERENCE_KEY = 'latest';
 const MODEL_COLLATOR = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
 
 type ModelWorkspaceState = { category?: string; selectedId?: string; prompt?: string };
+type PendingModelQuote = { modelId: string; kind: string; prompt: string; reference: File | null; payload: Record<string, unknown>; estimate: Awaited<ReturnType<typeof apiClient.estimate>>; idempotencyKey: string };
+const scopedKey = (key: string, scope: string) => scope ? `${key}:${scope}` : key;
 
-function readWorkspaceState(): ModelWorkspaceState {
+function readWorkspaceState(scope = ''): ModelWorkspaceState {
   try {
-    return JSON.parse(window.sessionStorage.getItem(MODEL_WORKSPACE_SESSION_KEY) || '{}') as ModelWorkspaceState;
+    return JSON.parse(window.sessionStorage.getItem(scopedKey(MODEL_WORKSPACE_SESSION_KEY, scope)) || '{}') as ModelWorkspaceState;
   } catch {
     return {};
   }
 }
 
-function writeWorkspaceState(value: ModelWorkspaceState) {
+function writeWorkspaceState(value: ModelWorkspaceState, scope = '') {
   try {
-    window.sessionStorage.setItem(MODEL_WORKSPACE_SESSION_KEY, JSON.stringify(value));
+    window.sessionStorage.setItem(scopedKey(MODEL_WORKSPACE_SESSION_KEY, scope), JSON.stringify(value));
   } catch {
     // The form still works when browser storage is unavailable.
   }
 }
 
-function readActiveTaskId() {
+function readActiveTaskId(scope = '') {
   try {
-    return window.localStorage.getItem(MODEL_ACTIVE_TASK_KEY);
+    return window.localStorage.getItem(scopedKey(MODEL_ACTIVE_TASK_KEY, scope));
   } catch {
     return null;
   }
 }
 
-function saveActiveTaskId(id: string) {
+function saveActiveTaskId(id: string, scope = '') {
   try {
-    window.localStorage.setItem(MODEL_ACTIVE_TASK_KEY, id);
+    window.localStorage.setItem(scopedKey(MODEL_ACTIVE_TASK_KEY, scope), id);
   } catch {
     // Server task history remains the fallback.
   }
@@ -58,9 +60,9 @@ function openModelReferenceDb(): Promise<IDBDatabase> {
   });
 }
 
-function readSavedReferenceFile(): Promise<File | null> {
+function readSavedReferenceFile(scope = ''): Promise<File | null> {
   return openModelReferenceDb().then((db) => new Promise((resolve, reject) => {
-    const request = db.transaction(MODEL_REFERENCE_STORE, 'readonly').objectStore(MODEL_REFERENCE_STORE).get(MODEL_REFERENCE_KEY);
+    const request = db.transaction(MODEL_REFERENCE_STORE, 'readonly').objectStore(MODEL_REFERENCE_STORE).get(scopedKey(MODEL_REFERENCE_KEY, scope));
     request.onsuccess = () => {
       const value = request.result;
       db.close();
@@ -73,20 +75,20 @@ function readSavedReferenceFile(): Promise<File | null> {
   }));
 }
 
-function saveReferenceFile(file: File): Promise<void> {
+function saveReferenceFile(file: File, scope = ''): Promise<void> {
   return openModelReferenceDb().then((db) => new Promise((resolve, reject) => {
     const transaction = db.transaction(MODEL_REFERENCE_STORE, 'readwrite');
-    transaction.objectStore(MODEL_REFERENCE_STORE).put(file, MODEL_REFERENCE_KEY);
+    transaction.objectStore(MODEL_REFERENCE_STORE).put(file, scopedKey(MODEL_REFERENCE_KEY, scope));
     transaction.oncomplete = () => { db.close(); resolve(); };
     transaction.onerror = () => { db.close(); reject(transaction.error || new Error('Не удалось сохранить изображение.')); };
     transaction.onabort = () => { db.close(); reject(transaction.error || new Error('Не удалось сохранить изображение.')); };
   }));
 }
 
-function clearSavedReferenceFile(): Promise<void> {
+function clearSavedReferenceFile(scope = ''): Promise<void> {
   return openModelReferenceDb().then((db) => new Promise((resolve, reject) => {
     const transaction = db.transaction(MODEL_REFERENCE_STORE, 'readwrite');
-    transaction.objectStore(MODEL_REFERENCE_STORE).delete(MODEL_REFERENCE_KEY);
+    transaction.objectStore(MODEL_REFERENCE_STORE).delete(scopedKey(MODEL_REFERENCE_KEY, scope));
     transaction.oncomplete = () => { db.close(); resolve(); };
     transaction.onerror = () => { db.close(); reject(transaction.error || new Error('Не удалось удалить сохранённое изображение.')); };
     transaction.onabort = () => { db.close(); reject(transaction.error || new Error('Не удалось удалить сохранённое изображение.')); };
@@ -173,8 +175,8 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
   return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
 }
 
-export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [], initialCategory }: Props) {
-  const [savedWorkspace] = useState(readWorkspaceState);
+export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [], initialCategory, workspaceScope = '', requireImageReference = false }: Props) {
+  const [savedWorkspace] = useState(() => readWorkspaceState(workspaceScope));
   const [models, setModels] = useState<ModelDefinition[]>(fallbackModels);
   const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
   const [catalogMeta, setCatalogMeta] = useState<Record<string, unknown> | null>(null);
@@ -188,6 +190,8 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   const [referenceRestored, setReferenceRestored] = useState(false);
   const [referenceSaving, setReferenceSaving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pendingQuote, setPendingQuote] = useState<PendingModelQuote | null>(null);
+  const availableModels = useMemo(() => models.filter((model) => (!workspaceScope || !initialCategory || model.category === initialCategory) && (!requireImageReference || (model.category === 'image' && model.web_enabled && model.status === 'ready' && model.image_edit_enabled === true))), [models, workspaceScope, initialCategory, requireImageReference]);
   const [task, setTask] = useState<Task | null>(null);
   const [videoMediaUrl, setVideoMediaUrl] = useState<string | null>(null);
   const [videoMediaError, setVideoMediaError] = useState<string | null>(null);
@@ -200,17 +204,17 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
 
   const updateTask = (next: Task) => {
     activeTaskIdRef.current = next.id;
-    saveActiveTaskId(next.id);
+    saveActiveTaskId(next.id, workspaceScope);
     setTask(next);
   };
 
   useEffect(() => {
-    writeWorkspaceState({ category, selectedId, prompt });
-  }, [category, selectedId, prompt]);
+    writeWorkspaceState({ category, selectedId, prompt }, workspaceScope);
+  }, [category, selectedId, prompt, workspaceScope]);
 
   useEffect(() => {
     let cancelled = false;
-    void readSavedReferenceFile()
+    void readSavedReferenceFile(workspaceScope)
       .then((file) => {
         if (cancelled || !file) return;
         setReferenceFile(file);
@@ -219,7 +223,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
       .catch(() => undefined)
       .finally(() => { if (!cancelled) setReferenceRestored(true); });
     return () => { cancelled = true; };
-  }, []);
+  }, [workspaceScope]);
 
   useEffect(() => {
     if (!referencePreview?.startsWith('blob:')) return undefined;
@@ -266,31 +270,30 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
 
   useEffect(() => {
     if (category === 'all') return;
-    const current = models.find((model) => model.id === selectedId);
-    const firstEnabled = models.find((model) => model.category === category && model.web_enabled);
+    const current = availableModels.find((model) => model.id === selectedId);
+    const firstEnabled = availableModels.find((model) => model.category === category && model.web_enabled);
     if (current?.category === category && (current.web_enabled || !firstEnabled)) return;
-    const firstMatching = firstEnabled || models.find((model) => model.category === category);
+    const firstMatching = firstEnabled || availableModels.find((model) => model.category === category);
     if (firstMatching) setSelectedId(firstMatching.id);
-  }, [category, models, selectedId]);
+  }, [category, availableModels, selectedId]);
 
   useEffect(() => {
     if (!initialTasks.length || restoredTaskRef.current) return;
-    const savedId = readActiveTaskId();
+    const savedId = readActiveTaskId(workspaceScope);
     const taskKind = category === 'image' ? 'image' : 'video';
     const matchingTasks = initialTasks.filter((item) => item.kind === taskKind);
     const restored = matchingTasks.find((item) => item.id === savedId)
-      || matchingTasks.find((item) => item.state === 'completed')
-      || matchingTasks[0];
+      || (workspaceScope ? undefined : matchingTasks.find((item) => item.state === 'completed') || matchingTasks[0]);
     restoredTaskRef.current = true;
     if (restored) updateTask(restored);
-  }, [initialTasks, category]);
+  }, [initialTasks, category, workspaceScope]);
 
-  const selected = models.find((model) => model.id === selectedId) || models[0];
-  const filtered = useMemo(() => models.filter((model) => {
+  const selected = availableModels.find((model) => model.id === selectedId) || availableModels[0];
+  const filtered = useMemo(() => availableModels.filter((model) => {
     const matchesCategory = category === 'all' || model.category === category;
     const haystack = (model.name + ' ' + displayText(model.vendor) + ' ' + displayText(model.description) + ' ' + displayText(model.tags.join(' '))).toLowerCase();
     return matchesCategory && (!query.trim() || haystack.includes(query.trim().toLowerCase()));
-  }).sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name)), [models, category, query]);
+  }).sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name)), [availableModels, category, query]);
 
   const modelHistory = useMemo(() => initialTasks.filter((item) => item.kind === (category === 'image' ? 'image' : 'video') && item.id !== task?.id).slice(0, 5), [initialTasks, task?.id, category]);
 
@@ -315,7 +318,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
       window.location.assign('/app?feature=music');
       return;
     }
-    setSelectedId(model.id); setError(null); setNotice(null);
+    setSelectedId(model.id); setError(null); setNotice(null); setPendingQuote(null);
     window.requestAnimationFrame(() => {
       composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -329,10 +332,11 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   );
 
   const chooseReference = (file: File | null) => {
+    setPendingQuote(null);
     setReferenceFile(file);
     setReferencePreview(file ? URL.createObjectURL(file) : null);
     setReferenceSaving(Boolean(file));
-    const saved = file ? saveReferenceFile(file) : clearSavedReferenceFile();
+    const saved = file ? saveReferenceFile(file, workspaceScope) : clearSavedReferenceFile(workspaceScope);
     void saved.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось сохранить изображение в браузере.'))
       .finally(() => setReferenceSaving(false));
   };
@@ -361,9 +365,11 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     });
   }, [task?.id]);
 
+  const activeQuote = pendingQuote && pendingQuote.modelId === selected?.id && pendingQuote.prompt === prompt.trim() && pendingQuote.reference === referenceFile ? pendingQuote : null;
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selected || !prompt.trim() || busy || referenceSaving) return;
+    if (!selected || !prompt.trim() || busy || referenceSaving || (requireImageReference && (!referenceFile || !supportsReference))) return;
     if (!isAuthenticated) {
       setError(null);
       setNotice('Войдите через Telegram, чтобы запустить генерацию. Ваш запрос останется в форме.');
@@ -373,6 +379,8 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     setBusy(true); setError(null); setNotice(null);
     try {
       if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-генерация для этой модели ещё не подключена.');
+      let quote = workspaceScope ? activeQuote : null;
+      if (!quote) {
       const payload: Record<string, unknown> = { prompt: prompt.trim(), model_id: selected.id };
       if (referenceFile && supportsReference) {
         const projects = await apiClient.getProjects();
@@ -382,7 +390,11 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
         payload.asset_ids = [asset.id];
       }
       const estimate = await apiClient.estimate(selected.kind, payload);
-      const confirmed = await apiClient.confirm({ kind: selected.kind, payload, idempotency_key: 'web-model-' + crypto.randomUUID(), estimated_credits: estimate.credits, estimate_token: estimate.estimate_token });
+      quote = { modelId: selected.id, kind: selected.kind, prompt: prompt.trim(), reference: referenceFile, payload, estimate, idempotencyKey: 'web-model-' + crypto.randomUUID() };
+      if (workspaceScope) { setPendingQuote(quote); return; }
+      }
+      const confirmed = await apiClient.confirm({ kind: quote.kind, payload: quote.payload, idempotency_key: quote.idempotencyKey, estimated_credits: quote.estimate.credits, estimate_token: quote.estimate.estimate_token });
+      setPendingQuote(null);
       updateTask(confirmed);
       const completed = await poll(confirmed.id);
       if (completed.state !== 'completed') throw new Error(completed.error || 'Модель не завершила задачу.');
@@ -391,7 +403,8 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     finally { setBusy(false); }
   };
 
-    const categoryItems = categories.length ? categories : Object.entries(categoryLabels).map(([id, label]) => ({ id, label }));
+    const allCategoryItems = categories.length ? categories : Object.entries(categoryLabels).map(([id, label]) => ({ id, label }));
+  const categoryItems = workspaceScope && initialCategory ? allCategoryItems.filter((item) => item.id === initialCategory) : allCategoryItems;
 
   return (
     <section id="model-hub" className="model-hub" aria-label="Каталог моделей">
@@ -426,6 +439,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
           </div>
         </button>)}
       </div>
+      {requireImageReference && !selected && <p role="status">Ищем подключённые модели редактирования изображений. Если список пуст, генерация недоступна.</p>}
       {selected && <section ref={composerRef} className="model-composer">
         <div className="model-composer-heading">
           <div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{displayText(selected.description)}</p></div>
@@ -436,10 +450,12 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
         {error && <div className="alert" role="alert">{displayText(error)}</div>}
         {notice && <div className="medical-notice" role="status">{displayText(notice)}</div>}
         {!selected.web_enabled ? <div className="model-room-pending"><strong>Web-генерация пока не подключена</strong><p>Модель отображается в каталоге, но запуск генерации для неё ещё недоступен.</p></div> : <form onSubmit={submit}>
-          <label className="model-prompt"><span>{referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
+          <label className="model-prompt"><span>{referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => { setPrompt(event.target.value); setPendingQuote(null); }} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
           {supportsReference && <label className="model-reference-upload"><span>{selected.category === 'video' ? 'Исходное изображение для image-to-video' : 'Референс для редактирования'}</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={!referenceRestored || referenceSaving} onChange={(event) => chooseReference(event.target.files?.[0] || null)} /><small>{selected.category === 'video' ? 'Seedance сохранит исходный кадр как основу и добавит описанное движение.' : 'GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.'}</small></label>}
           {referencePreview && <div className="model-reference-preview-wrap"><img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" /><div className="model-reference-preview-actions"><small>{referenceSaving ? 'Сохраняем изображение…' : 'Изображение сохранено в браузере'}</small><button className="model-reference-remove" type="button" onClick={() => chooseReference(null)}>Убрать изображение</button></div></div>}{!supportsReference && referenceFile && <small>Для выбранной модели загрузка изображения недоступна; файл сохранён и не будет отправлен.</small>}
-          <div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : !isAuthenticated ? 'Войти и запустить' : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
+          {requireImageReference && !referenceFile && <p>Загрузите изображение, которое вы вправе редактировать.</p>}
+          {activeQuote && <div className="medical-notice" role="status">Стоимость: {activeQuote.estimate.credits} кредитов. Генерация ещё не запущена.<button type="button" className="button ghost" disabled={busy} onClick={() => setPendingQuote(null)}>Отменить расчёт</button></div>}
+          <div className="model-submit-row"><span>{activeQuote ? `${activeQuote.estimate.credits} кредитов` : selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim() || (requireImageReference && (!referenceFile || !supportsReference))}>{busy ? 'Обрабатываем…' : !isAuthenticated ? 'Войти и запустить' : workspaceScope ? (activeQuote ? 'Подтвердить и запустить ✨' : 'Рассчитать стоимость') : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
         </form>}
 
       </section>}
