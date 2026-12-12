@@ -2,10 +2,12 @@ diff --git a/main.py b/main.py
 index b4cd0e5..b0df2cb 100644
 --- a/main.py
 +++ b/main.py
-@@ -180,6 +180,7 @@ BOT_TOKEN = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN",
+@@ -180,6 +180,9 @@ BOT_TOKEN = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN",
  BOT_USERNAME     = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
  PUBLIC_URL       = os.environ.get("PUBLIC_URL", "").strip()
  WEBAPP_URL       = os.environ.get("WEBAPP_URL", "").strip()
++MINIAPP_URL      = os.environ.get("MINIAPP_URL", "").strip()
++BOT_MENU_URL     = MINIAPP_URL or "https://neyro-studio-ui.onrender.com/?bot=neyronixbot"
 +NEYRONIX_MODE     = os.environ.get("NEYRONIX_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
  
  # Provider inputs cannot use Telegram's bot-file URL: some video providers reject
