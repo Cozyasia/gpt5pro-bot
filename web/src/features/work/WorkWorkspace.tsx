@@ -56,14 +56,14 @@ const workflows: Record<string, Workflow> = {
     instructions: 'Ты стратег NEYRONIX. Сначала собери краткий бриф: цель, аудитория, предложение, доказательства, ограничения и неизвестные данные. Затем предложи три различающиеся идеи, для каждой укажи сообщение, канал, формат и простой способ проверить спрос. Не выдавай предположения о рынке за факты; отдельно пометь гипотезы и вопросы к заказчику.',
   },
   presentation: {
-    id: 'presentation', title: 'Презентация: структура и тексты',
+    id: 'presentation', title: 'Презентация PDF / PPTX',
     description: 'Подготовьте содержание слайдов и заметки докладчика. Экспорт PDF/PPTX пока выполняется в боте.',
     placeholder: 'Тема, аудитория, цель, число слайдов и факты, которые обязательно включить.',
     suggestions: ['Сделай презентацию для клиента', 'Подготовь питч проекта', 'Собери отчёт для руководителя'],
     instructions: 'Ты редактор деловых презентаций NEYRONIX. Создай логичную структуру слайдов для указанной аудитории и цели. На каждый слайд дай короткий заголовок-вывод, текст без перегруза, подтверждающие факты только из исходных данных, рекомендацию по визуалу и заметки докладчика. Не выдумывай статистику. Если пользователь не указал число слайдов, предложи компактную структуру на 8 слайдов. В конце укажи, какие материалы нужны для готового PDF/PPTX.',
   },
   catalog: {
-    id: 'catalog', title: 'Каталог: карточки и тексты',
+    id: 'catalog', title: 'Каталог с фотографиями PDF / PPTX',
     description: 'Подготовьте структуру каталога и описания товаров или объектов. PDF/PPTX экспорт пока в боте.',
     placeholder: 'Вставьте список позиций и известные факты. Укажите аудиторию и порядок каталога.',
     suggestions: ['Собери каталог объектов', 'Структурируй список услуг', 'Напиши описания товаров'],
@@ -105,8 +105,8 @@ const textTools = [
   { id: 'plan', icon: '🗂', name: 'План / ToDo', detail: 'Этапы, приоритеты, зависимости и ближайшие действия', group: 'Тексты и управление' },
   { id: 'checklist', icon: '☑️', name: 'Чек-лист / инструкция', detail: 'Порядок действий, критерии проверки и условия готовности', group: 'Тексты и управление' },
   { id: 'brief', icon: '💡', name: 'Идеи / бриф', detail: 'Цель, аудитория, гипотезы и способы проверки', group: 'Тексты и управление' },
-  { id: 'presentation', icon: '📊', name: 'Презентация', detail: 'Структура слайдов и заметки докладчика; PDF/PPTX — в Telegram', group: 'Материалы для клиента' },
-  { id: 'catalog', icon: '📕', name: 'Каталог', detail: 'Оглавление и описания; PDF/PPTX — в Telegram', group: 'Материалы для клиента' },
+  { id: 'presentation', icon: '📊', name: 'Презентация', detail: 'Готовые слайды, фотографии, заметки и экспорт PDF/PPTX', group: 'Материалы для клиента' },
+  { id: 'catalog', icon: '📕', name: 'Каталог', detail: 'Каталог позиций с фото и экспорт PDF/PPTX', group: 'Материалы для клиента' },
   { id: 'ugc', icon: '📱', name: 'UGC-реклама', detail: 'Хуки, реплики и сцены для ролика', group: 'Реклама и контент' },
   { id: 'service', icon: '🏢', name: 'Реклама услуг', detail: 'Предложение и сценарий продвижения', group: 'Реклама и контент' },
   { id: 'property', icon: '🏡', name: 'Реклама недвижимости', detail: 'Маршрут показа, кадры и текст диктора', group: 'Реклама и контент' },
@@ -139,7 +139,7 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
   }
   if (selected) {
     return <>
-      <TextWorkspace mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />
+      <TextWorkspace key={selectedId} exportDeck={selectedId === "presentation" || selectedId === "catalog"} mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />
       {embeddedMedia && selectedId === 'logo' && <section className="miniapp-extra-workflow"><h2>Создать логотип</h2><p>Перенесите утверждённую концепцию в описание изображения или напишите свой запрос. При необходимости добавьте референс. После расчёта подтвердите генерацию и получите изображение здесь.</p>
         <ModelHub key="work-logo" workspaceScope="work-logo" initialCategory="image" isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks} />
       </section>}
@@ -164,7 +164,7 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
 
       {groups.map((group) => (
         <section className="work-tool-group" key={group}>
-          <div className="work-group-title"><span>{group}</span>{group === 'Материалы для клиента' && <small>Текст и структура · экспорт PDF/PPTX пока в Telegram</small>}</div>
+          <div className="work-group-title"><span>{group}</span>{group === 'Материалы для клиента' && <small>Готовые файлы · PDF и редактируемый PPTX</small>}</div>
           <div className="work-tool-grid">
             {textTools.filter((tool) => tool.group === group).map((tool) => (
               <button type="button" className="work-tool-card" key={tool.id} onClick={() => selectWorkflow(tool.id)}>
@@ -192,14 +192,14 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
           {telegramTools.map((item) => (
             <article className="work-tool-card work-tool-card--bot" key={item.slug}>
               <span className="work-tool-icon">{item.icon}</span><strong>{item.title}</strong><span>{item.detail}</span>
-              {embeddedMedia && (item.slug === 'work_logo' || item.slug === 'work_retouch') && <button type="button" onClick={() => selectWorkflow(item.slug === 'work_logo' ? 'logo' : 'retouch')}>Работать здесь →</button>}
+              {(item.slug === "work_presentation" || item.slug === "work_catalog") && <button type="button" onClick={() => selectWorkflow(item.slug === "work_presentation" ? "presentation" : "catalog")}>Работать здесь →</button>}{embeddedMedia && (item.slug === 'work_logo' || item.slug === 'work_retouch') && <button type="button" onClick={() => selectWorkflow(item.slug === 'work_logo' ? 'logo' : 'retouch')}>Работать здесь →</button>}
               <button type="button" onClick={() => startBot(item.slug)}>Открыть этот сценарий в Telegram ↗</button>
             </article>
           ))}
         </div>
       </section>
 
-      <p className="work-tool-footnote">{embeddedMedia ? "Логотипы и ретушь доступны здесь; экспорт PDF/PPTX, обработка документов и голосовые сценарии пока доступны в Telegram. " : "Выберите инструмент прямо здесь. Для готовых PDF/PPTX и некоторых мультимедиа откройте соответствующий сценарий в Telegram — ссылка ведёт сразу к нужному действию. "}Кредиты списываются только после отдельного подтверждения.</p>
+      <p className="work-tool-footnote">{embeddedMedia ? "Логотипы, ретушь, презентации и каталоги PDF/PPTX доступны здесь; обработка документов и голосовые сценарии пока доступны в Telegram. " : "Презентации и каталоги PDF/PPTX доступны здесь. Для некоторых мультимедиа и обработки документов можно открыть сценарий в Telegram. "}Кредиты списываются только после отдельного подтверждения.</p>
     </section>
   );
 }
