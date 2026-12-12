@@ -230,7 +230,7 @@ async def _post_init_recovery(app: Any, previous: Any = None) -> None:
 async def _cmd_fixmenu(update: Any, context: Any) -> None:
     """Repair this chat's Telegram Web App menu, without changing other chats."""
     from telegram import MenuButtonWebApp, WebAppInfo
-    url = "https://neyro-studio-ui.onrender.com/?menu=20261028"
+    url = "https://neyronix-web.onrender.com/miniapp.html?bot=neyronixbot"
     chat = update.effective_chat
     if chat is None or chat.type != "private":
         return
