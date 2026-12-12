@@ -61,7 +61,7 @@ def source_meta(path):
 
 
 def assets(db,user_id,ids):
-    if not isinstance(ids,list) or len(ids)!=4 or len(set(ids))!=4 or any(not isinstance(i,str) or len(i)>64 for i in ids):
+    if not isinstance(ids,list) or len(ids)!=4 or any(not isinstance(i,str) or len(i)>64 for i in ids) or len(set(ids))!=4:
         raise ValueError("Нужны MP4 и три отдельные фотографии")
     root=Path(os.getenv("DATA_DIR","/tmp/neyronix-data")).resolve()/"assets"/str(user_id)
     paths=[]
@@ -111,14 +111,14 @@ def resolve_character(db,user_id,kind,payload):
         if not isinstance(brief,str) or len(brief)>700 or payload.get("consent") is not True or payload.get("no_visible_speech") is not True:
             raise ValueError("Подтвердите права и отсутствие видимой речи/вокала")
         paths=assets(db,user_id,payload.get("asset_ids"))
-        return {"paths":paths,"brief":brief,"source_sha":digest(paths[0])}
+        return {"paths":paths,"brief":brief,"source_sha":digest(paths[0]),"input_hashes":[digest(path) for path in paths]}
     if set(payload)-{"anchor_id","approved","work_workflow"} or payload.get("approved") is not True or not isinstance(payload.get("anchor_id"),str):
         raise ValueError("Сначала утвердите контрольный кадр")
     task,path=anchor_file(db,user_id,payload["anchor_id"])
     paths=assets(db,user_id,task.payload.get("asset_ids"))
     if digest(paths[0])!=task.result.get("source_sha"):
         raise ValueError("Исходное видео изменилось. Создайте новый кадр.")
-    return {"paths":paths,"brief":task.payload.get("prompt",""),"anchor_id":task.id,"source_sha":task.result["source_sha"]}
+    return {"paths":paths,"brief":task.payload.get("prompt",""),"anchor_id":task.id,"source_sha":task.result["source_sha"],"input_hashes":[digest(paths[0]),digest(path)]}
 
 
 def first_frame(source,out):
@@ -160,7 +160,7 @@ class CharacterProvider:
     def estimate_cost(self,request):
         status=relay(self.token,{"op":"health"})
         if not status.get("owner_ready") or not status.get("image_ready" if self.kind=="character_anchor" else "runway_ready"):
-            raise ValueError("Провайдер этого этапа не настроен")
+            raise EntitlementUnavailable("Провайдер этого этапа не настроен")
         return CostEstimate(0,self.provider_name)
     def create(self,request):
         p=request.payload
