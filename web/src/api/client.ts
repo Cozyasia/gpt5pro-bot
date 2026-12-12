@@ -130,6 +130,7 @@ export type ApiClient = {
   downloadSelfieImage: (taskId: string) => Promise<string>;
   downloadVideo: (taskId: string) => Promise<string>;
   getVideoToolsStatus: () => Promise<{continuation: boolean; checks: Record<string, boolean>}>;
+  getAvatarStatus: () => Promise<{ready:boolean;owner_pilot:boolean}>;
   getTranslationStatus: () => Promise<{dub:boolean;lipsync:boolean;checks:Record<string,boolean>;lipsync_pricing_configured:boolean}>;
   createVideoDownload: (taskId: string) => Promise<{url:string;file_name:string;expires_in:number}>;
   downloadMarketplaceImage: (taskId: string, imageIndex: number) => Promise<string>;
@@ -220,6 +221,7 @@ export const apiClient: ApiClient = {
     return URL.createObjectURL(await response.blob());
   },
   getVideoToolsStatus: () => request(`${API_BASE}/api/v1/work/video-status`),
+  getAvatarStatus: () => request(`${API_BASE}/api/v1/work/avatar-status`),
   getTranslationStatus: () => request(`${API_BASE}/api/v1/work/translation-status`),
   createVideoDownload: (taskId) => request(`${API_BASE}/api/v1/work/tasks/${encodeURIComponent(taskId)}/video/download-link`, {method:'POST'}),
   downloadVideo: async (taskId) => {
