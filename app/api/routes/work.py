@@ -252,7 +252,7 @@ def _video_file(task_id, request, user_id, db):
         task=TaskService(db).get_task(task_id,user_id)
     except KeyError as exc:
         raise HTTPException(404,"Видео не найдено") from exc
-    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","video_lipsync","talking_avatar"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","video_lipsync","talking_avatar","character_video"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(409,"Видео ещё не готово")
     result=task.result if isinstance(task.result,dict) else {}
     path=Path(str(result.get("video_path") or "")).resolve()
@@ -370,3 +370,47 @@ def avatar_status(request: Request):
         connected=False
         checks={}
     return {"ready":bool(provider and provider.available and connected),"owner_pilot":True,"checks":checks}
+
+
+@router.get("/tasks/{task_id}/character-anchor")
+def character_anchor(task_id:str,user:User=Depends(get_current_user),db:Database=Depends(get_database)):
+    from app.providers.character import anchor_file
+    try:
+        _,path=anchor_file(db,user.id,task_id)
+    except ValueError as exc:
+        raise HTTPException(404,str(exc)) from exc
+    return FileResponse(path,media_type="image/jpeg",headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+
+@lru_cache(maxsize=1)
+def _character_smoke():
+    from tempfile import TemporaryDirectory
+    from PIL import Image
+    from app.providers.character import first_frame,preserve_sound,digest
+    from app.providers.video_continue import run_checked
+    try:
+        with TemporaryDirectory() as tmp:
+            source,edited,frame,out=[Path(tmp)/name for name in ("source.mp4","edited.mp4","frame.jpg","final.mp4")]
+            run_checked("-v","error","-f","lavfi","-i","color=c=blue:s=180x320:r=24","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","3","-c:v","libx264","-threads","1","-pix_fmt","yuv420p","-c:a","aac",source)
+            run_checked("-v","error","-f","lavfi","-i","color=c=red:s=180x320:r=24","-t","3","-c:v","libx264","-threads","1","-pix_fmt","yuv420p",edited)
+            first_frame(source,frame)
+            with Image.open(frame) as img:
+                frame_ok=img.width<img.height
+            final=preserve_sound(source,edited,out)
+            return {"first_frame":frame_ok,"source_audio":final["audio"],"duration":abs(final["seconds"]-3)<.35,"portrait":final["width"]<final["height"],"source_digest":digest(source)!=digest(edited)}
+    except Exception:
+        return {"self_test":False}
+
+
+@router.get("/character-status")
+def character_status(request: Request):
+    from app.providers.character import relay
+    checks=_character_smoke()
+    provider=request.app.state.providers.get("character_anchor")
+    try:
+        health=relay(request.app.state.config.bot_token,{"op":"health"})
+    except Exception:
+        health={}
+    ready=bool(provider and provider.available and health.get("owner_ready")) and all(checks.values())
+    return {"anchor":ready and health.get("image_ready") is True,"video":ready and health.get("runway_ready") is True,
+            "owner_pilot":True,"checks":checks,"relay_connected":health.get("ok") is True}
