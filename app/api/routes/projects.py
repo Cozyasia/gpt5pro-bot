@@ -8,6 +8,7 @@ from app.api.dependencies import get_current_user, get_database
 from app.db import Database
 from app.models import Asset, User
 from app.services.projects import OwnershipError, ProjectService
+from app.providers.work_tools import DOC_TYPES, AUDIO_TYPES
 
 
 router = APIRouter(prefix="/api/v1", tags=["projects"])
@@ -73,7 +74,7 @@ def create_asset(
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "text/plain",
-    }:
+    } | set(DOC_TYPES) | AUDIO_TYPES:
         raise HTTPException(status_code=400, detail="Unsupported file type")
     try:
         ProjectService(db).get_project(user.id, project_id)
