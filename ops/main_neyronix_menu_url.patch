@@ -3,4 +3,4 @@ diff --git a/main.py b/main.py
 +++ b/main.py
 @@ -905,1 +905,1 @@
 -BOT_MENU_URL = MINIAPP_URL or "https://neyro-studio-ui.onrender.com/?bot=neyronixbot"
-+BOT_MENU_URL = "https://neyro-studio-ui.onrender.com/?bot=neyronixbot"
++BOT_MENU_URL = "https://neyronix-web.onrender.com/miniapp.html?bot=neyronixbot"
