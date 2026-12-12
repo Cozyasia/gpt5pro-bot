@@ -16,6 +16,7 @@ from app.services.work_inputs import resolve_work_input
 from app.providers.video_continue import source_meta
 from app.providers.video_translation import validate_source
 from app.providers.avatar import resolve_avatar_input, check_eligible
+from app.providers.character import resolve_character, KINDS
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited, has_owner_unlimited
@@ -40,9 +41,9 @@ class GenerationConfirm(GenerationRequest):
 def confirmed_price(db, user, request, provider_estimate):
     try:
         unlimited = has_unlimited(db, user.id, request.app.state.config.bot_token)
-        if provider_estimate.provider_name == 'neyronix-kling-owner-pilot':
+        if provider_estimate.provider_name in {'neyronix-kling-owner-pilot','neyronix-character-owner-pilot'}:
             if not unlimited or not has_owner_unlimited(db,user.id,request.app.state.config.bot_token):
-                raise HTTPException(403,'Закрытый тест Kling доступен только владельцу')
+                raise HTTPException(403,'Закрытый тест доступен только владельцу')
         if provider_estimate.provider_name == 'heygen-avatar-iv-relay':
             if not unlimited:
                 raise HTTPException(403, 'Закрытый тест аватаров доступен только владельцу')
@@ -261,6 +262,8 @@ def public_task_result(task: GenerationTask) -> object:
     if task.kind == "work_speech" and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         return {"text": result.get("text"), "audio_url": f"/api/v1/work/tasks/{task.id}/speech" if result.get("audio_path") else None}
+    if task.kind == "character_anchor" and task.state is TaskState.COMPLETED:
+        return {"image_url":f"/api/v1/work/tasks/{task.id}/character-anchor"}
     if task.kind == "selfie" and task.state is TaskState.COMPLETED:
         return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
     if task.kind == "audio" and task.state is TaskState.COMPLETED:
@@ -301,7 +304,7 @@ def public_task_result(task: GenerationTask) -> object:
             "model": result.get("model"),
             "images": images,
         }
-    if task.kind in {"video", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync", "talking_avatar"} and task.state is TaskState.COMPLETED:
+    if task.kind in {"video", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video"} and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         if result.get("video_path"):
             return {
@@ -330,7 +333,12 @@ def estimate_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
-    if payload.kind == "talking_avatar":
+    if payload.kind in KINDS:
+        try:
+            character_input=resolve_character(db,user.id,payload.kind,payload.payload)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+    elif payload.kind == "talking_avatar":
         try:
             resolve_avatar_input(db,user.id,payload.payload)
         except ValueError as exc:
@@ -349,12 +357,15 @@ def estimate_generation(
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
-    estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    try:
+        estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    except EntitlementUnavailable as exc:
+        raise HTTPException(503,str(exc)) from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate)
     estimate_token, expires_at = issue_estimate_token(
         user_id=user.id,
         kind=payload.kind,
-        payload=payload.payload,
+        payload={**payload.payload,'_character_hashes':character_input['input_hashes']} if payload.kind in KINDS else payload.payload,
         provider=estimate.provider_name,
         credits=credits,
         secret=http_request.app.state.token_secret,
@@ -381,7 +392,12 @@ def confirm_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
-    if payload.kind == "talking_avatar":
+    if payload.kind in KINDS:
+        try:
+            character_input=resolve_character(db,user.id,payload.kind,payload.payload)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+    elif payload.kind == "talking_avatar":
         try:
             resolve_avatar_input(db,user.id,payload.payload)
         except ValueError as exc:
@@ -397,7 +413,10 @@ def confirm_generation(
             raise HTTPException(422, str(exc)) from exc
     else:
         validate_assets(db, user, payload.payload)
-    estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    try:
+        estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    except EntitlementUnavailable as exc:
+        raise HTTPException(503,str(exc)) from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate)
     if credits != payload.estimated_credits:
         raise HTTPException(status_code=409, detail="Credit estimate is stale")
@@ -406,7 +425,7 @@ def confirm_generation(
             payload.estimate_token,
             user_id=user.id,
             kind=payload.kind,
-            payload=payload.payload,
+            payload={**payload.payload,'_character_hashes':character_input['input_hashes']} if payload.kind in KINDS else payload.payload,
             provider=estimate.provider_name,
             credits=credits,
             secret=http_request.app.state.token_secret,
@@ -421,7 +440,14 @@ def confirm_generation(
     is_new = task.state is TaskState.DRAFT
     if not is_new:
         return {"id": task.id, "state": task.state.value, "kind": task.kind}
-    if payload.kind == "selfie":
+    if payload.kind in KINDS:
+        task_payload={**payload.payload,"_character_hashes":character_input["input_hashes"]}
+        with db.session() as session:
+            stored=session.get(GenerationTask,task.id)
+            if stored is not None:
+                stored.payload=task_payload
+        task.payload=task_payload
+    elif payload.kind == "selfie":
         task_payload = prepare_selfie_payload(db, user, payload.payload, task.id)
         with db.session() as session:
             stored = session.get(GenerationTask, task.id)
@@ -544,7 +570,7 @@ def get_task(
     )
     if (
         http_request.app.state.run_tasks
-        and task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar"}
+        and task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video", "character_anchor"}
         and task.state is TaskState.RUNNING
         and has_provider_task
         and is_stale
@@ -573,7 +599,7 @@ def get_task_video(
         task = TaskService(db).get_task(task_id, user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Task not found") from exc
-    if task.kind not in {"video", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync", "talking_avatar"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(status_code=409, detail="Video result is not ready")
     result = task.result if isinstance(task.result, dict) else {}
     raw_path = str(result.get("video_path") or "").strip()
@@ -606,7 +632,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync"}:
+    if task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync"} | KINDS:
         raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):
