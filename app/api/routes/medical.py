@@ -13,6 +13,7 @@ from app.models import Asset, ChatMessage, Conversation, MedicalProfile, Medical
 from app.providers.base import ProviderRequest
 from app.providers.documents import DocumentProvider
 from app.services.credits import CreditService, InsufficientCredits
+from app.services.telegram_entitlements import has_unlimited, EntitlementUnavailable
 from app.services.projects import ProjectService
 from app.services.tasks import TaskService
 from app.workers.tasks import run_generation_task
@@ -197,7 +198,12 @@ def _run_generation(
             return service.get_task(task.id, user_id)
         estimate = provider.estimate_cost(ProviderRequest(kind, payload))
         CreditService(db).ensure_welcome(user_id)
-        CreditService(db).reserve(user_id, task.id, estimate.credits)
+        try:
+            unlimited=has_unlimited(db,user_id,request.app.state.config.bot_token)
+        except EntitlementUnavailable as exc:
+            service.discard_unreserved_draft(task.id)
+            raise HTTPException(503,str(exc)) from exc
+        CreditService(db).reserve(user_id, task.id, 0 if unlimited else estimate.credits, allow_zero=unlimited)
         service.transition(task.id, TaskState.READY_FOR_CONFIRMATION)
         service.transition(task.id, TaskState.QUEUED)
     except InsufficientCredits as exc:
