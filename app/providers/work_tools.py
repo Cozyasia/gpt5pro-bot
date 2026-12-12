@@ -1,6 +1,5 @@
 """Bounded file extraction and speech for the Web/Mini App Work tools."""
 import base64
-import csv
 import io
 import os
 import subprocess
@@ -162,8 +161,9 @@ class WorkSpeechProvider:
             import imageio_ffmpeg
             with tempfile.TemporaryDirectory() as tmp:
                 wav = Path(tmp) / "speech.wav"
+                formats = {"audio/webm": "matroska", "video/webm": "matroska", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "mov", "audio/x-m4a": "mov", "audio/wav": "wav", "audio/x-wav": "wav", "audio/aac": "aac"}
                 subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-y",
-                                "-i", p["_work_source"]["path"], "-t", "121", "-vn",
+                                "-protocol_whitelist", "file,pipe", "-f", formats[p["_work_source"]["mime"]], "-i", p["_work_source"]["path"], "-t", "121", "-vn",
                                 "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
                                check=True, timeout=30, capture_output=True)
                 with wave.open(str(wav), "rb") as f:
