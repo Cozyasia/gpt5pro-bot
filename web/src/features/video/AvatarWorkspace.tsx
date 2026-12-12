@@ -70,7 +70,7 @@ export function AvatarWorkspace({isAuthenticated,onRequireAuth,initialTasks,onRe
     try{
       const f=await apiClient.createVideoDownload(task.id);
       const tg=window.Telegram?.WebApp;
-      if(tg?.downloadFile)tg.downloadFile({url:f.url,file_name:f.file_name});
+      if(tg?.downloadFile)tg.downloadFile({url:f.url,file_name:f.file_name},accepted=>{if(!accepted)setError('Скачивание не подтверждено.');});
       else if(tg?.openLink)tg.openLink(f.url);
       else{const a=document.createElement('a');a.href=f.url;a.download=f.file_name;a.rel='noreferrer';document.body.appendChild(a);a.click();a.remove();}
     }catch(e){setError(e instanceof Error?e.message:'Не удалось скачать MP4.');}
