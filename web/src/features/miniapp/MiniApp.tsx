@@ -53,7 +53,7 @@ const robotSpriteOffset = (art: string) => {
   return { left: `${-x * 3}%`, top: `${-y * 2}%` };
 };
 const workflowBotSlug: Record<string, string> = {
-  document: 'work_doc', analytics: 'work_report', plan: 'work_plan', checklist: 'work_checklist', brief: 'work_idea',
+  document: 'work_doc', analytics: 'work_report', analysis_file: 'work_report', voice: 'work_voice', plan: 'work_plan', checklist: 'work_checklist', brief: 'work_idea',
   presentation: 'work_presentation', catalog: 'work_catalog', ugc: 'advert', service: 'advert', property: 'realty', logo: 'work_logo', retouch: 'work_retouch',
 };
 function readWorkWorkflow() {
