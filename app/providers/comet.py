@@ -625,6 +625,12 @@ class CometOpenAIVideoClient:
                 result["video_path"] = str(saved_path)
                 notify(task_id, {"status": "downloaded"})
             except (httpx.HTTPError, OSError) as exc:
+                if on_update is not None:
+                    raise CometVideoTaskPending(
+                        task_id,
+                        "completed",
+                        "Comet finished the video, but downloading it failed; retrying the same task",
+                    ) from exc
                 # The signed provider URL is still useful for this first room;
                 # the Web task result can fall back to it if local persistence
                 # is temporarily unavailable.
