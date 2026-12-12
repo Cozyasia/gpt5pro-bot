@@ -188,6 +188,7 @@ BOT_TOKEN = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN",
 BOT_USERNAME     = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
 PUBLIC_URL       = os.environ.get("PUBLIC_URL", "").strip()
 WEBAPP_URL       = os.environ.get("WEBAPP_URL", "").strip()
+NEYRONIX_MODE    = os.environ.get("NEYRONIX_MODE", "0").strip().lower() in ("1", "true", "yes", "on")
 MINIAPP_URL      = os.environ.get("MINIAPP_URL", "").strip()
 
 # Provider inputs cannot use Telegram's bot-file URL: some video providers reject
