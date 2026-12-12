@@ -12,6 +12,17 @@ class OpenAITextClient:
         )
         return response.choices[0].message.content or ""
 
+    def generate_with_system(self, prompt: str, system_prompt: str) -> str:
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ],
+            timeout=self.timeout_s,
+        )
+        return response.choices[0].message.content or ""
+
 
 class OpenAIVisionClient:
     def __init__(self, client, model: str):
