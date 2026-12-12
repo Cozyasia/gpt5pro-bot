@@ -22,6 +22,10 @@ def resolve_work_input(db, user_id, kind, payload):
         if len(ids) != 1 or not prompt.strip() or len(prompt) > 4000:
             raise ValueError("Загрузите один файл и укажите вопрос до 4000 символов")
         mimes = set(DOC_TYPES) | IMAGE_TYPES
+    elif kind == "video_continue":
+        if len(ids) != 1 or not prompt.strip() or len(prompt) > 4000:
+            raise ValueError("Загрузите один MP4 и опишите продолжение")
+        mimes = {"video/mp4"}
     elif kind == "work_speech":
         operation = payload.get("operation")
         if operation == "synthesize":
@@ -37,8 +41,9 @@ def resolve_work_input(db, user_id, kind, payload):
         asset = session.get(Asset, ids[0])
         if asset is None or asset.user_id != user_id or not asset.uploaded_at or not asset.storage_path:
             raise ValueError("Исходный файл не найден или не загружен")
-        if asset.mime_type not in mimes or not 0 < asset.size_bytes <= MAX_FILE:
-            raise ValueError("Недопустимый формат или размер файла (до 10 МБ)")
+        limit = 25_000_000 if kind == "video_continue" else MAX_FILE
+        if asset.mime_type not in mimes or not 0 < asset.size_bytes <= limit:
+            raise ValueError(f"Недопустимый формат или размер файла (до {limit//1_000_000} МБ)")
         root = Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")).resolve()
         path = Path(asset.storage_path).resolve()
         if not path.is_relative_to(root / "assets" / str(user_id)) or not path.is_file():
