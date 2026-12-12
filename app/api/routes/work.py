@@ -252,7 +252,7 @@ def _video_file(task_id, request, user_id, db):
         task=TaskService(db).get_task(task_id,user_id)
     except KeyError as exc:
         raise HTTPException(404,"Видео не найдено") from exc
-    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","video_lipsync","talking_avatar","character_video"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","video_lipsync","talking_avatar","character_video","music_clip"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(409,"Видео ещё не готово")
     result=task.result if isinstance(task.result,dict) else {}
     path=Path(str(result.get("video_path") or "")).resolve()
@@ -414,3 +414,34 @@ def character_status(request: Request):
     ready=bool(provider and provider.available and health.get("owner_ready")) and all(checks.values())
     return {"anchor":ready and health.get("image_ready") is True,"video":ready and health.get("runway_ready") is True,
             "owner_pilot":True,"checks":checks,"relay_connected":health.get("ok") is True}
+
+
+@lru_cache(maxsize=1)
+def _clip_smoke():
+    from tempfile import TemporaryDirectory
+    from app.providers.music_clip import assemble,audio_seconds,save
+    from app.providers.video_continue import run_checked
+    try:
+        with TemporaryDirectory() as tmp:
+            a,b,audio,out,manifest=[Path(tmp)/name for name in ("a.mp4","b.mp4","music.mp3","clip.mp4","manifest.json")]
+            for path,color in ((a,"blue"),(b,"red")):
+                run_checked("-v","error","-f","lavfi","-i",f"color=c={color}:s=180x320:r=24","-t","8","-c:v","libx264","-threads","1","-pix_fmt","yuv420p",path)
+            run_checked("-v","error","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","20","-c:a","libmp3lame",audio)
+            final=assemble([a,b],audio,2,(180,320),out)
+            save(manifest,{"scenes":[{"state":"done","remote":"one"},{"state":"processing","remote":"two"}]})
+            persisted=json.loads(manifest.read_text())
+            return {"audio_input":audio_seconds(audio)>=19.9,"two_scenes":abs(final["seconds"]-16)<.2,"audio_mux":final["audio"],"portrait":final["width"]==180 and final["height"]==320,"manifest":persisted["scenes"][1]["remote"]=="two"}
+    except Exception:
+        return {"self_test":False}
+
+
+@router.get("/music-clip-status")
+def music_clip_status(request: Request):
+    from app.services.telegram_entitlements import call_bridge
+    checks=_clip_smoke()
+    provider=request.app.state.providers.get("music_clip")
+    try:
+        owner=call_bridge(request.app.state.config.bot_token,{"op":"health"}).get("owner_pilot_ready") is True
+    except Exception:
+        owner=False
+    return {"ready":bool(provider and provider.available and owner) and all(checks.values()),"owner_pilot":True,"checks":checks,"seconds":16}
