@@ -113,7 +113,7 @@ export type MedicalOverview = {
 };
 
 export type ApiClient = {
-  getBalance: () => Promise<{ credits: number }>;
+  getBalance: () => Promise<{ credits: number; unlimited?: boolean | null; telegram_entitlements?: boolean }>;
   getCreditLedger: () => Promise<CreditLedgerEntry[]>;
   getCreditReservations: () => Promise<CreditReservation[]>;
   getBillingPricing: () => Promise<BillingPricing>;
@@ -189,7 +189,7 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 };
 
 export const apiClient: ApiClient = {
-  getBalance: () => request<{ credits: number }>(`${API_BASE}/api/v1/billing/balance`),
+  getBalance: () => request<{ credits: number; unlimited?: boolean | null; telegram_entitlements?: boolean }>(`${API_BASE}/api/v1/billing/balance`),
   getCreditLedger: () => request<CreditLedgerEntry[]>(`${API_BASE}/api/v1/billing/ledger`),
   getCreditReservations: () => request<CreditReservation[]>(`${API_BASE}/api/v1/billing/reservations`),
   getBillingPricing: () => request<BillingPricing>(`${API_BASE}/api/v1/billing/pricing`),
