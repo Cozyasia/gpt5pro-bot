@@ -554,13 +554,19 @@ class CometOpenAIVideoClient:
             except FileNotFoundError as exc:
                 raise RuntimeError("Uploaded reference image is unavailable") from exc
             except httpx.HTTPStatusError as exc:
+                if on_update is not None and (exc.response.status_code >= 500 or exc.response.status_code == 408):
+                    raise CometVideoSubmissionUnknown() from exc
                 detail = exc.response.text[:400].replace("\n", " ")
                 raise RuntimeError(f"Comet video request failed ({exc.response.status_code}): {detail}") from exc
             except (httpx.HTTPError, ValueError) as exc:
+                if on_update is not None:
+                    raise CometVideoSubmissionUnknown() from exc
                 raise RuntimeError(f"Comet video request failed: {exc}") from exc
 
             task_id = _video_task_id(created)
             if not task_id:
+                if on_update is not None:
+                    raise CometVideoSubmissionUnknown()
                 raise RuntimeError("Comet returned no video task id")
             latest = created if isinstance(created, dict) else {}
             notify(task_id, latest)
@@ -638,6 +644,13 @@ class CometOpenAIVideoClient:
         if not result.get("video_url") and not result.get("video_path"):
             raise RuntimeError("Comet completed the video task without a video result")
         return result
+
+
+class CometVideoSubmissionUnknown(RuntimeError):
+    """POST may have been accepted; do not repeat or release the hold blindly."""
+
+    def __init__(self):
+        super().__init__("Не удалось подтвердить приём задачи провайдером. Не запускайте её повторно; обратитесь в поддержку для проверки операции.")
 
 
 class CometVideoTaskPending(RuntimeError):
