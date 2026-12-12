@@ -143,7 +143,7 @@ index b4cd0e5..b0df2cb 100644
 +                    sort_keys=True,
 +                ),
 +            )
-+            studio_menu_url = BOT_MENU_URL
++            studio_menu_url = "https://neyronix-web.onrender.com/miniapp.html?bot=neyronixbot"
 +            snapshot = await configure_shell(
 +                app.bot,
 +                expected_username=(BOT_USERNAME or "neyronixbot"),
