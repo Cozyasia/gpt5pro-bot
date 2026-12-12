@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import Response, FileResponse
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
@@ -125,3 +125,98 @@ def download_file(task_id: str, fmt: Literal["pdf", "pptx"], token: str, request
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(403, "Ссылка на скачивание недействительна или устарела") from exc
     return _export_task(task_id, fmt, request, user_id, db)
+
+
+@lru_cache(maxsize=1)
+def _analysis_smoke():
+    import io
+    from tempfile import TemporaryDirectory
+    from docx import Document
+    from openpyxl import Workbook
+    from PIL import Image
+    from app.providers.work_tools import extract_work_document, normalized_image
+    from app.services.work_deck import parse_deck, render_deck
+    results = {}
+    try:
+        results["txt"] = "Русский" in extract_work_document("Русский текст".encode(), "text/plain")
+        results["csv"] = "123" in extract_work_document(b"Name;Value\nExample;123", "text/csv")
+        doc = Document()
+        doc.add_paragraph("Договор")
+        doc.add_table(rows=1, cols=1).cell(0, 0).text = "Сумма"
+        out = io.BytesIO()
+        doc.save(out)
+        results["docx"] = "Сумма" in extract_work_document(out.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        workbook = Workbook()
+        workbook.active.title = "Отчёт"
+        workbook.active.append(["Выручка", 12000])
+        out = io.BytesIO()
+        workbook.save(out)
+        workbook.close()
+        results["xlsx"] = "12000" in extract_work_document(out.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        pdf = render_deck(parse_deck({"slides": [{"title":"Проверка","bullets":["Русский текст"],"photo":None}]}), [], "pdf")
+        results["pdf"] = "Русский текст" in extract_work_document(pdf, "application/pdf")
+        with TemporaryDirectory() as tmp:
+            image = Path(tmp) / "sample.png"
+            Image.new("RGB", (240,160), "#1679a6").save(image)
+            results["image"] = bool(normalized_image(image))
+    except Exception:
+        pass
+    return results
+
+
+@router.get("/tools-status")
+def tools_status(request: Request):
+    formats = _analysis_smoke()
+    analysis = request.app.state.providers.get("work_analysis")
+    speech = request.app.state.providers.get("work_speech")
+    return {"formats": formats, "analysis": bool(analysis and analysis.available) and all(formats.get(k) for k in ("pdf","docx","xlsx","csv","txt","image")),
+            "speech": bool(speech and speech.available)}
+
+
+def _speech_file(task_id, request, user_id, db):
+    try:
+        task = TaskService(db).get_task(task_id, user_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Задача не найдена") from exc
+    if task.kind != "work_speech" or task.state is not TaskState.COMPLETED:
+        raise HTTPException(409, "Озвучивание ещё не готово")
+    result = task.result if isinstance(task.result, dict) else {}
+    path = Path(str(result.get("audio_path") or "")).resolve()
+    root = Path(request.app.state.storage_dir).resolve()
+    if not path.is_relative_to(root / "generated" / str(user_id)) or not path.is_file() or path.suffix != ".mp3":
+        raise HTTPException(404, "Аудиофайл недоступен")
+    return path
+
+
+@router.get("/tasks/{task_id}/speech")
+def stream_speech(task_id: str, request: Request, user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    return FileResponse(_speech_file(task_id, request, user.id, db), media_type="audio/mpeg", headers={"Cache-Control":"private, no-store"})
+
+
+@router.post("/tasks/{task_id}/speech/download-link")
+def speech_download_link(task_id: str, request: Request, user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    _speech_file(task_id, request, user.id, db)
+    encoded = base64.urlsafe_b64encode(json.dumps({"task": task_id, "fmt": "mp3", "sub": user.id, "exp": int(time.time()) + 300}, separators=(",",":")).encode()).decode().rstrip("=")
+    token = encoded + "." + _download_signature(encoded, request.app.state.token_secret)
+    url = request.url_for("work_speech_file", task_id=task_id)
+    if url.scheme != "https" and url.hostname not in {"localhost", "127.0.0.1"}:
+        url = url.replace(scheme="https")
+    return {"url": f"{url}?{urlencode({'token': token})}", "file_name": f"neyronix-{task_id}.mp3", "expires_in": 300}
+
+
+@router.get("/tasks/{task_id}/speech/file", name="work_speech_file")
+def download_speech(task_id: str, token: str, request: Request, db: Database = Depends(get_database)):
+    try:
+        if len(token) > 2048:
+            raise ValueError("invalid token")
+        encoded, signature = token.split(".", 1)
+        if not hmac.compare_digest(signature, _download_signature(encoded, request.app.state.token_secret)):
+            raise ValueError("invalid signature")
+        claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        if claims["task"] != task_id or claims["fmt"] != "mp3" or int(claims["exp"]) <= int(time.time()):
+            raise ValueError("invalid claims")
+        user_id = int(claims["sub"])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(403, "Ссылка недействительна или устарела") from exc
+    return FileResponse(_speech_file(task_id, request, user_id, db), media_type="audio/mpeg", filename=f"neyronix-{task_id}.mp3",
+                        headers={"Cache-Control":"private, no-store", "X-Content-Type-Options":"nosniff", "Access-Control-Allow-Origin":"https://web.telegram.org"})
