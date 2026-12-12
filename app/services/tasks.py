@@ -35,7 +35,7 @@ _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
 }
 
 
-def marketplace_video_recovery_stale_seconds(task: GenerationTask) -> int:
+def provider_task_recovery_stale_seconds(task: GenerationTask) -> int:
     payload = task.payload if isinstance(task.payload, dict) else {}
     progress = payload.get("provider_progress")
     status = str(progress.get("status") or "").casefold() if isinstance(progress, dict) else ""
@@ -46,6 +46,11 @@ def marketplace_video_recovery_stale_seconds(task: GenerationTask) -> int:
     if status == "assembling":
         return 300
     return 120
+
+
+def marketplace_video_recovery_stale_seconds(task: GenerationTask) -> int:
+    """Backward-compatible name for the Marketplace video recovery policy."""
+    return provider_task_recovery_stale_seconds(task)
 
 
 class TaskService:
@@ -116,7 +121,7 @@ class TaskService:
             return session.get(GenerationTask, task_id)
 
     def claim_stale_running(self, task_id: str) -> GenerationTask | None:
-        """Atomically hand an abandoned Marketplace video poll to a new worker."""
+        """Atomically hand an abandoned provider poll to a new worker."""
         with self.db.session() as session:
             task = session.scalar(
                 select(GenerationTask)
@@ -131,7 +136,7 @@ class TaskService:
             progress = payload.get("provider_progress")
             if not isinstance(progress, dict) or not str(progress.get("provider_task_id") or "").strip():
                 return None
-            stale_before = utcnow() - timedelta(seconds=marketplace_video_recovery_stale_seconds(task))
+            stale_before = utcnow() - timedelta(seconds=provider_task_recovery_stale_seconds(task))
             if task.updated_at > stale_before:
                 return None
             task.updated_at = utcnow()

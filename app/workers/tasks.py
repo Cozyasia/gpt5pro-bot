@@ -3,6 +3,7 @@ import logging
 from app.db import Database
 from app.models import CreditLedgerEntry, CreditReservation, GenerationTask, ReservationState, TaskState, utcnow
 from app.providers.comet import CometVideoTaskPending
+from app.providers.suno import SunoTaskPending
 from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
 from sqlalchemy import select
@@ -30,7 +31,7 @@ def run_generation_task(
         return
     try:
         on_update = None
-        if task.kind == "marketplace" and str(task.payload.get("output") or "") == "video":
+        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind == "audio":
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
         result = provider.create(
             ProviderRequest(
@@ -39,7 +40,7 @@ def run_generation_task(
                 on_provider_update=on_update,
             )
         )
-    except CometVideoTaskPending as exc:
+    except (CometVideoTaskPending, SunoTaskPending) as exc:
         _settle_pending(db, task.id, exc, provider.capabilities().provider_name)
         return
     except Exception as exc:
@@ -108,7 +109,7 @@ def _persist_provider_progress(db: Database, task_id: str, progress: dict[str, s
         task.updated_at = utcnow()
     if status_changed:
         log.info(
-            "Marketplace provider progress saved: task_id=%s provider_task_id=%s status=%s",
+            "Provider progress saved: task_id=%s provider_task_id=%s status=%s",
             task_id,
             provider_task_id,
             status,
@@ -118,9 +119,12 @@ def _persist_provider_progress(db: Database, task_id: str, progress: dict[str, s
 def _settle_pending(
     db: Database,
     task_id: str,
-    error: CometVideoTaskPending,
+    error: CometVideoTaskPending | SunoTaskPending,
     provider_name: str,
 ) -> None:
+    if not str(error.provider_task_id or "").strip():
+        _settle_failure(db, task_id, str(error), provider_name)
+        return
     try:
         _persist_provider_progress(
             db,

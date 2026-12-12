@@ -300,6 +300,10 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   }, [task?.id, models]);
 
   const openModel = (model: ModelDefinition) => {
+    if (model.id === 'suno-music') {
+      window.location.assign('/app?feature=music');
+      return;
+    }
     setSelectedId(model.id); setError(null); setNotice(null);
     window.requestAnimationFrame(() => {
       composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });

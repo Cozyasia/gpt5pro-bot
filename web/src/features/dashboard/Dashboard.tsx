@@ -7,6 +7,7 @@ import { TelegramScenarios } from '../scenarios/TelegramScenarios';
 import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 import { MarketplaceWorkspace } from '../marketplace/MarketplaceWorkspace';
 import { BillingWorkspace } from '../billing/BillingWorkspace';
+import { MusicWorkspace } from '../music/MusicWorkspace';
 
 const TELEGRAM_LOGIN_PENDING_KEY = 'neyronix_telegram_login_pending';
 type PendingTelegramLogin = { state: string; nonce: string; codeVerifier: string; expiresAt: number };
@@ -206,11 +207,12 @@ export function Dashboard() {
   const featureMedicine = searchParams.get('feature') === 'medicine';
   const featureSelfie = searchParams.get('feature') === 'selfie';
   const featureMarketplace = searchParams.get('feature') === 'marketplace';
+  const featureMusic = searchParams.get('feature') === 'music';
   const sectionScenarios = searchParams.get('section') === 'scenarios';
   const sectionBilling = searchParams.get('section') === 'billing';
   const [isAuthenticated, setIsAuthenticated] = useState(hasSession());
   const sectionModels = searchParams.get('section') === 'models'
-    || (!isAuthenticated && !sectionScenarios && !sectionBilling && !featureMedicine && !featureSelfie && !featureMarketplace);
+    || (!isAuthenticated && !sectionScenarios && !sectionBilling && !featureMedicine && !featureSelfie && !featureMarketplace && !featureMusic);
   const [credits, setCredits] = useState<number | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -542,6 +544,21 @@ export function Dashboard() {
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=marketplace">+</a><a href="/app?section=billing">Профиль</a></nav>
+      {authDialog}
+    </main>
+  );
+
+  if (featureMusic) return (
+    <main className="cabinet">
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
+      <div className="cabinet-layout shell">
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=music">Музыка</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <section className="dashboard-content">
+          <ReturnToCatalog />
+          <MusicWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
+        </section>
+      </div>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=music">♫ Музыка</a><a className="create" href="/app?feature=music">+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );

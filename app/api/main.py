@@ -21,7 +21,7 @@ from app.services.telegram_oidc import (
     exchange_telegram_oidc_code,
     verify_telegram_oidc_id_token,
 )
-from app.api.routes import billing, catalog, chat, generations, marketplace, medical, projects, scenarios, selfie
+from app.api.routes import billing, catalog, chat, generations, marketplace, medical, music, projects, scenarios, selfie
 from app.providers.images import ImageProvider
 from app.providers.comet import (
     CometImageProvider,
@@ -33,6 +33,7 @@ from app.providers.comet import (
 )
 from app.providers.selfie import SelfieProvider
 from app.providers.marketplace import MarketplaceProvider
+from app.providers.suno import suno_provider_from_env
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
 from app.services.comet_catalog import CometCatalog
@@ -143,10 +144,12 @@ def create_app(
         comet_text_provider = app.state.providers.get("comet_text")
         comet_image_provider = app.state.providers.get("comet_image")
         comet_video_provider = app.state.providers.get("comet_video")
+        suno_music_provider = app.state.providers.get("audio")
         selfie_status = "ready" if selfie_provider and selfie_provider.available else "not_configured"
         comet_text_status = "ready" if comet_text_provider and comet_text_provider.available else "not_configured"
         comet_image_status = "ready" if comet_image_provider and comet_image_provider.available else "not_configured"
         comet_video_status = "ready" if comet_video_provider and comet_video_provider.available else "not_configured"
+        suno_music_status = "ready" if suno_music_provider and suno_music_provider.available else "not_configured"
         return {
             "status": "ok",
             "version": version,
@@ -155,6 +158,7 @@ def create_app(
             "comet_text_status": comet_text_status,
             "comet_image_status": comet_image_status,
             "comet_video_status": comet_video_status,
+            "suno_music_status": suno_music_status,
         }
 
     @app.post("/api/v1/auth/telegram")
@@ -305,6 +309,7 @@ def create_app(
     app.include_router(selfie.router)
     app.include_router(generations.router)
     app.include_router(marketplace.router)
+    app.include_router(music.router)
     app.include_router(billing.router)
 
     return app
@@ -355,6 +360,12 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         video_credits=settings.comet_web_video_credits,
         video_enabled=settings.comet_video_enabled,
     )
+    suno_music_provider = suno_provider_from_env(
+        settings.comet_api_key,
+        settings.comet_base_url,
+        settings.comet_timeout_s,
+        settings.data_dir,
+    )
     if not api_key:
         return {
             "text": TextProvider(_UnavailableTextClient()),
@@ -365,6 +376,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             "comet_image": comet_image_provider,
             "comet_video": comet_video_provider,
             "marketplace": marketplace_provider,
+            "audio": suno_music_provider,
         }
     from openai import OpenAI
     from app.providers.openai import OpenAIImageClient, OpenAITextClient, OpenAIVisionClient
@@ -379,4 +391,5 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "comet_image": comet_image_provider,
         "comet_video": comet_video_provider,
         "marketplace": marketplace_provider,
+        "audio": suno_music_provider,
     }

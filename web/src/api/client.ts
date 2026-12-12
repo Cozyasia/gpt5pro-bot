@@ -132,6 +132,8 @@ export type ApiClient = {
   downloadMarketplaceImage: (taskId: string, imageIndex: number) => Promise<string>;
   downloadMarketplaceVideo: (taskId: string) => Promise<string>;
   createMarketplaceVideoDownload: (taskId: string) => Promise<{ url: string; file_name: string; expires_in: number }>;
+  downloadMusicTrack: (taskId: string, trackIndex: number) => Promise<string>;
+  createMusicTrackDownload: (taskId: string, trackIndex: number) => Promise<{ url: string; file_name: string; expires_in: number }>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
   getMedicalOverview: () => Promise<MedicalOverview>;
@@ -234,6 +236,15 @@ export const apiClient: ApiClient = {
     return URL.createObjectURL(await response.blob());
   },
   createMarketplaceVideoDownload: (taskId) => request(`${API_BASE}/api/v1/marketplace/tasks/${taskId}/video/download-link`, { method: 'POST' }),
+  downloadMusicTrack: async (taskId, trackIndex) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/music/tasks/${taskId}/tracks/${trackIndex}`, { headers });
+    if (!response.ok) throw new Error(`Не удалось загрузить MP3: ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  },
+  createMusicTrackDownload: (taskId, trackIndex) => request(`${API_BASE}/api/v1/music/tasks/${taskId}/tracks/${trackIndex}/download-link`, { method: 'POST' }),
   loginWithTelegram: async (initData) => {
     const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram`, { method: 'POST', body: JSON.stringify({ init_data: initData }) });
     window.localStorage.setItem(TOKEN_KEY, response.access_token);

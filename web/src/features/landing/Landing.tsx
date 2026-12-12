@@ -74,7 +74,7 @@ export function Landing() {
           </div>
           <div className="landing-category-grid">
             {categoryCards.map((item) => (
-              <a className={`landing-category-card landing-category-card--${item.id}`} href={`/app?section=models&category=${item.id}`} key={item.id}>
+              <a className={`landing-category-card landing-category-card--${item.id}`} href={item.id === 'audio' ? '/app?feature=music' : `/app?section=models&category=${item.id}`} key={item.id}>
                 <span className="landing-category-icon">{item.icon}</span>
                 <span className="landing-category-link">Открыть каталог <b>↗</b></span>
                 <h3>{item.title}</h3>
@@ -92,7 +92,7 @@ export function Landing() {
           {featuredModels.length > 0 ? (
             <div className="landing-model-strip">
               {featuredModels.map((model) => (
-                <a className="landing-model-card" href={`/app?section=models&category=${model.category}`} key={model.id}>
+                <a className="landing-model-card" href={model.id === 'suno-music' ? '/app?feature=music' : `/app?section=models&category=${model.category}`} key={model.id}>
                   <span className={`landing-model-icon landing-model-icon--${model.category}`}>{model.category === 'video' ? '▶' : model.category === 'image' ? '◈' : model.category === 'audio' ? '◉' : '✦'}</span>
                   <span className="landing-model-copy"><strong>{model.name}</strong><small>{categoryLabels[model.category] || 'AI-инструмент'}</small></span>
                   <span className="landing-model-arrow">↗</span>
@@ -112,7 +112,7 @@ export function Landing() {
           </div>
           <div className="landing-example-grid">
             {examples.map((item) => (
-              <a className="landing-example-card" href={`/app?section=models&category=${item.category}`} key={item.category}>
+              <a className="landing-example-card" href={item.category === 'audio' ? '/app?feature=music' : `/app?section=models&category=${item.category}`} key={item.category}>
                 <span className="landing-example-icon">{item.icon}</span>
                 <span className="landing-example-tag">{categoryLabels[item.category]}</span>
                 <h3>{item.title}</h3>
