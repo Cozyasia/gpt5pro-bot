@@ -1,0 +1,48 @@
+"""Shared validation for Work file/speech requests; never accept client file paths."""
+import os
+from pathlib import Path
+
+from app.models import Asset
+from app.providers.work_tools import AUDIO_TYPES, DOC_TYPES, IMAGE_TYPES, MAX_FILE
+
+
+def resolve_work_input(db, user_id, kind, payload):
+    if not isinstance(payload, dict):
+        raise ValueError("Некорректный запрос")
+    allowed = {"prompt", "asset_ids", "operation", "work_workflow"}
+    if set(payload) - allowed:
+        raise ValueError("Недопустимые параметры запроса")
+    ids = payload.get("asset_ids", [])
+    if not isinstance(ids, list) or len(ids) > 1 or any(not isinstance(i, str) or not 1 <= len(i) <= 64 for i in ids):
+        raise ValueError("Загрузите один исходный файл")
+    prompt = payload.get("prompt", "")
+    if not isinstance(prompt, str):
+        raise ValueError("Некорректный текст")
+    if kind == "work_analysis":
+        if len(ids) != 1 or not prompt.strip() or len(prompt) > 4000:
+            raise ValueError("Загрузите один файл и укажите вопрос до 4000 символов")
+        mimes = set(DOC_TYPES) | IMAGE_TYPES
+    elif kind == "work_speech":
+        operation = payload.get("operation")
+        if operation == "synthesize":
+            if ids or not prompt.strip() or len(prompt) > 4000:
+                raise ValueError("Введите текст до 4000 символов без вложений")
+            return None
+        if operation != "transcribe" or len(ids) != 1 or prompt:
+            raise ValueError("Загрузите одну аудиозапись для распознавания")
+        mimes = AUDIO_TYPES
+    else:
+        raise ValueError("Неизвестный сценарий")
+    with db.session() as session:
+        asset = session.get(Asset, ids[0])
+        if asset is None or asset.user_id != user_id or not asset.uploaded_at or not asset.storage_path:
+            raise ValueError("Исходный файл не найден или не загружен")
+        if asset.mime_type not in mimes or not 0 < asset.size_bytes <= MAX_FILE:
+            raise ValueError("Недопустимый формат или размер файла (до 10 МБ)")
+        root = Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")).resolve()
+        path = Path(asset.storage_path).resolve()
+        if not path.is_relative_to(root / "assets" / str(user_id)) or not path.is_file():
+            raise ValueError("Исходный файл недоступен. Загрузите его снова.")
+        if path.stat().st_size != asset.size_bytes:
+            raise ValueError("Размер сохранённого файла не совпадает. Загрузите его снова.")
+        return {"path": str(path), "mime": asset.mime_type}
