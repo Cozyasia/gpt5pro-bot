@@ -3,6 +3,7 @@ import { apiClient, clearSession, getTelegramHandoff, hasSession, Task } from '.
 import { BillingWorkspace } from '../billing/BillingWorkspace';
 import { MarketplaceWorkspace } from '../marketplace/MarketplaceWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
+import { MusicClipWorkspace } from '../music/MusicClipWorkspace';
 import { ModelHub } from '../models/ModelHub';
 import { WorkToolWorkspace } from '../work/WorkToolWorkspace';
 import { AvatarWorkspace } from '../video/AvatarWorkspace';
@@ -74,6 +75,7 @@ function readFeature(): Feature {
 
 export function MiniApp() {
   const [feature, setFeature] = useState<Feature>(readFeature);
+  const [musicTool,setMusicTool]=useState<'music'|'clip'>('music');
   const [videoTool,setVideoTool] = useState<'create'|'continue'|'dub'|'lipsync'|'avatar'|'direct_lipsync'|'character'>('create');
   const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(() => readFeature() === 'work' ? readWorkWorkflow() : null);
   const [authenticated, setAuthenticated] = useState(hasSession());
@@ -150,6 +152,7 @@ export function MiniApp() {
   }, []);
 
   const handleBack = useCallback(() => {
+    if (feature === 'music' && musicTool === 'clip') {setMusicTool('music'); return;}
     if (feature === 'video' && videoTool !== 'create') {setVideoTool('create'); return;}
     if (feature === 'work' && selectedWorkflow) {
       selectWorkWorkflow(null);
@@ -158,7 +161,7 @@ export function MiniApp() {
     const state = window.history.state as { miniappRoute?: boolean; miniappFeature?: Feature } | null;
     if (state?.miniappRoute && state.miniappFeature === feature) window.history.back();
     else navigate('home', true);
-  }, [feature, navigate, selectWorkWorkflow, selectedWorkflow, videoTool]);
+  }, [feature, navigate, selectWorkWorkflow, selectedWorkflow, videoTool, musicTool]);
 
   useEffect(() => {
     const telegramBack = window.Telegram?.WebApp?.BackButton;
@@ -209,7 +212,7 @@ export function MiniApp() {
 
         {feature !== 'home' && feature !== 'billing' && <section className="miniapp-mode-controls" aria-label="Навигация по направлению">
           <button type="button" className="miniapp-back-to-modes" onClick={handleBack}>
-            {feature === 'video' && videoTool !== 'create' ? '← AI-Видео' : feature === 'work' && selectedWorkflow ? '← Работа / Бизнес' : '← Все направления'}
+            {feature === 'music' && musicTool === 'clip' ? '← Музыка' : feature === 'video' && videoTool !== 'create' ? '← AI-Видео' : feature === 'work' && selectedWorkflow ? '← Работа / Бизнес' : '← Все направления'}
           </button>
         </section>}
 
@@ -231,7 +234,7 @@ export function MiniApp() {
         </section>}
 
         {feature === 'marketplace' && <MarketplaceWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
-        {feature === 'music' && <MusicWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
+        {feature === 'music' && <><div className="text-suggestions" aria-label="Музыкальные сценарии"><button type="button" onClick={()=>setMusicTool('music')}>Создать музыку {musicTool==='music'?'✓':''}</button><button type="button" onClick={()=>{setMusicTool('clip');if(authenticated)void loadAccount().catch(()=>undefined);}}>Музыкальный клип {musicTool==='clip'?'✓':''}</button></div>{musicTool==='music'?<MusicWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />:<MusicClipWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />}</>}
         {feature === 'work' && <WorkWorkspace key={selectedWorkflow || 'work-tools'} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow={selectedWorkflow || undefined} onWorkflowSelect={selectWorkWorkflow} embeddedMedia mediaTasks={tasks} onOpenMarketplace={() => navigate('marketplace')} />}
         {feature === 'study' && <TextWorkspace mode="study" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
