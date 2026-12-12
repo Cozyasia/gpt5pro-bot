@@ -12,6 +12,7 @@ from app.models import Asset, GenerationTask, TaskState, User, utcnow
 from app.providers.base import ProviderRequest
 from app.providers.text import system_prompt_for_mode
 from app.services.tasks import TaskService, provider_task_recovery_stale_seconds
+from app.services.work_inputs import resolve_work_input
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.model_catalog import default_model_for_kind, get_model_definition
@@ -222,6 +223,9 @@ def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str,
 
 
 def public_task_result(task: GenerationTask) -> object:
+    if task.kind == "work_speech" and task.state is TaskState.COMPLETED:
+        result = task.result if isinstance(task.result, dict) else {}
+        return {"text": result.get("text"), "audio_url": f"/api/v1/work/tasks/{task.id}/speech" if result.get("audio_path") else None}
     if task.kind == "selfie" and task.state is TaskState.COMPLETED:
         return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
     if task.kind == "audio" and task.state is TaskState.COMPLETED:
@@ -289,7 +293,13 @@ def estimate_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
-    validate_assets(db, user, payload.payload)
+    if payload.kind in {"work_analysis", "work_speech"}:
+        try:
+            resolve_work_input(db, user.id, payload.kind, payload.payload)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        validate_assets(db, user, payload.payload)
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
@@ -322,7 +332,13 @@ def confirm_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
-    validate_assets(db, user, payload.payload)
+    if payload.kind in {"work_analysis", "work_speech"}:
+        try:
+            resolve_work_input(db, user.id, payload.kind, payload.payload)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    else:
+        validate_assets(db, user, payload.payload)
     estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
     if estimate.credits != payload.estimated_credits:
         raise HTTPException(status_code=409, detail="Credit estimate is stale")
