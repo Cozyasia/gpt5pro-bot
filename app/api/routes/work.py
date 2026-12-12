@@ -302,9 +302,17 @@ def _translation_smoke():
             run_checked("-v","error","-f","lavfi","-i","color=c=blue:s=180x320:r=24","-f","lavfi","-i","sine=frequency=440:sample_rate=48000","-t","3","-c:v","libx264","-threads","1","-pix_fmt","yuv420p","-c:a","aac",source)
             run_checked("-v","error","-f","lavfi","-i","sine=frequency=880:sample_rate=48000","-t","3.6","-c:a","libmp3lame",raw)
             meta=validate_source(source,True)
+            silent=Path(tmp)/"silent.mp4"
+            run_checked("-v","error","-f","mov","-i",source,"-map","0:v:0","-c:v","copy","-an",silent)
+            silent_ok=validate_source(silent,True,require_audio=False)["audio"] is False
+            try:
+                validate_source(silent,True,require_audio=True)
+                rejected_silent=False
+            except ValueError:
+                rejected_silent=True
             fit_audio(raw,dub,meta["seconds"])
             final=mux(source,dub,out,meta["seconds"])
-            return {"source":True,"timing":abs(audio_duration(dub)-3)<.25,"mux":final["audio"] and abs(final["seconds"]-3)<.35,"portrait":final["width"]<final["height"]}
+            return {"source":True,"silent_direct_source":silent_ok and rejected_silent,"timing":abs(audio_duration(dub)-3)<.25,"mux":final["audio"] and abs(final["seconds"]-3)<.35,"portrait":final["width"]<final["height"]}
     except Exception:
         return {"source":False,"timing":False,"mux":False,"portrait":False}
 
