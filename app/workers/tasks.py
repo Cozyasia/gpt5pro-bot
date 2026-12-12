@@ -1,4 +1,6 @@
 import logging
+import os
+from pathlib import Path
 
 from app.db import Database
 from app.models import CreditLedgerEntry, CreditReservation, GenerationTask, ReservationState, TaskState, utcnow
@@ -6,6 +8,7 @@ from app.providers.comet import CometVideoTaskPending
 from app.providers.suno import SunoTaskPending
 from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
+from app.services.work_inputs import resolve_work_input
 from sqlalchemy import select
 
 log = logging.getLogger(__name__)
@@ -33,10 +36,17 @@ def run_generation_task(
         on_update = None
         if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind == "audio":
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
+        provider_payload = task.payload
+        if task.kind in {"work_analysis", "work_speech"}:
+            source = resolve_work_input(db, task.user_id, task.kind, task.payload)
+            provider_payload = dict(task.payload)
+            provider_payload["_work_source"] = source
+            if task.kind == "work_speech" and task.payload.get("operation") == "synthesize":
+                provider_payload["_work_output"] = str(Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(task.user_id) / f"{task.id}.mp3")
         result = provider.create(
             ProviderRequest(
                 kind=task.kind,
-                payload=task.payload,
+                payload=provider_payload,
                 on_provider_update=on_update,
             )
         )
@@ -50,7 +60,8 @@ def run_generation_task(
             provider.capabilities().provider_name,
             type(exc).__name__,
         )
-        _settle_failure(db, task.id, str(exc), provider.capabilities().provider_name)
+        safe_error = str(exc) if task.kind not in {"work_analysis", "work_speech"} or isinstance(exc, ValueError) else "Не удалось обработать файл или выполнить запрос к модели. Кредиты не списаны."
+        _settle_failure(db, task.id, safe_error, provider.capabilities().provider_name)
         return
     _settle_success(db, task.id, result.output, provider.capabilities().provider_name)
 
