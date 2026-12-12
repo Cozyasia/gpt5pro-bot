@@ -1,6 +1,9 @@
 """Owner-only HeyGen relay. The provider key stays in the Telegram service."""
 import base64
 from contextlib import contextmanager
+from functools import lru_cache
+from tempfile import TemporaryDirectory
+from pathlib import Path
 import hashlib
 import hmac
 import json
@@ -123,6 +126,27 @@ async def status(path,job,user):
         return {"state":"processing"}
 
 
+@lru_cache(maxsize=1)
+def smoke():
+    try:
+        with TemporaryDirectory() as tmp:
+            path=str(Path(tmp)/"test.sqlite")
+            new,_=claim(path,"test-job",1,"digest")
+            repeated,row=claim(path,"test-job",1,"digest")
+            try:
+                claim(path,"test-job",2,"digest")
+                isolated=False
+            except ValueError:
+                isolated=True
+            save_job(path,"test-job",1,"submitted","test-provider")
+            saved=read_job(path,"test-job",1)
+            return {"idempotent":new and not repeated and row["state"]=="submitting",
+                    "owner_isolation":isolated and read_job(path,"test-job",2) is None,
+                    "provider_id_persisted":saved["provider_id"]=="test-provider"}
+    except Exception:
+        return {"self_test":False}
+
+
 def make_handler(token,owner_id,is_unlimited,db_path):
     class AvatarRelay(tornado.web.RequestHandler):
         def set_default_headers(self):
@@ -144,7 +168,8 @@ def make_handler(token,owner_id,is_unlimited,db_path):
             try:
                 obj=json.loads(body)
                 if obj=={"op":"health"}:
-                    result={"ready":bool(enabled() and key() and owner_id and is_unlimited(owner_id,None))}
+                    checks=smoke()
+                    result={"ready":bool(enabled() and key() and owner_id and is_unlimited(owner_id,None)) and all(checks.values()),"checks":checks}
                 else:
                     user=obj.get("telegram_user_id")
                     job=obj.get("job_id")
