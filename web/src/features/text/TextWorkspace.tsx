@@ -21,6 +21,7 @@ type Props = {
     instructions: string;
   };
   onBackToWorkTools?: () => void;
+  exportDeck?: boolean;
 };
 
 type Quote = {
@@ -28,6 +29,7 @@ type Quote = {
   credits: number;
   estimate_token: string;
   payload: Record<string, unknown>;
+  idempotencyKey: string;
 };
 
 const MODES: Record<TextMode, {
@@ -92,6 +94,7 @@ export function TextWorkspace({
   billingHref = '/app?section=billing',
   workWorkflow,
   onBackToWorkTools,
+  exportDeck = false,
 }: Props) {
   const baseConfig = MODES[mode];
   const config = workWorkflow ? {
@@ -103,12 +106,22 @@ export function TextWorkspace({
     suggestions: workWorkflow.suggestions,
   } : baseConfig;
   const [prompt, setPrompt] = useState('');
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [exportReady, setExportReady] = useState(false);
+  const [downloadBusy, setDownloadBusy] = useState<'pdf' | 'pptx' | null>(null);
+  useEffect(() => {
+    if (!exportDeck) return;
+    let active = true;
+    void apiClient.getWorkExportStatus().then((status) => { if (active) setExportReady(status.pdf && status.pptx); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [exportDeck]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [currentTask, setCurrentTask] = useState<Task | null>(null);
-  const [history, setHistory] = useState<Task[]>(() => initialTasks.filter((task) => task.kind === 'text'));
+  const matchesWorkflow = (task: Task) => task.kind === 'text' && (exportDeck ? task.work_workflow === workWorkflow?.id : !['presentation', 'catalog'].includes(task.work_workflow || ''));
+  const [history, setHistory] = useState<Task[]>(() => initialTasks.filter(matchesWorkflow));
 
   const hasInsufficientBalance = quote !== null && balanceCredits !== null && balanceCredits < quote.credits;
   const orderedHistory = useMemo(() => [...history].sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')), [history]);
@@ -116,7 +129,7 @@ export function TextWorkspace({
   useEffect(() => {
     setHistory((previous) => {
       const byId = new Map(previous.map((task) => [task.id, task]));
-      initialTasks.filter((task) => task.kind === 'text').forEach((task) => byId.set(task.id, task));
+      initialTasks.filter(matchesWorkflow).forEach((task) => byId.set(task.id, task));
       return [...byId.values()];
     });
   }, [initialTasks]);
@@ -155,12 +168,29 @@ export function TextWorkspace({
     }
     setBusy(true); setError(null); setNotice(null); setQuote(null);
     try {
-      const requestPrompt = workWorkflow
+      let requestPrompt = workWorkflow
         ? `${workWorkflow.instructions}\n\nИсходные данные пользователя:\n${prompt.trim()}`
         : prompt.trim();
-      const payload = { prompt: requestPrompt, model_id: 'gpt-chat', assistant_mode: mode };
+      const payload: Record<string, unknown> = { model_id: 'gpt-chat', assistant_mode: mode };
+      if (exportDeck) {
+        if (!exportReady) throw new Error('Экспорт PDF/PPTX временно недоступен. Генерация не запущена.');
+        const ids: string[] = [];
+        if (photos.length) {
+          const projects = await apiClient.getProjects();
+          const project = projects.find((item) => item.name === 'Рабочие материалы') || await apiClient.createProject('Рабочие материалы');
+          for (const photo of photos) {
+            const asset = await apiClient.createAsset(project.id, photo);
+            await apiClient.uploadAsset(asset.id, photo);
+            ids.push(asset.id);
+          }
+        }
+        payload.asset_ids = ids;
+        payload.work_workflow = workWorkflow?.id;
+        requestPrompt += '\n\nФормат готового файла важнее предыдущих указаний о текстовом ответе. Верни только один корректный JSON-объект без Markdown: {"slides":[{"title":"Заголовок","bullets":["Тезис"],"photo":null,"notes":"Заметки"}]}. От 1 до 24 слайдов, заголовок до 90 символов, 1–5 коротких тезисов до 110 символов. Не добавляй неподтверждённых фактов. Заметки до 1000 символов. Фотографии предоставлены в указанном пользователем порядке, количество: ' + ids.length + '. Поле photo — номер загруженной фотографии от 1 до этого количества или null; не придумывай визуальное содержание фотографий, ты их не видишь. Используй фотографии только согласно описанию пользователя. При отсутствии фотографий ставь null. Для каталога по возможности одна позиция на слайд.';
+      }
+      payload.prompt = requestPrompt;
       const estimate = await apiClient.estimate('text', payload);
-      setQuote({ ...estimate, payload });
+      setQuote({ ...estimate, payload, idempotencyKey: `web-${mode}-${crypto.randomUUID()}` });
       setNotice('Стоимость рассчитана. Запуск подтвердите отдельной кнопкой.');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось рассчитать стоимость.');
@@ -179,11 +209,11 @@ export function TextWorkspace({
       const accepted = await apiClient.confirm({
         kind: 'text',
         payload: quote.payload,
-        idempotency_key: `web-${mode}-${crypto.randomUUID()}`,
+        idempotency_key: quote.idempotencyKey,
         estimated_credits: quote.credits,
         estimate_token: quote.estimate_token,
       });
-      const task: Task = { ...accepted, prompt: String(quote.payload.prompt || ''), model_id: 'gpt-chat' };
+      const task: Task = { ...accepted, prompt: String(quote.payload.prompt || ''), model_id: 'gpt-chat', work_workflow: typeof quote.payload.work_workflow === 'string' ? quote.payload.work_workflow : null };
       setCurrentTask(task);
       setHistory((items) => [task, ...items.filter((item) => item.id !== task.id)]);
       setQuote(null);
@@ -192,6 +222,41 @@ export function TextWorkspace({
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Не удалось запустить задачу.');
     } finally { setBusy(false); }
+  };
+
+  const downloadDeck = async (format: 'pdf' | 'pptx') => {
+    if (!currentTask || downloadBusy) return;
+    setDownloadBusy(format); setError(null);
+    try {
+      const file = await apiClient.createWorkDeckDownload(currentTask.id, format);
+      const webApp = window.Telegram?.WebApp;
+      if (webApp?.downloadFile) {
+        webApp.downloadFile({ url: file.url, file_name: file.file_name }, (accepted) => {
+          if (!accepted) setNotice('Скачивание не подтверждено. Можно нажать кнопку повторно.');
+        });
+      } else if (webApp?.openLink) webApp.openLink(file.url);
+      else {
+        const link = document.createElement('a');
+        link.href = file.url; link.download = file.file_name; link.rel = 'noreferrer';
+        document.body.appendChild(link); link.click(); link.remove();
+      }
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не удалось подготовить файл.'); }
+    finally { setDownloadBusy(null); }
+  };
+
+  const deckPreview = (task: Task) => {
+    const raw = resultText(task).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed.slides)) return null;
+      return parsed.slides.map((slide: { title?: string; bullets?: string[]; photo?: number | null }, i: number) => (
+        <article key={i} style={{ padding: 14, marginBottom: 10, border: '1px solid #c9ddeb', borderRadius: 12, background: '#f5f9fd' }}>
+          <small>Слайд {i + 1}{slide.photo ? ' · Фото № ' + slide.photo : ''}</small>
+          <h3>{typeof slide.title === 'string' ? slide.title : 'Без названия'}</h3>
+          <ul>{Array.isArray(slide.bullets) && slide.bullets.filter((b) => typeof b === 'string').map((b, n) => <li key={n}>{b}</li>)}</ul>
+        </article>
+      ));
+    } catch { return null; }
   };
 
   const chooseSuggestion = (value: string) => {
@@ -215,15 +280,28 @@ export function TextWorkspace({
         <div className="text-suggestions">{config.suggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => chooseSuggestion(suggestion)}>{suggestion}</button>)}</div>
         <form onSubmit={(event: FormEvent) => { event.preventDefault(); void calculate(); }}>
           <label className="text-prompt"><span>Ваш запрос</span><textarea rows={7} maxLength={50000} value={prompt} onChange={(event) => { setPrompt(event.target.value); setQuote(null); setError(null); }} placeholder={config.placeholder} disabled={busy} /></label>
+          {exportDeck && <div style={{ margin: '14px 0' }}>
+            <label className="text-prompt"><span>Фотографии (необязательно, до 24)</span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={busy} onChange={(event) => {
+                const incoming = Array.from(event.target.files || []);
+                event.target.value = '';
+                if (incoming.some((file) => !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10_000_000 || file.size === 0) || photos.length + incoming.length > 24) { setError('До 24 фотографий JPEG, PNG или WebP, каждая до 10 МБ.'); return; }
+                setPhotos((previous) => [...previous, ...incoming]); setQuote(null); setError(null);
+              }} />
+            </label>
+            <small>Опишите, к какой позиции или слайду относится фото №1, №2 и т.д. Модель не анализирует фото — они вставляются в файл по указанным номерам.</small>
+            {photos.map((file, i) => <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 6 }}><span style={{ overflowWrap: 'anywhere' }}>№{i + 1} · {file.name}</span><button type="button" disabled={busy} onClick={() => { setPhotos((previous) => previous.filter((_, n) => n !== i)); setQuote(null); }}>Удалить</button></div>)}
+            {!exportReady && <p role="status">Проверяем доступность экспорта PDF/PPTX. Если проверка не проходит, запуск заблокирован.</p>}
+          </div>}
           <div className="text-workspace-form-footer"><small>Запрос сначала оценивается. Кредиты списываются только после отдельного подтверждения запуска.</small>{balanceCredits !== null && <small>Баланс: <strong>{balanceCredits} кредитов</strong></small>}</div>
-          <button className="button primary text-calculate" type="submit" disabled={busy || !prompt.trim()}>{busy ? (quote ? 'Запускаем…' : 'Считаем…') : 'Рассчитать стоимость'}</button>
+          <button className="button primary text-calculate" type="submit" disabled={busy || !prompt.trim() || (exportDeck && !exportReady)}>{busy ? (quote ? 'Запускаем…' : 'Считаем…') : 'Рассчитать стоимость'}</button>
         </form>
         {error && <div className="alert" role="alert">{error}<div className="text-error-actions"><a href={billingHref}>Баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Поддержка NEYRONIX ↗</a></div></div>}
         {notice && <div className="medical-notice" role="status">{notice}</div>}
-        {quote && <div className="text-quote" aria-live="polite"><div><div className="section-kicker">Расчёт готов</div><strong>{quote.credits} {quote.credits === 1 ? 'кредит' : 'кредитов'}</strong><p>Провайдер: {quote.provider}. Это отдельный текстовый ответ; генерация начнётся только после подтверждения.</p>{hasInsufficientBalance && <p className="text-insufficient">На балансе не хватает кредитов. Пополните баланс, затем вернитесь к задаче.</p>}</div><div className="text-quote-actions"><a className="button ghost" href={billingHref}>Баланс и операции</a><button className="button primary" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Запускаем…' : 'Запустить за ' + quote.credits + ' кр.'}</button></div></div>}
+        {quote && <div className="text-quote" aria-live="polite"><div><div className="section-kicker">Расчёт готов</div><strong>{quote.credits} {quote.credits === 1 ? 'кредит' : 'кредитов'}</strong><p>Провайдер: {quote.provider}. {exportDeck ? 'Будет подготовлена структура слайдов; экспорт PDF/PPTX не требует повторной оплаты.' : 'Это отдельный текстовый ответ; генерация начнётся только после подтверждения.'}</p>{hasInsufficientBalance && <p className="text-insufficient">На балансе не хватает кредитов. Пополните баланс, затем вернитесь к задаче.</p>}</div><div className="text-quote-actions"><a className="button ghost" href={billingHref}>Баланс и операции</a><button className="button primary" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Запускаем…' : 'Запустить за ' + quote.credits + ' кр.'}</button></div></div>}
       </section>
 
-      {currentTask && <section className="text-task-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>{config.title}</h2></div><span className={`text-task-status state-${currentTask.state}`}>{taskStateLabel(currentTask.state)}</span></div>{currentTask.state === 'completed' ? <div className="text-task-answer">{resultText(currentTask) || 'Задача завершилась без текстового ответа.'}</div> : currentTask.state === 'failed' || currentTask.state === 'retryable' ? <div className="alert">{currentTask.error || 'Генерация не завершилась.'}<div className="text-error-actions"><a href={billingHref}>Проверить баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Написать в поддержку ↗</a></div><small>Номер задачи: {currentTask.id}</small></div> : <p className="text-task-progress">Запрос принят, обрабатываем ответ…</p>}{currentTask.prompt && <details className="text-task-prompt"><summary>Исходный запрос</summary><p>{currentTask.prompt}</p></details>}</section>}
+      {currentTask && <section className="text-task-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>{config.title}</h2></div><span className={`text-task-status state-${currentTask.state}`}>{taskStateLabel(currentTask.state)}</span></div>{currentTask.state === 'completed' ? <div className="text-task-answer">{exportDeck ? <>{deckPreview(currentTask) || resultText(currentTask)}<div className="text-quote-actions"><button type="button" className="button primary" disabled={downloadBusy !== null} onClick={() => void downloadDeck('pdf')}>{downloadBusy === 'pdf' ? 'Готовим PDF…' : 'Скачать PDF ↓'}</button><button type="button" className="button ghost" disabled={downloadBusy !== null} onClick={() => void downloadDeck('pptx')}>{downloadBusy === 'pptx' ? 'Готовим PPTX…' : 'Скачать PPTX ↓'}</button></div><small>PDF для просмотра, PPTX для редактирования. Скачивание без повторного списания.</small></> : resultText(currentTask) || 'Задача завершилась без текстового ответа.'}</div> : currentTask.state === 'failed' || currentTask.state === 'retryable' ? <div className="alert">{currentTask.error || 'Генерация не завершилась.'}<div className="text-error-actions"><a href={billingHref}>Проверить баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Написать в поддержку ↗</a></div><small>Номер задачи: {currentTask.id}</small></div> : <p className="text-task-progress">Запрос принят, обрабатываем ответ…</p>}{currentTask.prompt && <details className="text-task-prompt"><summary>Исходный запрос</summary><p>{currentTask.prompt}</p></details>}</section>}
 
       <section className="text-workspace-history"><div className="section-title"><div><div className="section-kicker">Ваши работы</div><h2>История · {config.title}</h2></div><span className="text-history-count">{orderedHistory.length}</span></div>{orderedHistory.length === 0 ? <div className="empty-card">Здесь появятся ваши вопросы и ответы.</div> : <div className="text-history-list">{orderedHistory.slice(0, 10).map((task) => <button className={`text-history-item ${currentTask?.id === task.id ? 'active' : ''}`} key={task.id} type="button" onClick={() => { setCurrentTask(task); setError(null); setNotice(null); }}><span><strong>{task.prompt || 'Текстовый запрос'}</strong><small>{taskStateLabel(task.state)}{task.created_at ? ' · ' + new Date(task.created_at).toLocaleString('ru-RU') : ''}</small></span><b>→</b></button>)}</div>}</section>
     </section>
