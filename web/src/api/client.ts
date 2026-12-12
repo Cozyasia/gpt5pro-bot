@@ -1,5 +1,5 @@
 export type Project = { id: string; name: string };
-export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null; prompt?: string | null; model_id?: string | null; created_at?: string | null };
+export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null; prompt?: string | null; model_id?: string | null; work_workflow?: string | null; created_at?: string | null };
 export type CreditLedgerEntry = {
   id: string;
   kind: string;
@@ -133,6 +133,8 @@ export type ApiClient = {
   downloadMarketplaceVideo: (taskId: string) => Promise<string>;
   createMarketplaceVideoDownload: (taskId: string) => Promise<{ url: string; file_name: string; expires_in: number }>;
   downloadMusicTrack: (taskId: string, trackIndex: number) => Promise<string>;
+  createWorkDeckDownload: (taskId: string, format: 'pdf' | 'pptx') => Promise<{ url: string; file_name: string; expires_in: number }>;
+  getWorkExportStatus: () => Promise<{ pdf: boolean; pptx: boolean }>;
   createMusicTrackDownload: (taskId: string, trackIndex: number) => Promise<{ url: string; file_name: string; expires_in: number }>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
@@ -244,6 +246,8 @@ export const apiClient: ApiClient = {
     if (!response.ok) throw new Error(`Не удалось загрузить MP3: ${response.status}`);
     return URL.createObjectURL(await response.blob());
   },
+  createWorkDeckDownload: (taskId, format) => request(`${API_BASE}/api/v1/work/tasks/${encodeURIComponent(taskId)}/export/${format}/download-link`, { method: 'POST' }),
+  getWorkExportStatus: () => request(`${API_BASE}/api/v1/work/export-status`),
   createMusicTrackDownload: (taskId, trackIndex) => request(`${API_BASE}/api/v1/music/tasks/${taskId}/tracks/${trackIndex}/download-link`, { method: 'POST' }),
   loginWithTelegram: async (initData) => {
     const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram`, { method: 'POST', body: JSON.stringify({ init_data: initData }) });
