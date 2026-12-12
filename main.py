@@ -907,9 +907,8 @@ def _make_bot_menu_url() -> str:
         return MINIAPP_URL
     # Derive the dedicated Mini App route from the configured public site host.
     # WEBAPP_URL may still point to the tariff page, so keep only its origin.
-    public_candidate = WEBAPP_URL or PUBLIC_URL
-    parsed = urllib.parse.urlsplit(public_candidate)
-    if parsed.netloc:
+    parsed = urllib.parse.urlsplit(WEBAPP_URL)
+    if parsed.hostname and parsed.hostname.lower() != "neyro-studio-ui.onrender.com":
         return urllib.parse.urlunsplit((parsed.scheme or "https", parsed.netloc, "/miniapp.html", "", ""))
     return "https://neyronix-web.onrender.com/miniapp.html"
 
