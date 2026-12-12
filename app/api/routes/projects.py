@@ -74,7 +74,7 @@ def create_asset(
         "application/pdf",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         "text/plain",
-    } | set(DOC_TYPES) | AUDIO_TYPES:
+    } | set(DOC_TYPES) | AUDIO_TYPES | {"video/mp4"}:
         raise HTTPException(status_code=400, detail="Unsupported file type")
     try:
         ProjectService(db).get_project(user.id, project_id)
