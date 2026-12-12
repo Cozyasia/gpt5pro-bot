@@ -14,7 +14,7 @@ def bridge_mac(token, direction, timestamp, nonce, body):
     return hmac.new(key,message,hashlib.sha256).hexdigest()
 
 
-def make_handler(token, is_unlimited):
+def make_handler(token, is_unlimited, owner_id=0):
     class EntitlementHandler(tornado.web.RequestHandler):
         def set_default_headers(self):
             self.set_header("Cache-Control","no-store")
@@ -35,10 +35,11 @@ def make_handler(token, is_unlimited):
             try:
                 request=json.loads(body)
                 if request=={"op":"health"}:
-                    response={"ok":True,"version":1}
+                    response={"ok":True,"version":1,"owner_scope":bool(owner_id),"owner_pilot_ready":bool(owner_id and is_unlimited(owner_id,None))}
                 elif set(request)=={"telegram_user_id"} and type(request["telegram_user_id"]) is int and 0<request["telegram_user_id"]<2**63:
                     # Only immutable IDs; do not grant rights from a stale or recycled username.
-                    response={"ok":True,"unlimited":bool(is_unlimited(request["telegram_user_id"],None))}
+                    response={"ok":True,"unlimited":bool(is_unlimited(request["telegram_user_id"],None)),
+                              "owner":bool(owner_id and request["telegram_user_id"]==owner_id)}
                 else:
                     raise ValueError()
             except (ValueError,TypeError,KeyError):
