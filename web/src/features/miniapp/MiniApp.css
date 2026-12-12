@@ -8,3 +8,27 @@ html:has(.miniapp-root){background:#edf4fb}body:has(.miniapp-root){min-width:320
 .miniapp-mode-controls{display:grid;gap:10px;margin-bottom:14px}.miniapp-back-to-modes{justify-self:start;padding:7px 2px;border:0;background:transparent;color:#2869b5;font:inherit;font-size:12px;font-weight:850;cursor:pointer}.miniapp-mode-destinations{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:18px;padding:14px;border:1px solid #c5dced;border-radius:17px;background:#ffffffb8}.miniapp-mode-destinations p{grid-column:1/-1;margin:0 0 1px;color:#355779;font-size:12px;font-weight:850}.miniapp-mode-destinations button{min-height:44px;padding:10px 12px;border:1px solid #b7d4ee;border-radius:13px;font:inherit;font-size:11px;font-weight:850;line-height:1.3;cursor:pointer}.miniapp-launch-telegram{background:#2878e8;color:#fff;box-shadow:0 7px 18px #2878e833}.miniapp-open-site{background:#fff;color:#24588d}
 .miniapp-mode-guide{padding:21px;border:1px solid #c5dced;border-radius:21px;background:linear-gradient(145deg,#fff,#edf7ff);box-shadow:0 10px 26px #2b659015}.miniapp-mode-guide h1{margin:8px 0;color:#173c6d;font-size:clamp(25px,6vw,35px);line-height:1.1}.miniapp-mode-guide p,.miniapp-mode-guide small{color:#5d7691;font-size:12px;line-height:1.55}.miniapp-mode-guide ul{display:grid;gap:9px;margin:17px 0;padding:0;list-style:none}.miniapp-mode-guide li{position:relative;padding:11px 12px 11px 34px;border:1px solid #d5e6f4;border-radius:12px;background:#ffffffb8;color:#2d4d74;font-size:12px;line-height:1.45}.miniapp-mode-guide li:before{content:'✓';position:absolute;left:13px;color:#1976dc;font-weight:900}
 @media(max-width:520px){.miniapp-content{padding:13px 11px 18px}.miniapp-mode-grid{gap:9px}.miniapp-mode-card{min-height:150px;padding:13px}.miniapp-mode-card strong{font-size:13px}.miniapp-mode-card small{font-size:10px}.miniapp-account-card{align-items:flex-start;flex-direction:column}.miniapp-topbar{padding-right:11px;padding-left:11px}.miniapp-root .text-workspace-heading{gap:10px}.miniapp-root .text-workspace-badge{align-self:flex-start}}
+
+/* Robot cards stay the MiniApp's primary navigation; every card opens its working form below. */
+.miniapp-section-title{margin:19px 2px 11px;color:#15396e;font-size:19px;font-weight:850;letter-spacing:-.02em}
+.miniapp-mode-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:0}
+.miniapp-mode-card{display:block;min-height:0;padding:0;overflow:hidden;border:1px solid #a9d2f3;border-radius:22px;background:linear-gradient(155deg,#fff,#eaf5ff);box-shadow:0 9px 24px #2a73b226;text-align:left;transition:transform .16s ease,box-shadow .16s ease}
+.miniapp-mode-card:active{transform:scale(.985)}
+.miniapp-mode-card>.miniapp-mode-art{position:relative;display:block;width:100%;height:auto;aspect-ratio:320/390;padding:0;border:0;border-radius:0;background-color:#cce9ff;background-repeat:no-repeat;background-size:400% 300%;box-shadow:none}
+.miniapp-mode-art i{position:absolute;top:10px;left:10px;display:grid;place-items:center;width:34px;height:34px;border:1px solid #fff;border-radius:50%;background:#ffffffed;color:#2670bb;font-size:18px;font-style:normal;box-shadow:0 4px 12px #245e8e20}
+.miniapp-mode-card-copy{display:grid;gap:6px;padding:12px 13px 13px}
+.miniapp-mode-card-copy strong{color:#193d6c;font-size:15px;line-height:1.24}
+.miniapp-mode-card-copy small{color:#5d789d;font-size:11px;line-height:1.4}
+.miniapp-mode-card-copy b{display:flex;align-items:center;justify-content:space-between;margin-top:2px;color:#1768bc;font-size:11px;font-weight:850;letter-spacing:.015em;text-transform:lowercase}
+.miniapp-mode-card-copy em{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#dff0ff;color:#1768bc;font-size:17px;font-style:normal}
+.miniapp-robot-detail{overflow:hidden;margin:2px 0 15px;padding:13px 16px 16px;border:1px solid #b5d8f2;border-radius:25px;background:linear-gradient(155deg,#fff,#eaf6ff);box-shadow:0 10px 28px #2b659015}
+.miniapp-robot-detail-art{position:relative;display:block;width:min(100%,360px);height:auto;aspect-ratio:320/390;margin:0 auto 13px;border:1px solid #b7daf7;border-radius:22px;background-color:#cce9ff;background-repeat:no-repeat;background-size:400% 300%;box-shadow:inset 0 1px #fff}
+.miniapp-robot-detail-art span{position:absolute;right:11px;bottom:11px;padding:8px 12px;border:1px solid #fff;border-radius:24px;background:#ffffffec;color:#2464a7;font-size:12px;font-weight:850;box-shadow:0 4px 14px #245e8e20}
+.miniapp-robot-detail h1{margin:5px 0;color:#163d6d;font-size:clamp(25px,6vw,34px);line-height:1.12;letter-spacing:-.03em}
+.miniapp-robot-subtitle{margin:0;color:#5a7691;font-size:13px;line-height:1.45}
+.miniapp-robot-greeting{margin:13px 0 0;padding-top:12px;border-top:1px solid #d5e6f4;color:#2c4c73;font-size:14px;line-height:1.55}
+.miniapp-extra-workflow{margin-top:18px;padding:18px 14px;border:1px solid #c5dced;border-radius:19px;background:#ffffffb8}
+.miniapp-extra-workflow>h2{margin:0 0 6px;color:#173c6d;font-size:20px}
+.miniapp-extra-workflow>p{margin:0 0 14px;color:#5d7691;font-size:12px;line-height:1.5}
+.miniapp-extra-workflow .model-hero{margin-top:0}
+@media(max-width:390px){.miniapp-mode-grid{gap:9px}.miniapp-mode-card-copy{padding:10px 10px 11px}.miniapp-mode-card-copy strong{font-size:13px}.miniapp-mode-card-copy small{font-size:10px}.miniapp-robot-detail{padding:10px 11px 13px}}

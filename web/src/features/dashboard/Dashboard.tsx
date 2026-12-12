@@ -547,7 +547,7 @@ export function Dashboard() {
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a className="active" href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToModes />
-          <MarketplaceWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
+          <MarketplaceWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} initialOutput={searchParams.get('output') === 'video' ? 'video' : undefined} advertisingMode={searchParams.get('output') === 'video'} />
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=marketplace">+</a><a href="/app?section=billing">Профиль</a></nav>

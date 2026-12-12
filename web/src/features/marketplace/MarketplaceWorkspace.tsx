@@ -2,7 +2,7 @@ import { ChangeEvent, FormEvent, MouseEvent, useEffect, useRef, useState } from 
 import { ApiError, apiClient, Task } from '../../api/client';
 import './MarketplaceWorkspace.css';
 
-type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; billingHref?: string };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; billingHref?: string; initialOutput?: OutputMode; initialMarketplace?: string; advertisingMode?: boolean };
 type Quote = {
   payload: Record<string, unknown>;
   provider: string;
@@ -83,9 +83,9 @@ function statusLabel(task: Task) {
   return 'В обработке';
 }
 
-export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], billingHref = '/app?section=billing' }: Props) {
-  const [marketplace, setMarketplace] = useState('wildberries');
-  const [output, setOutput] = useState<OutputMode>('infographics');
+export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], billingHref = '/app?section=billing', initialOutput, initialMarketplace = 'wildberries', advertisingMode = false }: Props) {
+  const [marketplace, setMarketplace] = useState(initialMarketplace);
+  const [output, setOutput] = useState<OutputMode>(initialOutput || 'infographics');
   const [shotRoles, setShotRoles] = useState<string[]>([]);
   const [product, setProduct] = useState('');
   const [characteristics, setCharacteristics] = useState('');
@@ -555,10 +555,10 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
       <div className="marketplace-heading">
         <div>
           <div className="eyebrow">🛍️ AI-студия товаров</div>
-          <h1>Marketplace</h1>
-          <p>Создавайте студийные фото, инфографику, вертикальные видеообзоры или полный комплект для выбранной площадки.</p>
+          <h1>{advertisingMode ? 'Реклама товара' : 'Marketplace'}</h1>
+          <p>{advertisingMode ? 'Загрузите фото товара, укажите проверенные характеристики и подготовьте вертикальный рекламный ролик. Стоимость и запуск подтверждаются отдельно.' : 'Создавайте студийные фото, инфографику, вертикальные видеообзоры или полный комплект для выбранной площадки.'}</p>
         </div>
-        <div className="marketplace-badge">4 формата результата</div>
+        <div className="marketplace-badge">{advertisingMode ? 'Видео по фото товара' : '4 формата результата'}</div>
       </div>
 
       <div className="marketplace-guideline">

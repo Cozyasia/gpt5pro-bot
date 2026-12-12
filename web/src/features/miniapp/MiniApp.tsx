@@ -3,6 +3,7 @@ import { apiClient, clearSession, getTelegramHandoff, hasSession, Task } from '.
 import { BillingWorkspace } from '../billing/BillingWorkspace';
 import { MarketplaceWorkspace } from '../marketplace/MarketplaceWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
+import { ModelHub } from '../models/ModelHub';
 import { TextWorkspace, TextMode } from '../text/TextWorkspace';
 import { WorkWorkspace } from '../work/WorkWorkspace';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
@@ -17,18 +18,18 @@ const featureNames: Record<Feature, string> = {
   celebrity: 'Селфи со звездой', realty: 'Недвижимость', photo: 'AI-Фотостудия', advert: 'Реклама товара',
   billing: 'Баланс и операции',
 };
-const modeCards: Array<{ id: Mode; icon: string; title: string; description: string }> = [
-  { id: 'medicine', icon: '🩺', title: 'AI-Медицина', description: 'Анализы, документы и вопросы врачу' },
-  { id: 'video', icon: '🎬', title: 'AI-Видео', description: 'Клипы, ролики, анимация и Lip Sync' },
-  { id: 'marketplace', icon: '🛍️', title: 'Маркетплейсы', description: 'Фото товара, инфографика и видеообзор' },
-  { id: 'celebrity', icon: '⭐', title: 'Селфи со звездой', description: 'Постановочные AI-селфи и сцены' },
-  { id: 'realty', icon: '🏡', title: 'Недвижимость', description: 'Видеообзоры и реклама объектов' },
-  { id: 'photo', icon: '🎨', title: 'AI-Фотостудия', description: 'Изображения, эффекты и ретушь' },
-  { id: 'music', icon: '♫', title: 'Музыка', description: 'Песня, джингл, инструментал и фоновый трек' },
-  { id: 'work', icon: '💼', title: 'Работа / Бизнес', description: 'Документы, аналитика, планы, брифы и реклама' },
-  { id: 'study', icon: '🎓', title: 'Учёба', description: 'Объяснения, учебные планы и разбор задач' },
-  { id: 'assistant', icon: '✦', title: 'AI-Ассистент', description: 'Свободный вопрос и помощь с текстом' },
-  { id: 'advert', icon: '📣', title: 'Реклама товара', description: 'UGC-сценарии и проморолики' },
+const modeCards: Array<{ id: Mode; art: string; icon: string; title: string; description: string; role: string; greeting: string }> = [
+  { id: 'medicine', art: 'medicine', icon: '🩺', title: 'AI-Медицина', description: 'Анализы, документы и вопросы врачу', role: 'Врач', greeting: 'Помогу разобрать медицинские документы и подготовить вопросы врачу.' },
+  { id: 'video', art: 'video', icon: '🎬', title: 'AI-Видео', description: 'Клипы, ролики и оживление фото', role: 'Режиссёр', greeting: 'Выберем модель, зададим сцену и получим видео здесь.' },
+  { id: 'marketplace', art: 'market', icon: '🛍️', title: 'Маркетплейсы', description: 'Фото товара, инфографика и видеообзор', role: 'Дизайнер', greeting: 'Подготовим материалы для карточки товара и посмотрим результат.' },
+  { id: 'celebrity', art: 'celebrity', icon: '⭐', title: 'Селфи со звездой', description: 'Совместные AI-фото и сцены', role: 'Фотограф', greeting: 'Добавьте своё фото, выберите сцену и получите готовое изображение.' },
+  { id: 'realty', art: 'realty', icon: '🏡', title: 'Недвижимость', description: 'Сценарий обзора и видео объекта', role: 'Оператор', greeting: 'Соберём текст и план показа, затем можно перейти к генерации видео.' },
+  { id: 'photo', art: 'photo', icon: '🎨', title: 'AI-Фотостудия', description: 'Изображения, эффекты и обработка', role: 'Художник', greeting: 'Опишите визуал или добавьте референс — создайте результат в этом окне.' },
+  { id: 'music', art: 'music', icon: '♫', title: 'Музыка', description: 'Песни, вокал и инструментальные треки', role: 'Продюсер', greeting: 'Выберите тип музыки, опишите идею и получите аудиофайл.' },
+  { id: 'study', art: 'study', icon: '🎓', title: 'Учёба', description: 'Задачи, объяснения и обучение', role: 'Преподаватель', greeting: 'Разберём тему или задачу по шагам и сохраним ответ в истории.' },
+  { id: 'work', art: 'work', icon: '💼', title: 'Работа', description: 'Документы, аналитика и рабочие сценарии', role: 'Консультант', greeting: 'Выберите рабочий инструмент и доведите запрос до готового результата.' },
+  { id: 'assistant', art: 'assistant', icon: '✦', title: 'AI-Ассистент', description: 'Чат, поиск и помощь с задачами', role: 'Помощник', greeting: 'Сформулируйте вопрос, уточните задачу и получите ответ прямо здесь.' },
+  { id: 'advert', art: 'advert', icon: '📣', title: 'Реклама товара', description: 'Короткий проморолик по фото и описанию', role: 'Маркетолог', greeting: 'Добавьте товар, напишите проверенные факты и соберите видеообъявление.' },
 ];
 const telegramModeSlug: Record<Mode, string> = {
   marketplace: 'market', music: 'music', work: 'work', study: 'study', assistant: 'assistant',
@@ -38,14 +39,14 @@ const websiteModePath: Record<Mode, string> = {
   marketplace: '/app?feature=marketplace', music: '/app?feature=music', work: '/app?feature=work',
   study: '/app?feature=study', assistant: '/app?feature=assistant', medicine: '/app?feature=medicine',
   celebrity: '/app?feature=selfie', video: '/app?section=scenarios&mode=video',
-  realty: '/app?section=scenarios&mode=realty', photo: '/app?section=scenarios&mode=photo',
-  advert: '/app?section=scenarios&mode=advert',
+  realty: '/app?feature=work&workflow=property', photo: '/app?section=models&category=image',
+  advert: '/app?feature=marketplace&output=video',
 };
-const modeGuides: Partial<Record<Mode, { title: string; description: string; tasks: string[] }>> = {
-  video: { title: 'Видео и звук', description: 'Выберите готовый маршрут, затем опишите задачу или добавьте исходные материалы.', tasks: ['Видео по тексту, фото или голосовому описанию', 'Перевод ролика, озвучка и синхронизация речи', 'Музыкальный клип и короткие вертикальные ролики'] },
-  realty: { title: 'Видео и реклама недвижимости', description: 'Соберите обзор объекта из фотографий и подтверждённых характеристик.', tasks: ['Маршрут показа и последовательность кадров', 'Текст диктора и титры', 'Короткое рекламное описание объекта'] },
-  photo: { title: 'Изображения и обработка', description: 'Опишите результат или выберите готовый сценарий для изображения.', tasks: ['Создание визуала по описанию или референсу', 'Замена фона и художественные эффекты', 'Ретушь и подготовка изображения'] },
-  advert: { title: 'Реклама товара', description: 'Опишите товар и аудиторию, чтобы собрать сценарий и материалы для короткой рекламы.', tasks: ['Хук, реплики и действия AI-ведущего', 'План кадров, титры и призыв к действию', 'Проморолик по фотографии и описанию товара'] },
+const robotSpriteUrl = 'https://raw.githubusercontent.com/Cozyasia/gpt5pro-bot/studio-static-menu/web/neyro-cards.png?v=a113a8f59fc5';
+const robotPositions: Record<string, string> = {
+  medicine: '0% 0%', video: '33.333333% 0%', market: '66.666667% 0%', celebrity: '100% 0%',
+  realty: '0% 50%', photo: '33.333333% 50%', music: '66.666667% 50%', study: '100% 50%',
+  work: '33.333333% 100%', assistant: '66.666667% 100%', advert: '100% 100%',
 };
 const workflowBotSlug: Record<string, string> = {
   document: 'work_doc', analytics: 'work_report', plan: 'work_plan', checklist: 'work_checklist', brief: 'work_idea',
@@ -161,7 +162,7 @@ export function MiniApp() {
   const billingHref = '?feature=billing';
   const textTasks = useMemo(() => tasks.filter((task) => task.kind === 'text'), [tasks]);
   const websiteUrl = `${window.location.origin}/`;
-  const modeGuide = feature !== 'home' && feature !== 'billing' ? modeGuides[feature] : undefined;
+  const activeMode = feature === 'home' || feature === 'billing' ? null : modeCards.find((card) => card.id === feature) || null;
 
   const openWebsite = (mode?: Mode) => {
     const telegram = window.Telegram?.WebApp;
@@ -202,10 +203,21 @@ export function MiniApp() {
         </section>}
 
         {feature === 'home' && <>
-          <section className="miniapp-welcome"><span className="miniapp-eyebrow">AI-СТУДИЯ NEYRONIX</span><h1>Что делаем сегодня?</h1><p>Выберите направление и нужную функцию. Работать можно здесь, запустить сценарий в Telegram-боте или открыть этот раздел на сайте.</p></section>
-          <div className="miniapp-mode-grid">{modeCards.map((card) => <button key={card.id} type="button" className="miniapp-mode-card" onClick={() => navigate(card.id)}><span>{card.icon}</span><strong>{card.title}</strong><small>{card.description}</small><b>Открыть →</b></button>)}</div>
+          <section className="miniapp-welcome"><span className="miniapp-eyebrow">✦ ТВОЯ НЕЙРОСТУДИЯ</span><h1>Идеи становятся реальностью</h1><p>Выбери направление и работай прямо здесь. Запустить сценарий в Telegram или открыть его на сайте можно в любой момент.</p></section>
+          <h2 className="miniapp-section-title">Выбери направление</h2>
+          <div className="miniapp-mode-grid">{modeCards.map((card) => <button key={card.id} type="button" className="miniapp-mode-card" onClick={() => navigate(card.id)}>
+            <span className="miniapp-mode-art" style={{ backgroundImage: `url("${robotSpriteUrl}")`, backgroundPosition: robotPositions[card.art] }} aria-hidden="true"><i>{card.icon}</i></span>
+            <span className="miniapp-mode-card-copy"><strong>{card.title}</strong><small>{card.description}</small><b>● доступно <em>↗</em></b></span>
+          </button>)}</div>
           <section className="miniapp-account-card"><div><span className="miniapp-eyebrow">МОЁ ПРОСТРАНСТВО</span><h2>{authenticated ? `${credits ?? '—'} кредитов` : 'Баланс и история'}</h2><p>{authenticated ? `${tasks.length} последних задач · общий аккаунт WebApp и сайта` : 'Войдите через Telegram WebApp, чтобы увидеть баланс и результаты.'}</p></div><button type="button" onClick={() => navigate('billing')}>Личный кабинет →</button></section>
         </>}
+
+        {activeMode && <section className="miniapp-robot-detail" aria-label={activeMode.title}>
+          <div className="miniapp-robot-detail-art" style={{ backgroundImage: `url("${robotSpriteUrl}")`, backgroundPosition: robotPositions[activeMode.art] }} aria-hidden="true"><span>{activeMode.icon} {activeMode.role}</span></div>
+          <h1>{activeMode.title}</h1>
+          <p className="miniapp-robot-subtitle">{activeMode.description}</p>
+          <p className="miniapp-robot-greeting">Нейро-Ботик — {activeMode.role}: «{activeMode.greeting}»</p>
+        </section>}
 
         {feature === 'marketplace' && <MarketplaceWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
         {feature === 'music' && <MusicWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
@@ -214,17 +226,19 @@ export function MiniApp() {
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
         {feature === 'celebrity' && <SelfieWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
-        {modeGuide && <section className="miniapp-mode-guide" aria-label={modeGuide.title}>
-          <span className="miniapp-eyebrow">ВОЗМОЖНОСТИ НАПРАВЛЕНИЯ</span><h1>{modeGuide.title}</h1><p>{modeGuide.description}</p>
-          <ul>{modeGuide.tasks.map((task) => <li key={task}>{task}</li>)}</ul>
-          <small>Посмотрите доступные задачи, затем выберите, где продолжить.</small>
-        </section>}
+        {feature === 'video' && <ModelHub key="video-models" initialCategory="video" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
+        {feature === 'photo' && <ModelHub key="image-models" initialCategory="image" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
+        {feature === 'realty' && <>
+          <WorkWorkspace key="realty-script" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow="property" onOpenMarketplace={() => navigate('marketplace')} />
+          <section className="miniapp-extra-workflow"><h2>Создать видео по фото объекта</h2><p>Выберите доступную видео-модель, загрузите исходный кадр и получите результат здесь.</p><ModelHub key="realty-video" initialCategory="video" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} /></section>
+        </>}
+        {feature === 'advert' && <MarketplaceWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} initialOutput="video" advertisingMode />}
         {feature === 'billing' && <BillingWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
 
         {feature !== 'home' && feature !== 'billing' && <section className="miniapp-mode-destinations" aria-label="Где продолжить">
           <p>Где продолжить работу?</p>
-          <button type="button" className="miniapp-launch-telegram" onClick={() => openBotMode(feature)}>Запустить в Telegram ↗</button>
-          <button type="button" className="miniapp-open-site" onClick={() => openWebsite(feature)}>Открыть на сайте ↗</button>
+          <button type="button" className="miniapp-launch-telegram" onClick={() => openBotMode(feature)}>Открыть в Telegram ↗</button>
+          <button type="button" className="miniapp-open-site" onClick={() => openWebsite(feature)}>Перейти на сайт ↗</button>
         </section>}
       </section>
 

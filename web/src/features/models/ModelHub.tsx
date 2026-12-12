@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient, apiMediaUrl, ModelDefinition, Task } from '../../api/client';
 
-type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; initialCategory?: 'image' | 'video' };
 
 const MODEL_WORKSPACE_SESSION_KEY = 'neyronix:model-workspace:v1';
 const MODEL_ACTIVE_TASK_KEY = 'neyronix:model-active-task:v1';
@@ -173,13 +173,13 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
   return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
 }
 
-export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
+export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [], initialCategory }: Props) {
   const [savedWorkspace] = useState(readWorkspaceState);
   const [models, setModels] = useState<ModelDefinition[]>(fallbackModels);
   const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
   const [catalogMeta, setCatalogMeta] = useState<Record<string, unknown> | null>(null);
   const requestedCategory = new URLSearchParams(window.location.search).get('category');
-  const [category, setCategory] = useState(requestedCategory || savedWorkspace.category || 'all');
+  const [category, setCategory] = useState(initialCategory || requestedCategory || savedWorkspace.category || 'all');
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState(savedWorkspace.selectedId || 'gpt-chat');
   const [prompt, setPrompt] = useState(savedWorkspace.prompt || '');
@@ -265,14 +265,25 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   }, []);
 
   useEffect(() => {
+    if (category === 'all') return;
+    const current = models.find((model) => model.id === selectedId);
+    const firstEnabled = models.find((model) => model.category === category && model.web_enabled);
+    if (current?.category === category && (current.web_enabled || !firstEnabled)) return;
+    const firstMatching = firstEnabled || models.find((model) => model.category === category);
+    if (firstMatching) setSelectedId(firstMatching.id);
+  }, [category, models, selectedId]);
+
+  useEffect(() => {
     if (!initialTasks.length || restoredTaskRef.current) return;
     const savedId = readActiveTaskId();
-    const restored = initialTasks.find((item) => item.id === savedId)
-      || initialTasks.find((item) => item.kind === 'video' && item.state === 'completed')
-      || initialTasks.find((item) => item.kind === 'video');
+    const taskKind = category === 'image' ? 'image' : 'video';
+    const matchingTasks = initialTasks.filter((item) => item.kind === taskKind);
+    const restored = matchingTasks.find((item) => item.id === savedId)
+      || matchingTasks.find((item) => item.state === 'completed')
+      || matchingTasks[0];
     restoredTaskRef.current = true;
     if (restored) updateTask(restored);
-  }, [initialTasks]);
+  }, [initialTasks, category]);
 
   const selected = models.find((model) => model.id === selectedId) || models[0];
   const filtered = useMemo(() => models.filter((model) => {
@@ -281,7 +292,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     return matchesCategory && (!query.trim() || haystack.includes(query.trim().toLowerCase()));
   }).sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name)), [models, category, query]);
 
-  const videoHistory = useMemo(() => initialTasks.filter((item) => item.kind === 'video' && item.id !== task?.id).slice(0, 5), [initialTasks, task?.id]);
+  const modelHistory = useMemo(() => initialTasks.filter((item) => item.kind === (category === 'image' ? 'image' : 'video') && item.id !== task?.id).slice(0, 5), [initialTasks, task?.id, category]);
 
   const selectTask = (selectedTask: Task) => {
     updateTask(selectedTask);
@@ -386,11 +397,11 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     <section id="model-hub" className="model-hub" aria-label="Каталог моделей">
       <div className="model-hero">
         <div>
-          <div className="eyebrow">Каталог моделей NEYRONIX</div>
-          <h1>Выберите AI-модель</h1>
-          <p>Здесь собраны именно нейросети и провайдеры: текст, изображения, видео и звук. Готовые пользовательские маршруты — медицина, селфи, реклама и другие — находятся отдельно в каталоге сценариев.</p>
+          <div className="eyebrow">Рабочее пространство NEYRONIX</div>
+          <h1>{category === 'video' ? 'Создать видео' : category === 'image' ? 'Создать изображение' : 'Выберите AI-модель'}</h1>
+          <p>{category === 'video' ? 'Выберите модель, опишите сцену или загрузите исходный кадр. Подтвердите запуск и получите MP4 в этом окне.' : category === 'image' ? 'Выберите модель, опишите нужный визуал или добавьте референс. Результат появится здесь и сохранится в истории.' : 'Опишите задачу, выберите модель и получите результат в истории.'}</p>
           <div className="model-hero-actions">
-            <a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a>
+            {category === 'all' && <a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a>}
             
           </div>
           {catalogMeta && typeof catalogMeta.items === 'number' && <small className="catalog-sync-note">Моделей в каталоге: {catalogMeta.items}</small>}
@@ -398,7 +409,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
         <div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div>
       </div>
       <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Смотрите результат в истории</span></div>
-      {task && <section className="model-result model-result--pinned" aria-live="polite"><div className="section-title"><h3>{task.kind === 'video' ? 'Результат видео' : 'Результат'}</h3><span>{taskStateLabel(task.state)}</span></div>{task.state === 'completed' ? resultValue(task, videoMediaUrl, videoMediaError) : <p>{displayText(task.error || 'Обрабатываем задачу…')}</p>}{videoHistory.length > 0 && <details className="model-result-history"><summary>Недавние видео ({videoHistory.length})</summary><div className="model-result-history-list">{videoHistory.map((item) => { const result = item.result && typeof item.result === 'object' ? item.result as Record<string, unknown> : {}; const modelName = typeof result.model === 'string' ? models.find((model) => model.provider_model === result.model || model.id === 'comet:' + result.model)?.name : undefined; return <button key={item.id} type="button" onClick={() => selectTask(item)}><span>{modelName || 'Видео'}</span><small>{taskStateLabel(item.state)}</small></button>; })}</div></details>}</section>}
+      {task && <section className="model-result model-result--pinned" aria-live="polite"><div className="section-title"><h3>{task.kind === 'video' ? 'Результат видео' : 'Результат изображения'}</h3><span>{taskStateLabel(task.state)}</span></div>{task.state === 'completed' ? resultValue(task, videoMediaUrl, videoMediaError) : <p>{displayText(task.error || 'Обрабатываем задачу…')}</p>}{modelHistory.length > 0 && <details className="model-result-history"><summary>Недавние результаты ({modelHistory.length})</summary><div className="model-result-history-list">{modelHistory.map((item) => { const result = item.result && typeof item.result === 'object' ? item.result as Record<string, unknown> : {}; const modelName = typeof result.model === 'string' ? models.find((model) => model.provider_model === result.model || model.id === 'comet:' + result.model)?.name : undefined; return <button key={item.id} type="button" onClick={() => selectTask(item)}><span>{modelName || (item.kind === 'video' ? 'Видео' : 'Изображение')}</span><small>{taskStateLabel(item.state)}</small></button>; })}</div></details>}</section>}
       <div className="model-toolbar">
         <div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div>
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" />
@@ -432,7 +443,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
         </form>}
 
       </section>}
-      <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
+      {category === 'all' && <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>}
     </section>
   );
 }
