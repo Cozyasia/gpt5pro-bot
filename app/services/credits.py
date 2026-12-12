@@ -57,9 +57,9 @@ class CreditService:
             ) or 0
             return int(total - reserved)
 
-    def reserve(self, user_id: int, task_id: str, credits: int) -> CreditReservation:
-        if credits <= 0:
-            raise ValueError("Reserved credits must be positive")
+    def reserve(self, user_id: int, task_id: str, credits: int, *, allow_zero: bool = False) -> CreditReservation:
+        if credits < 0 or (credits == 0 and not allow_zero):
+            raise ValueError("Reserved credits must be positive unless a verified unlimited tariff applies")
         with self.db.session() as session:
             self._ensure_account(session, user_id)
             session.execute(
@@ -73,6 +73,8 @@ class CreditService:
             )
             if existing is not None:
                 if existing.state is ReservationState.RESERVED:
+                    if existing.credits != credits:
+                        raise ValueError("Reservation terms changed")
                     return existing
             total = session.scalar(
                 select(func.coalesce(func.sum(CreditLedgerEntry.amount), 0)).where(
@@ -85,7 +87,7 @@ class CreditService:
                     CreditReservation.state == ReservationState.RESERVED,
                 )
             ) or 0
-            if int(total - reserved) < credits:
+            if credits and int(total - reserved) < credits:
                 raise InsufficientCredits("Not enough credits")
             if existing is not None:
                 if existing.state is ReservationState.RELEASED:
@@ -122,7 +124,7 @@ class CreditService:
                 CreditLedgerEntry(
                     user_id=reservation.user_id,
                     task_id=reservation.task_id,
-                    kind="generation",
+                    kind="generation_unlimited" if reservation.credits == 0 else "generation",
                     amount=-reservation.credits,
                     reference_key=f"capture:{reservation.id}",
                 )
