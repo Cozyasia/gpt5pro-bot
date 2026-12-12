@@ -50,7 +50,7 @@ const robotPositions: Record<string, string> = {
 };
 const workflowBotSlug: Record<string, string> = {
   document: 'work_doc', analytics: 'work_report', plan: 'work_plan', checklist: 'work_checklist', brief: 'work_idea',
-  presentation: 'work_presentation', catalog: 'work_catalog', ugc: 'advert', service: 'advert', property: 'realty', logo: 'work_logo',
+  presentation: 'work_presentation', catalog: 'work_catalog', ugc: 'advert', service: 'advert', property: 'realty', logo: 'work_logo', retouch: 'work_retouch',
 };
 function readWorkWorkflow() {
   const workflow = new URLSearchParams(window.location.search).get('workflow');
@@ -166,9 +166,9 @@ export function MiniApp() {
 
   const openWebsite = (mode?: Mode) => {
     const telegram = window.Telegram?.WebApp;
-    const target = mode ? new URL(websiteModePath[mode], window.location.origin) : new URL(websiteUrl);
+    const target = mode === 'work' && selectedWorkflow === 'retouch' ? new URL('/app?section=models&category=image', window.location.origin) : mode ? new URL(websiteModePath[mode], window.location.origin) : new URL(websiteUrl);
     if (mode) target.searchParams.set('from', 'miniapp');
-    if (mode === 'work' && selectedWorkflow) target.searchParams.set('workflow', selectedWorkflow);
+    if (mode === 'work' && selectedWorkflow && selectedWorkflow !== 'retouch') target.searchParams.set('workflow', selectedWorkflow);
     const url = target.toString();
     if (telegram?.openLink) telegram.openLink(url);
     else window.open(url, '_blank', 'noopener,noreferrer');
@@ -221,7 +221,7 @@ export function MiniApp() {
 
         {feature === 'marketplace' && <MarketplaceWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
         {feature === 'music' && <MusicWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
-        {feature === 'work' && <WorkWorkspace key={selectedWorkflow || 'work-tools'} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow={selectedWorkflow || undefined} onWorkflowSelect={selectWorkWorkflow} onOpenMarketplace={() => navigate('marketplace')} />}
+        {feature === 'work' && <WorkWorkspace key={selectedWorkflow || 'work-tools'} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow={selectedWorkflow || undefined} onWorkflowSelect={selectWorkWorkflow} embeddedMedia mediaTasks={tasks} onOpenMarketplace={() => navigate('marketplace')} />}
         {feature === 'study' && <TextWorkspace mode="study" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
