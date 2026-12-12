@@ -79,10 +79,12 @@ export function MiniApp() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [credits, setCredits] = useState<number | null>(null);
+  const [unlimited,setUnlimited] = useState<boolean|null>(null);
 
   const loadAccount = useCallback(async () => {
     const [balance, recentTasks] = await Promise.all([apiClient.getBalance(), apiClient.getTasks()]);
     setCredits(balance.credits);
+    setUnlimited(balance.unlimited ?? null);
     setTasks(recentTasks);
   }, []);
 
@@ -194,7 +196,7 @@ export function MiniApp() {
       <header className="miniapp-topbar">
         <button type="button" className="miniapp-brand" onClick={() => navigate('home')} aria-label="NEYRONIX — главная"><span>N</span><strong>NEYRONIX</strong></button>
         <div className="miniapp-topbar-actions">
-          {authenticated && <button className="miniapp-balance" type="button" onClick={() => navigate('billing')}>{credits === null ? 'Баланс' : `${credits} кр.`}</button>}
+          {authenticated && <button className="miniapp-balance" type="button" onClick={() => navigate('billing')}>{unlimited===true?'∞ Безлимит':credits === null ? 'Баланс' : `${credits} кр.`}</button>}
           {feature === 'home' && <button type="button" className="miniapp-site-link" onClick={() => openWebsite()}>Сайт ↗</button>}
         </div>
       </header>
@@ -216,7 +218,7 @@ export function MiniApp() {
             <span className="miniapp-mode-art" aria-hidden="true"><img className="miniapp-sprite-image" src={robotSpriteUrl} alt="" referrerPolicy="no-referrer" style={robotSpriteOffset(card.art)} /><i>{card.icon}</i></span>
             <span className="miniapp-mode-card-copy"><strong>{card.title}</strong><small>{card.description}</small><b>● доступно <em>↗</em></b></span>
           </button>)}</div>
-          <section className="miniapp-account-card"><div><span className="miniapp-eyebrow">МОЁ ПРОСТРАНСТВО</span><h2>{authenticated ? `${credits ?? '—'} кредитов` : 'Баланс и история'}</h2><p>{authenticated ? `${tasks.length} последних задач · общий аккаунт WebApp и сайта` : 'Войдите через Telegram WebApp, чтобы увидеть баланс и результаты.'}</p></div><button type="button" onClick={() => navigate('billing')}>Личный кабинет →</button></section>
+          <section className="miniapp-account-card"><div><span className="miniapp-eyebrow">МОЁ ПРОСТРАНСТВО</span><h2>{authenticated ? unlimited===true?'Безлимитный тариф':`${credits ?? '—'} кредитов` : 'Баланс и история'}</h2><p>{authenticated ? `${tasks.length} последних задач · общий аккаунт WebApp и сайта` : 'Войдите через Telegram WebApp, чтобы увидеть баланс и результаты.'}</p></div><button type="button" onClick={() => navigate('billing')}>Личный кабинет →</button></section>
         </>}
 
         {activeMode && <section className="miniapp-robot-detail" aria-label={activeMode.title}>
