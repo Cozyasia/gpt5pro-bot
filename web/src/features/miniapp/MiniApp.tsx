@@ -5,6 +5,7 @@ import { MarketplaceWorkspace } from '../marketplace/MarketplaceWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
 import { ModelHub } from '../models/ModelHub';
 import { WorkToolWorkspace } from '../work/WorkToolWorkspace';
+import { AvatarWorkspace } from '../video/AvatarWorkspace';
 import { TextWorkspace, TextMode } from '../text/TextWorkspace';
 import { WorkWorkspace } from '../work/WorkWorkspace';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
@@ -72,7 +73,7 @@ function readFeature(): Feature {
 
 export function MiniApp() {
   const [feature, setFeature] = useState<Feature>(readFeature);
-  const [videoTool,setVideoTool] = useState<'create'|'continue'|'dub'|'lipsync'>('create');
+  const [videoTool,setVideoTool] = useState<'create'|'continue'|'dub'|'lipsync'|'avatar'>('create');
   const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(() => readFeature() === 'work' ? readWorkWorkflow() : null);
   const [authenticated, setAuthenticated] = useState(hasSession());
   const [authReady, setAuthReady] = useState(false);
@@ -235,7 +236,7 @@ export function MiniApp() {
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
         {feature === 'celebrity' && <SelfieWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
-        {feature === 'video' && <><div className="text-suggestions" aria-label="Видеосценарии"><button type="button" onClick={()=>setVideoTool('create')}>Создать видео {videoTool==='create'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('continue')}>Продолжить MP4 {videoTool==='continue'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('dub')}>Перевод и озвучка {videoTool==='dub'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('lipsync')}>Перевод + Lip Sync {videoTool==='lipsync'?'✓':''}</button></div>{videoTool==='create'?<ModelHub key="video-models" initialCategory="video" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />:<WorkToolWorkspace key={videoTool} tool={videoTool==="continue"?"continuation":videoTool} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />}</>}
+        {feature === 'video' && <><div className="text-suggestions" aria-label="Видеосценарии"><button type="button" onClick={()=>setVideoTool('create')}>Создать видео {videoTool==='create'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('continue')}>Продолжить MP4 {videoTool==='continue'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('dub')}>Перевод и озвучка {videoTool==='dub'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('lipsync')}>Перевод + Lip Sync {videoTool==='lipsync'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('avatar')}>Говорящий аватар {videoTool==='avatar'?'✓':''}</button></div>{videoTool==='create'?<ModelHub key="video-models" initialCategory="video" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />:videoTool==='avatar'?<AvatarWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />:<WorkToolWorkspace key={videoTool} tool={videoTool==="continue"?"continuation":videoTool} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />}</>}
         {feature === 'photo' && <ModelHub key="image-models" initialCategory="image" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
         {feature === 'realty' && <>
           <WorkWorkspace key="realty-script" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow="property" onOpenMarketplace={() => navigate('marketplace')} />
