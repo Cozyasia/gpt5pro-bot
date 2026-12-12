@@ -37,6 +37,7 @@ from app.providers.suno import suno_provider_from_env
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
 from app.providers.work_tools import WorkAnalysisProvider, WorkSpeechProvider
+from app.providers.video_continue import ContinuationProvider
 from app.services.comet_catalog import CometCatalog
 
 
@@ -379,6 +380,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             "comet_text": comet_text_provider,
             "comet_image": comet_image_provider,
             "comet_video": comet_video_provider,
+        "video_continue": ContinuationProvider(comet_video_provider),
             "marketplace": marketplace_provider,
             "audio": suno_music_provider,
         }
@@ -396,6 +398,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "comet_text": comet_text_provider,
         "comet_image": comet_image_provider,
         "comet_video": comet_video_provider,
+        "video_continue": ContinuationProvider(comet_video_provider),
         "marketplace": marketplace_provider,
         "audio": suno_music_provider,
     }
