@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiClient, Task } from '../../api/client';
 
 type Props = {
-  tool: 'analysis' | 'voice' | 'continuation';
+  tool: 'analysis' | 'voice' | 'continuation' | 'dub' | 'lipsync';
   isAuthenticated?: boolean;
   onRequireAuth?: () => void;
   initialTasks?: Task[];
@@ -27,8 +27,10 @@ const textOf = (task: Task | null) => {
 };
 
 export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth, initialTasks = [], onRefresh, onBack}: Props) {
-  const isVideo = tool === 'continuation';
-  const kind = isVideo ? 'video_continue' : tool === 'analysis' ? 'work_analysis' : 'work_speech';
+  const isTranslation = tool === 'dub' || tool === 'lipsync';
+  const isVideo = tool === 'continuation' || isTranslation;
+  const kind = tool === 'dub' ? 'video_dub' : tool === 'lipsync' ? 'video_translate_lipsync' : isVideo ? 'video_continue' : tool === 'analysis' ? 'work_analysis' : 'work_speech';
+  const [language,setLanguage] = useState('ru');
   const [operation, setOperation] = useState<'transcribe'|'synthesize'>('transcribe');
   const [prompt, setPrompt] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -47,11 +49,11 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
   const recordTimer = useRef<number | null>(null);
   const alive = useRef(true);
   const needsFile = isVideo || tool === 'analysis' || operation === 'transcribe';
-  const needsPrompt = isVideo || tool === 'analysis' || operation === 'synthesize';
+  const needsPrompt = tool === 'continuation' || tool === 'analysis' || (tool === 'voice' && operation === 'synthesize');
 
   useEffect(() => {
     alive.current = true;
-    const status = isVideo ? apiClient.getVideoToolsStatus().then(s => s.continuation) : apiClient.getWorkToolsStatus().then(s => tool === 'analysis' ? s.analysis : s.speech);
+    const status = isTranslation ? apiClient.getTranslationStatus().then(s=>tool==='dub'?s.dub:s.lipsync) : isVideo ? apiClient.getVideoToolsStatus().then(s => s.continuation) : apiClient.getWorkToolsStatus().then(s => tool === 'analysis' ? s.analysis : s.speech);
     void status.then(value => {if(alive.current) setReady(value);}).catch(() => {if(alive.current) setReady(false);});
     return () => {
       alive.current = false;
@@ -163,8 +165,9 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
     if (!isAuthenticated) {onRequireAuth?.(); return;}
     setBusy(true); setError(''); setQuote(null); setNotice('');
     try {
-      const payload: Record<string, unknown> = {prompt: needsPrompt ? prompt.trim() : '', work_workflow:isVideo ? 'video_continue' : tool === 'analysis' ? 'analysis_file' : 'voice'};
+      const payload: Record<string, unknown> = {prompt: needsPrompt ? prompt.trim() : '', work_workflow:isVideo ? kind : tool === 'analysis' ? 'analysis_file' : 'voice'};
       if(tool === 'voice') payload.operation=operation;
+      if(isTranslation) payload.operation=language;
       if(needsFile && file) {
         const projects=await apiClient.getProjects();
         const project=projects.find(p=>p.name==='Рабочие материалы') || await apiClient.createProject('Рабочие материалы');
@@ -203,12 +206,12 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
     finally {setBusy(false);}
   };
   const switchOperation = (next:'transcribe'|'synthesize') => {setOperation(next);setQuote(null);setFile(null);setPrompt('');setError('');setNotice('');};
-  const title=isVideo?'Продолжить видео':tool==='analysis'?'Аналитика по файлу или скриншоту':'Диктовка и озвучивание';
+  const title=tool==='dub'?'Перевод и новая озвучка':tool==='lipsync'?'Перевод + Kling Lip Sync':isVideo?'Продолжить видео':tool==='analysis'?'Аналитика по файлу или скриншоту':'Диктовка и озвучивание';
   const answer=textOf(task);
 
   return <section className="text-workspace" aria-label={title}>
     <header className="text-workspace-heading"><div><div className="eyebrow">Рабочий сценарий NEYRONIX</div><h1>{title}</h1>
-      <p>{isVideo?'Добавьте исходный MP4 и опишите следующее действие. Seedance создаст 8 секунд от последнего кадра, затем сервис соберёт один ролик.':tool==='analysis'?'Загрузите документ, таблицу или фотографию и задайте вопрос. Ответ появится прямо здесь.':'Запишите или загрузите голосовое сообщение, либо превратите текст в MP3.'}</p></div></header>
+      <p>{tool==='dub'?'Выберите язык и загрузите видео с речью. Новая синтетическая озвучка заменит исходный звук; движение губ останется прежним.':tool==='lipsync'?'Перевод короткого видео с новой озвучкой и синхронизацией губ одного говорящего человека. Запуск доступен только при настроенном тарифе Kling.':isVideo?'Добавьте исходный MP4 и опишите следующее действие. Seedance создаст 8 секунд от последнего кадра, затем сервис соберёт один ролик.':tool==='analysis'?'Загрузите документ, таблицу или фотографию и задайте вопрос. Ответ появится прямо здесь.':'Запишите или загрузите голосовое сообщение, либо превратите текст в MP3.'}</p></div></header>
     <section className="text-workspace-form">
       {onBack && <button className="work-back-button" type="button" onClick={onBack}>← Все инструменты «Работа»</button>}
       {ready===null && <p role="status">Проверяем доступность сервиса…</p>}
@@ -217,7 +220,7 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
         <button type="button" disabled={busy||recording||recordPending} onClick={()=>switchOperation('transcribe')}>Распознать речь {operation==='transcribe'?'✓':''}</button>
         <button type="button" disabled={busy||recording||recordPending} onClick={()=>switchOperation('synthesize')}>Озвучить текст {operation==='synthesize'?'✓':''}</button>
       </div>}
-      {needsFile && <label className="text-prompt"><span>{isVideo?'Исходный MP4 · 2–60 секунд, до 25 МБ':tool==='analysis'?'Файл PDF, DOCX, XLSX, CSV, TXT или изображение':'Аудио до 2 минут (MP3, M4A, WAV, OGG, WebM)'}</span>
+      {needsFile && <label className="text-prompt"><span>{tool==='lipsync'?'Исходный MP4 · 2–10 секунд, до 25 МБ':isVideo?'Исходный MP4 · 2–60 секунд, до 25 МБ':tool==='analysis'?'Файл PDF, DOCX, XLSX, CSV, TXT или изображение':'Аудио до 2 минут (MP3, M4A, WAV, OGG, WebM)'}</span>
         <input type="file" accept={isVideo?'.mp4':tool==='analysis'?'.pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg,.webp':'.mp3,.m4a,.mp4,.wav,.ogg,.oga,.webm,.aac'} disabled={busy||recording||recordPending} onChange={e=>{selectFile(e.target.files?.[0]||null);e.target.value='';}} />
       </label>}
       {tool==='voice' && operation==='transcribe' && <div className="text-quote-actions">
@@ -226,6 +229,7 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
       </div>}
       {needsFile&&file&&<p>{file.name} · {(file.size/1024).toFixed(0)} КБ <button type="button" disabled={busy||recording} onClick={()=>selectFile(null)}>Удалить</button></p>}
       {tool==='analysis'&&<small>Один файл до 10 МБ. PDF — до 60 страниц с текстом; скан без текста загрузите как фото. Excel — сохранённые значения, без исполнения формул.</small>}
+      {isTranslation && <label className="text-prompt"><span>Язык перевода</span><select value={language} disabled={busy} onChange={e=>{setLanguage(e.target.value);setQuote(null);setError('');}}><option value="ru">Русский</option><option value="en">Английский</option><option value="th">Тайский</option><option value="es">Испанский</option></select></label>}
       {needsPrompt&&<label className="text-prompt"><span>{isVideo?'Что происходит в следующем фрагменте?':tool==='analysis'?'Что нужно проанализировать?':'Текст для озвучивания'}</span><textarea rows={6} maxLength={4000} value={prompt} disabled={busy} onChange={e=>{setPrompt(e.target.value);setQuote(null);setError('');}} placeholder={isVideo?'Например: камера плавно отъезжает, персонаж продолжает движение':tool==='analysis'?'Например: найди риски, выдели цифры и укажи страницы источника':'Введите текст на русском или другом языке'}/></label>}
       <button type="button" className="button primary text-calculate" disabled={busy||ready!==true||recording||recordPending||(needsFile&&!file)||(needsPrompt&&!prompt.trim())} onClick={()=>void calculate()}>Рассчитать стоимость</button>
       {quote&&<div className="text-quote"><strong>{quote.credits} кр.</strong><p>Запуск только после отдельного подтверждения.</p><button type="button" className="button primary" disabled={busy} onClick={()=>void run()}>Подтвердить и запустить</button></div>}
@@ -236,6 +240,6 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
       {audioAvailable&&<button type="button" className="button primary" disabled={busy} onClick={()=>void download()}>{isVideo?'Скачать MP4 ↓':'Скачать MP3 ↓'}</button>}
       {answer&&!audioAvailable&&<button type="button" className="button ghost" onClick={()=>void navigator.clipboard.writeText(answer).then(()=>setNotice('Текст скопирован.')).catch(()=>setNotice('Выделите и скопируйте текст вручную.'))}>Копировать текст</button>}</>:terminal(task)?<p className="alert">{task.error||'Задача не завершилась.'}</p>:<p>{task.error || 'Обрабатываем запрос…'}</p>}
     </section>}
-    <section className="text-workspace-history"><h2>История · {title}</h2>{history.length?history.slice(0,20).map(t=><button type="button" key={t.id} className="text-history-item" onClick={()=>{setTask(t);setError('');setNotice('');}}><span><strong>{t.prompt||(isVideo?'Продолжение видео':'Голосовая запись')}</strong><small>{t.state==='completed'?'Готово':terminal(t)?'Не завершено':'В обработке'}{t.created_at?' · '+new Date(t.created_at).toLocaleString('ru-RU'):''}</small></span><b>→</b></button>):<p>Здесь появятся ваши результаты.</p>}</section>
+    <section className="text-workspace-history"><h2>История · {title}</h2>{history.length?history.slice(0,20).map(t=><button type="button" key={t.id} className="text-history-item" onClick={()=>{setTask(t);setError('');setNotice('');}}><span><strong>{t.prompt||(isTranslation?title:isVideo?'Продолжение видео':'Голосовая запись')}</strong><small>{t.state==='completed'?'Готово':terminal(t)?'Не завершено':'В обработке'}{t.created_at?' · '+new Date(t.created_at).toLocaleString('ru-RU'):''}</small></span><b>→</b></button>):<p>Здесь появятся ваши результаты.</p>}</section>
   </section>;
 }
