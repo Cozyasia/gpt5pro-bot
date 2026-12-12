@@ -430,7 +430,51 @@ def _clip_smoke():
             final=assemble([a,b],audio,2,(180,320),out)
             save(manifest,{"scenes":[{"state":"done","remote":"one"},{"state":"processing","remote":"two"}]})
             persisted=json.loads(manifest.read_text())
-            return {"audio_input":audio_seconds(audio)>=19.9,"two_scenes":abs(final["seconds"]-16)<.2,"audio_mux":final["audio"],"portrait":final["width"]==180 and final["height"]==320,"manifest":persisted["scenes"][1]["remote"]=="two"}
+            from app.providers.music_clip import MusicClipProvider, digest
+            from app.providers.base import ProviderRequest
+            from app.providers.comet import CometVideoTaskPending, CometVideoSubmissionUnknown
+            from shutil import copyfile
+            from types import SimpleNamespace
+            calls=[]
+            def generate(**kw):
+                remote=kw.get("provider_task_id")
+                calls.append(remote)
+                if len(calls)==1:
+                    kw["on_update"]({"provider_task_id":"one","status":"completed"})
+                    return {"video_url":"one"}
+                if len(calls)==2:
+                    kw["on_update"]({"provider_task_id":"two","status":"processing"})
+                    raise CometVideoTaskPending("two","processing","test disconnect")
+                if remote!="two":
+                    raise RuntimeError("duplicate submission")
+                return {"video_url":"two"}
+            def downloader(url,path):
+                copyfile(a if url=="one" else b,path)
+            provider=MusicClipProvider(SimpleNamespace(client=SimpleNamespace(generate=generate)),"test",downloader)
+            payload={"_clip_inputs":{"audio":str(audio),"image":None,"hashes":[digest(audio)]},"_clip_output":str(Path(tmp)/"resume.mp4"),
+                     "aspect":"9:16","start":2,"scenes":["first","second"]}
+            try:
+                provider.create(ProviderRequest("music_clip",payload,lambda progress:None))
+                interrupted=False
+            except CometVideoTaskPending:
+                interrupted=True
+            payload["provider_progress"]={"provider_task_id":"resume","status":"processing"}
+            result=provider.create(ProviderRequest("music_clip",payload,lambda progress:None))
+            no_duplicates=interrupted and calls==[None,None,"two"] and result.output.get("seconds")==16
+            unknown_calls=[]
+            def unknown(**kwargs):
+                unknown_calls.append(True)
+                raise CometVideoSubmissionUnknown()
+            unknown_provider=MusicClipProvider(SimpleNamespace(client=SimpleNamespace(generate=unknown)),"test",downloader)
+            unknown_payload={**payload,"_clip_output":str(Path(tmp)/"unknown.mp4")}
+            unknown_payload.pop("provider_progress")
+            for _ in range(2):
+                try:
+                    unknown_provider.create(ProviderRequest("music_clip",unknown_payload,lambda progress:None))
+                except CometVideoTaskPending:
+                    pass
+            unknown_safe=len(unknown_calls)==1
+            return {"resume_without_duplicate":no_duplicates,"unknown_submission_blocked":unknown_safe,"audio_input":audio_seconds(audio)>=19.9,"two_scenes":abs(final["seconds"]-16)<.2,"audio_mux":final["audio"],"portrait":final["width"]==180 and final["height"]==320,"manifest":persisted["scenes"][1]["remote"]=="two"}
     except Exception:
         return {"self_test":False}
 
