@@ -704,6 +704,8 @@ class CometVideoProvider:
             seconds=seconds,
             size=str(request.payload.get("size") or "1280x720"),
             output_path=str(request.payload.get("output_path") or "").strip() or None,
+            provider_task_id=str((request.payload.get("provider_progress") or {}).get("provider_task_id") or "") or None,
+            on_update=request.on_provider_update,
         )
         return ProviderResult(
             output,
