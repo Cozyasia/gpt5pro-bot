@@ -173,9 +173,10 @@ function TaskHistoryItem({ task }: { task: Task }) {
   );
 }
 
-function ReturnToCatalog() {
-  if (!window.Telegram?.WebApp?.initData) return null;
-  return <a className="medicine-back-link" href="/app">← Вернуться в WebApp</a>;
+function ReturnToModes() {
+  const openedFromMiniApp = new URLSearchParams(window.location.search).get('from') === 'miniapp';
+  if (!openedFromMiniApp && !window.Telegram?.WebApp?.initData) return null;
+  return <a className="medicine-back-link" href="/miniapp.html">← К направлениям NEYRONIX</a>;
 }
 
 function AuthDialog({ open, loginReady, loginBusy, error, onLogin, onClose }: {
@@ -207,6 +208,7 @@ function AuthDialog({ open, loginReady, loginBusy, error, onLogin, onClose }: {
 
 export function Dashboard() {
   const searchParams = new URLSearchParams(window.location.search);
+  const mainHomeHref = searchParams.get('from') === 'miniapp' ? '/miniapp.html' : '/app';
   const featureMedicine = searchParams.get('feature') === 'medicine';
   const featureSelfie = searchParams.get('feature') === 'selfie';
   const featureMarketplace = searchParams.get('feature') === 'marketplace';
@@ -467,13 +469,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a className="active" href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a className="active" href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <BillingWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=models#model-hub">+</a><a className="active" href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=models#model-hub">+</a><a className="active" href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -482,13 +484,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a className="active" href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <ModelHub isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=models#model-hub">+</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a className="active" href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=models#model-hub">+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -497,13 +499,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a className="active" href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a className="active" href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
-          <TelegramScenarios />
+          <ReturnToModes />
+          <TelegramScenarios mode={searchParams.get('mode') || undefined} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a className="active" href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=scenarios#scenarios">+</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a className="active" href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=scenarios#scenarios">+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -512,13 +514,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=medicine">AI-Медицина</a><a href="/app#projects">Проекты</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <MedicalWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=medicine">🩺 Медицина</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=medicine#chat">+</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a className="active" href="/app?feature=medicine">🩺 Медицина</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=medicine#chat">+</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -527,13 +529,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=selfie">Селфи со звездой</a><a href="/app#projects">Проекты</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=selfie">Селфи со звездой</a><a href="/app#projects">Проекты</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <SelfieWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a className="active" href="/app?feature=selfie">⭐ Селфи</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=selfie#selfie-form">+</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a className="active" href="/app?feature=selfie">⭐ Селфи</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=selfie#selfie-form">+</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -542,13 +544,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a className="active" href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a className="active" href="/app?feature=marketplace">Marketplace</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <MarketplaceWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=marketplace">+</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?feature=marketplace">+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -557,15 +559,15 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=study" className={featureTextMode === 'study' ? 'active' : ''}>Учёба</a><a href="/app?feature=work" className={featureTextMode === 'work' ? 'active' : ''}>Работа</a><a href="/app?feature=assistant" className={featureTextMode === 'assistant' ? 'active' : ''}>AI-Ассистент</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app?feature=music">Музыка</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=study" className={featureTextMode === 'study' ? 'active' : ''}>Учёба</a><a href="/app?feature=work" className={featureTextMode === 'work' ? 'active' : ''}>Работа</a><a href="/app?feature=assistant" className={featureTextMode === 'assistant' ? 'active' : ''}>AI-Ассистент</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app?feature=music">Музыка</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           {featureTextMode === 'work'
-            ? <WorkWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} onOpenMarketplace={() => { window.location.assign('/app?feature=marketplace'); }} />
+            ? <WorkWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} onOpenMarketplace={() => { window.location.assign('/app?feature=marketplace'); }} initialWorkflow={searchParams.get('workflow') || undefined} />
             : <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} />}
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href={'/app?feature=' + featureTextMode}>{featureTextMode === 'study' ? '🎓 Учёба' : featureTextMode === 'work' ? '💼 Работа' : '🧠 Ассистент'}</a><a className="create" href={'/app?feature=' + featureTextMode + '#text-form'}>+</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href={'/app?feature=' + featureTextMode}>{featureTextMode === 'study' ? '🎓 Учёба' : featureTextMode === 'work' ? '💼 Работа' : '🧠 Ассистент'}</a><a className="create" href={'/app?feature=' + featureTextMode + '#text-form'}>+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -574,13 +576,13 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=music">Музыка</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=music">Музыка</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <MusicWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=music">♫ Музыка</a><a className="create" href="/app?feature=music">+</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=music">♫ Музыка</a><a className="create" href="/app?feature=music">+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );
@@ -589,9 +591,9 @@ export function Dashboard() {
     <main className="cabinet">
       <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
       <div className="cabinet-layout shell">
-        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
+        <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a className="active" href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a href="#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
-          <ReturnToCatalog />
+          <ReturnToModes />
           <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="/app?section=models">+ Новая задача</a></div>
           {error && <div className="alert" role="alert">{error}</div>}
           <div className="stats-row"><div className="stat-card"><span>Баланс</span><strong>{credits === null ? '—' : `${credits} кредитов`}</strong><small>Доступно сейчас · <a href="/app?section=billing">Личный кабинет</a></small></div><div className="stat-card"><span>Проекты</span><strong>{projects.length}</strong><small>Рабочих пространств</small></div><div className="stat-card accent"><span>История</span><strong>{tasks.length}</strong><small>Последних задач</small></div></div>
@@ -601,7 +603,7 @@ export function Dashboard() {
           <section id="history" className="projects-section"><div className="section-title"><h2>История задач</h2></div>{tasks.length === 0 ? <div className="empty-card">Здесь появятся созданные тексты, изображения и документы.</div> : <div className="task-list">{tasks.map(task => <TaskHistoryItem key={task.id} task={task} />)}</div>}</section>
         </section>
       </div>
-      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=models">+</a><a href="/app?section=billing">Профиль</a></nav>
+      <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a href="/app?feature=marketplace">🛍️ Маркет</a><a className="create" href="/app?section=models">+</a><a href="/app?section=billing">Профиль</a></nav>
       {authDialog}
     </main>
   );

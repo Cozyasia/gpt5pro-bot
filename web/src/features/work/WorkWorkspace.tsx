@@ -12,6 +12,8 @@ type Props = {
   onRefresh?: () => Promise<void>;
   billingHref?: string;
   onOpenMarketplace?: () => void;
+  initialWorkflow?: string;
+  onWorkflowSelect?: (workflow: string | null) => void;
 };
 
 const workflows: Record<string, Workflow> = {
@@ -35,6 +37,13 @@ const workflows: Record<string, Workflow> = {
     placeholder: 'Опишите результат, срок, участников, ограничения и уже известные задачи.',
     suggestions: ['Собери план запуска', 'Разбей задачу на этапы', 'Составь список дел на неделю'],
     instructions: 'Ты операционный менеджер NEYRONIX. Преобразуй вводные в исполнимый план. Покажи цель и критерий готовности; таблицу задач с приоритетом, ответственным (если он указан), сроком (не придумывай даты), зависимостями и статусом; риски и вопросы; первые три действия на ближайший рабочий день. Если срок или владелец не указан, обозначь это как «назначить», а не выдумывай.',
+  },
+  checklist: {
+    id: 'checklist', title: 'Чек-лист / инструкция',
+    description: 'Превратите повторяемую задачу в проверяемый порядок действий с ответственными и критериями готовности.',
+    placeholder: 'Какой процесс нужно описать, кто его выполняет и какой результат считается готовым?',
+    suggestions: ['Чек-лист запуска проекта', 'Инструкция для нового сотрудника', 'Проверка готовности перед публикацией'],
+    instructions: 'Ты операционный менеджер NEYRONIX. Составь рабочий чек-лист или SOP по запросу. Сначала укажи цель, область применения, входные материалы и условия старта. Затем дай нумерованные действия: что сделать, кто отвечает (только если указан, иначе «назначить»), ожидаемый результат и критерий проверки. Отдельно добавь стоп-условия, типичные ошибки, контроль качества и финальную отметку «готово». Не выдумывай сроки, роли, регламенты и факты; неизвестное помечай [уточнить].',
   },
   brief: {
     id: 'brief', title: 'Идеи и бриф',
@@ -88,29 +97,37 @@ const workflows: Record<string, Workflow> = {
 };
 
 const textTools = [
-  { id: 'document', icon: '📄', name: 'Письмо / документ', detail: 'Ответы клиентам, деловые письма, предложения', group: 'Тексты и документы' },
-  { id: 'analytics', icon: '📊', name: 'Аналитика / сводка', detail: 'Выводы по вставленным отчётам и таблицам', group: 'Тексты и документы' },
-  { id: 'plan', icon: '🗂', name: 'План / ToDo', detail: 'Этапы, приоритеты, зависимости и сроки', group: 'Тексты и документы' },
-  { id: 'brief', icon: '💡', name: 'Идеи / бриф', detail: 'Цель, аудитория, гипотезы и тесты', group: 'Тексты и документы' },
-  { id: 'presentation', icon: '📊', name: 'Презентация', detail: 'Структура слайдов и заметки докладчика', group: 'Материалы для клиента' },
-  { id: 'catalog', icon: '📕', name: 'PDF-каталог', detail: 'Оглавление и контент по позициям', group: 'Материалы для клиента' },
+  { id: 'document', icon: '📄', name: 'Письмо / документ', detail: 'Ответ клиенту, коммерческое предложение, редактура', group: 'Тексты и управление' },
+  { id: 'analytics', icon: '📊', name: 'Аналитика / сводка', detail: 'Выводы по данным, ограничения и следующие шаги', group: 'Тексты и управление' },
+  { id: 'plan', icon: '🗂', name: 'План / ToDo', detail: 'Этапы, приоритеты, зависимости и ближайшие действия', group: 'Тексты и управление' },
+  { id: 'checklist', icon: '☑️', name: 'Чек-лист / инструкция', detail: 'Порядок действий, критерии проверки и условия готовности', group: 'Тексты и управление' },
+  { id: 'brief', icon: '💡', name: 'Идеи / бриф', detail: 'Цель, аудитория, гипотезы и способы проверки', group: 'Тексты и управление' },
+  { id: 'presentation', icon: '📊', name: 'Презентация', detail: 'Структура слайдов и заметки докладчика; PDF/PPTX — в Telegram', group: 'Материалы для клиента' },
+  { id: 'catalog', icon: '📕', name: 'Каталог', detail: 'Оглавление и описания; PDF/PPTX — в Telegram', group: 'Материалы для клиента' },
   { id: 'ugc', icon: '📱', name: 'UGC-реклама', detail: 'Хуки, реплики и сцены для ролика', group: 'Реклама и контент' },
   { id: 'service', icon: '🏢', name: 'Реклама услуг', detail: 'Предложение и сценарий продвижения', group: 'Реклама и контент' },
   { id: 'property', icon: '🏡', name: 'Реклама недвижимости', detail: 'Маршрут показа, кадры и текст диктора', group: 'Реклама и контент' },
-  { id: 'logo', icon: '🎨', name: 'Логотип: бриф', detail: 'Концепции и ТЗ для визуальной генерации', group: 'Дизайн и речь' },
+  { id: 'logo', icon: '🎨', name: 'Логотип: бриф', detail: 'Концепции и ТЗ; создание изображения — в Telegram', group: 'Дизайн и речь' },
 ];
 
-const telegramOnly = [
-  { icon: '🛍️', title: 'Фото товара и видеообзор', detail: 'Полный конвейер карточки и ролика доступен здесь же.', action: 'marketplace' },
-  { icon: '🧽', title: 'Удалить водяной знак / ретушь', detail: 'Обработка фотографии с загрузкой исходника пока работает в боте.', action: 'bot' },
-  { icon: '🗣', title: 'Диктовка и озвучка', detail: 'В текстовом поле можно использовать диктовку клавиатуры телефона; отдельная голосовая студия пока в боте.', action: 'bot' },
+const telegramTools = [
+  { icon: '📊', title: 'Аналитика по файлу или скриншоту', detail: 'Загрузите документ, таблицу или изображение и получите разбор в Telegram.', slug: 'work_report' },
+  { icon: '📑', title: 'Презентация PDF + PPTX', detail: 'Мастер собирает слайды, добавляет материалы и экспортирует готовый файл.', slug: 'work_presentation' },
+  { icon: '📕', title: 'Каталог PDF + PPTX', detail: 'Соберите каталог из позиций и фотографий с готовым экспортом.', slug: 'work_catalog' },
+  { icon: '🎨', title: 'Создать изображение логотипа', detail: 'Подготовьте бриф и запустите генерацию фирменного визуала.', slug: 'work_logo' },
+  { icon: '🧽', title: 'Убрать водяной знак или объект', detail: 'Загрузите фото и укажите, что удалить или восстановить.', slug: 'work_retouch' },
+  { icon: '🗣', title: 'Диктовка и озвучка ответов', detail: 'Отправьте голосовое для распознавания; команда /voice_on включает озвучивание ответов.', slug: 'work_voice' },
 ];
 
-export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace, initialWorkflow, onWorkflowSelect }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialWorkflow && workflows[initialWorkflow] ? initialWorkflow : null);
   const selected = selectedId ? workflows[selectedId] : undefined;
+  const selectWorkflow = (workflow: string | null) => {
+    setSelectedId(workflow);
+    onWorkflowSelect?.(workflow);
+  };
   if (selected) {
-    return <TextWorkspace mode="work" workWorkflow={selected} onBackToWorkTools={() => setSelectedId(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />;
+    return <TextWorkspace mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />;
   }
 
   const startBot = (payload: string) => {
@@ -124,17 +141,17 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
   return (
     <section className="work-workspace" aria-label="Работа и бизнес">
       <header className="work-hero">
-        <div><div className="eyebrow">РАБОЧИЕ ИНСТРУМЕНТЫ NEYRONIX</div><h1>Работа / Бизнес</h1><p>Выберите готовый рабочий процесс. Каждый сценарий задаёт нужную структуру результата и отдельно показывает, где доступно создание файла или медиарезультата.</p></div>
+        <div><div className="eyebrow">РАБОЧИЕ ИНСТРУМЕНТЫ NEYRONIX</div><h1>Работа / Бизнес</h1><p>Выберите результат: документ, анализ, план, инструкция, презентация или рекламный сценарий. Сначала подготовьте вводные, затем проверьте расчёт стоимости и отдельно подтвердите запуск.</p></div>
         <div className="work-hero-orb" aria-hidden="true">💼</div>
       </header>
-      <div className="work-workflow-note"><strong>Чем режим отличается от пустого чата</strong><span>В документе сохраняются факты и помечаются пропуски; аналитика не придумывает цифры; план показывает зависимости и владельцев; рекламный сценарий сразу раскладывается на реплики и кадры.</span></div>
+      <div className="work-workflow-note"><strong>Как устроен рабочий сценарий</strong><span>Каждая карточка задаёт формат результата и вопросы для исходных данных. Система сохраняет факты, отдельно помечает неизвестное и не запускает платную задачу до вашего подтверждения.</span></div>
 
       {groups.map((group) => (
         <section className="work-tool-group" key={group}>
           <div className="work-group-title"><span>{group}</span>{group === 'Материалы для клиента' && <small>Текст и структура · экспорт PDF/PPTX пока в Telegram</small>}</div>
           <div className="work-tool-grid">
             {textTools.filter((tool) => tool.group === group).map((tool) => (
-              <button type="button" className="work-tool-card" key={tool.id} onClick={() => setSelectedId(tool.id)}>
+              <button type="button" className="work-tool-card" key={tool.id} onClick={() => selectWorkflow(tool.id)}>
                 <span className="work-tool-icon">{tool.icon}</span><strong>{tool.name}</strong><span>{tool.detail}</span><b>Открыть сценарий →</b>
               </button>
             ))}
@@ -143,15 +160,29 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
       ))}
 
       <section className="work-tool-group">
-        <div className="work-group-title"><span>Изображения и товары</span><small>Проверенные WebApp-инструменты</small></div>
+        <div className="work-group-title"><span>Товары и изображения</span><small>Карточки товаров и видеообзоры</small></div>
         <div className="work-tool-grid">
-          {telegramOnly.map((item) => item.action === 'marketplace'
-            ? <button type="button" className="work-tool-card" key={item.title} onClick={onOpenMarketplace}><span className="work-tool-icon">{item.icon}</span><strong>{item.title}</strong><span>{item.detail}</span><b>Открыть Marketplace →</b></button>
-            : <article className="work-tool-card work-tool-card--bot" key={item.title}><span className="work-tool-icon">{item.icon}</span><strong>{item.title}</strong><span>{item.detail}</span><button type="button" onClick={() => startBot(item.title.startsWith('🧽') ? 'work' : 'work')}>Открыть сценарий в боте ↗</button></article>)}
+          <button type="button" className="work-tool-card" onClick={onOpenMarketplace}>
+            <span className="work-tool-icon">🛍️</span><strong>Карточки товара и видеообзор</strong>
+            <span>Фото товара → инфографика или рекламное видео. Выберите площадку, добавьте материалы и проверьте результат.</span>
+            <b>Открыть Marketplace →</b>
+          </button>
         </div>
       </section>
 
-      <p className="work-tool-footnote">Текстовые сценарии сначала считают стоимость. Кредиты списываются только после отдельного запуска; результаты сохраняются в общей истории аккаунта.</p>
+      <section className="work-tool-group">
+        <div className="work-group-title"><span>Файлы, визуалы и производство</span><small>Сценарии, которые запускаются в Telegram</small></div>
+        <div className="work-tool-grid">
+          {telegramTools.map((item) => (
+            <article className="work-tool-card work-tool-card--bot" key={item.slug}>
+              <span className="work-tool-icon">{item.icon}</span><strong>{item.title}</strong><span>{item.detail}</span>
+              <button type="button" onClick={() => startBot(item.slug)}>Открыть этот сценарий в Telegram ↗</button>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <p className="work-tool-footnote">Выберите инструмент прямо здесь. Для готовых PDF/PPTX и некоторых мультимедиа откройте соответствующий сценарий в Telegram — ссылка ведёт сразу к нужному действию. Кредиты списываются только после отдельного подтверждения.</p>
     </section>
   );
 }

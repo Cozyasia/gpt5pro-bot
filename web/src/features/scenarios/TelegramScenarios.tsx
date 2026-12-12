@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { apiClient, TelegramScenario } from '../../api/client';
 
-type Props = { demo?: boolean };
+type Props = { demo?: boolean; mode?: string };
+
+const modePresets: Record<string, { category: string; query: string }> = {
+  video: { category: 'video', query: '' },
+  realty: { category: 'business', query: 'недвижимости' },
+  photo: { category: 'creative', query: 'Фото-мастерская' },
+  advert: { category: 'business', query: 'Реклама товара' },
+};
 
 const fallbackScenarios: TelegramScenario[] = [
   { id: 'telegram-chat-documents', name: 'Чат и документы', category: 'work', description: 'Разбор PDF, DOCX, таблиц, скриншотов, перевод и подготовка материалов.', steps: ['Отправьте задачу или файл', 'Выберите режим обработки', 'Получите ответ и сохраните его в истории'], model_ids: ['gpt-chat', 'speech-studio'], tags: ['PDF', 'DOCX', 'анализ'], icon: '💬', launch_url: 'https://t.me/neyronixbot', channel: 'telegram' },
@@ -32,11 +39,12 @@ function ScenarioCard({ scenario }: { scenario: TelegramScenario }) {
   </article>;
 }
 
-export function TelegramScenarios({ demo = false }: Props) {
+export function TelegramScenarios({ demo = false, mode }: Props) {
+  const preset = mode ? modePresets[mode] : undefined;
   const [scenarios, setScenarios] = useState<TelegramScenario[]>(fallbackScenarios);
   const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
-  const [category, setCategory] = useState('all');
-  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState(preset?.category || 'all');
+  const [query, setQuery] = useState(preset?.query || '');
 
   useEffect(() => {
     if (demo) return;

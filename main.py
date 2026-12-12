@@ -188,6 +188,8 @@ BOT_TOKEN = (os.environ.get("BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN",
 BOT_USERNAME     = os.environ.get("BOT_USERNAME", "").strip().lstrip("@")
 PUBLIC_URL       = os.environ.get("PUBLIC_URL", "").strip()
 WEBAPP_URL       = os.environ.get("WEBAPP_URL", "").strip()
+MINIAPP_URL      = os.environ.get("MINIAPP_URL", "").strip()
+TARIFF_URL_OVERRIDE = os.environ.get("TARIFF_URL", "").strip()
 
 # Provider inputs cannot use Telegram's bot-file URL: some video providers reject
 # it while fetching, and it would expose the bot credential in a third-party
@@ -878,7 +880,10 @@ def is_promo_daily5_user(user_id: int, username: str | None = None) -> bool:
 
 # ── Premium page URL ──
 def _make_tariff_url(src: str = "subscribe") -> str:
-    base = (WEBAPP_URL or f"{PUBLIC_URL.rstrip('/')}/premium.html").strip()
+    legacy_webapp_page = WEBAPP_URL
+    if urllib.parse.urlsplit(legacy_webapp_page).path.rstrip("/").endswith("/miniapp.html"):
+        legacy_webapp_page = ""
+    base = (TARIFF_URL_OVERRIDE or legacy_webapp_page or f"{PUBLIC_URL.rstrip('/')}/premium.html").strip()
     # Независимый cache-buster гарантирует загрузку актуального premium.html после деплоя,
     # даже если в Render WEBAPP_URL остался со старым параметром v=.
     sep = "&" if "?" in base else "?"
@@ -896,6 +901,9 @@ def _make_tariff_url(src: str = "subscribe") -> str:
     base = f"{base}{sep}checkout={urllib.parse.quote(checkout_url, safe='')}"
     return base
 TARIFF_URL = _make_tariff_url("subscribe")
+# Keep the Telegram mode launcher separate from the tariff/checkout URL.
+# WEBAPP_URL remains a compatibility fallback for existing deployments.
+BOT_MENU_URL = MINIAPP_URL or WEBAPP_URL or TARIFF_URL
 
 
 # ── Telegram profile / pre-start description ──
@@ -22267,10 +22275,10 @@ async def _post_init_bot_profile(app):
             await app.bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
                     text=BOT_MENU_TEXT,
-                    web_app=WebAppInfo(url=TARIFF_URL),
+                    web_app=WebAppInfo(url=BOT_MENU_URL),
                 )
             )
-            log.info("Telegram menu button updated: %s -> %s", BOT_MENU_TEXT, TARIFF_URL)
+            log.info("Telegram menu button updated: %s -> %s", BOT_MENU_TEXT, BOT_MENU_URL)
         except Exception as e:
             log.warning("Telegram menu button update skipped: %s", e)
 

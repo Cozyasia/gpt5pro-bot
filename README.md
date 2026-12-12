@@ -43,3 +43,7 @@ Recommended non-secret settings are listed in `PRODUCTION_ENV_V119.txt`. Default
 ## Architecture direction
 
 New critical behavior belongs in isolated modules. A later refactor can progressively move providers, billing and Telegram handlers out of `main.py`; v119 first removes the production risks while preserving the currently working user flows.
+
+## Website and Telegram Mini App
+
+The public website is served from `/`; Telegram opens the dedicated `miniapp.html` entry point. Deployment and bot-menu configuration are documented in [ops/NEYRONIX_WEBAPP_SPLIT.md](ops/NEYRONIX_WEBAPP_SPLIT.md).
