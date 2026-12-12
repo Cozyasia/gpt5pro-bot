@@ -1,5 +1,6 @@
 """Owner-only HeyGen relay. The provider key stays in the Telegram service."""
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -26,6 +27,7 @@ def key():
     return (os.getenv("HEYGEN_API_KEY") or os.getenv("HEYGEN_API_TOKEN") or "").strip()
 
 
+@contextmanager
 def db_connect(path):
     con=sqlite3.connect(path,timeout=10)
     con.row_factory=sqlite3.Row
@@ -33,7 +35,11 @@ def db_connect(path):
     con.execute("""CREATE TABLE IF NOT EXISTS web_avatar_jobs (
       job_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, digest TEXT NOT NULL,
       state TEXT NOT NULL, provider_id TEXT, updated_at INTEGER NOT NULL)""")
-    return con
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
 
 
 def claim(path,job,user,digest):
