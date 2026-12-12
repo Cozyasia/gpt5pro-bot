@@ -252,7 +252,7 @@ def _video_file(task_id, request, user_id, db):
         task=TaskService(db).get_task(task_id,user_id)
     except KeyError as exc:
         raise HTTPException(404,"Видео не найдено") from exc
-    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","talking_avatar"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(409,"Видео ещё не готово")
     result=task.result if isinstance(task.result,dict) else {}
     path=Path(str(result.get("video_path") or "")).resolve()
@@ -335,3 +335,14 @@ def provider_translation_input(task_id:str,filename:str,expires:int,signature:st
         raise HTTPException(404,"Файл не найден")
     return FileResponse(path,media_type="video/mp4" if filename.endswith(".mp4") else "audio/mpeg",
                         headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+
+@router.get("/avatar-status")
+def avatar_status(request: Request):
+    from app.providers.avatar import relay
+    provider=request.app.state.providers.get("talking_avatar")
+    try:
+        connected=bool(relay(request.app.state.config.bot_token,{"op":"health"}).get("ready"))
+    except Exception:
+        connected=False
+    return {"ready":bool(provider and provider.available and connected),"owner_pilot":True}
