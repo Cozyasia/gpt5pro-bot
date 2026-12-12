@@ -18,7 +18,7 @@ from app.providers.video_translation import validate_source
 from app.providers.avatar import resolve_avatar_input, check_eligible
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
-from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited
+from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited, has_owner_unlimited
 from app.services.model_catalog import default_model_for_kind, get_model_definition
 from app.workers.tasks import run_generation_task
 
@@ -40,6 +40,9 @@ class GenerationConfirm(GenerationRequest):
 def confirmed_price(db, user, request, provider_estimate):
     try:
         unlimited = has_unlimited(db, user.id, request.app.state.config.bot_token)
+        if provider_estimate.provider_name == 'neyronix-kling-owner-pilot':
+            if not unlimited or not has_owner_unlimited(db,user.id,request.app.state.config.bot_token):
+                raise HTTPException(403,'Закрытый тест Kling доступен только владельцу')
         if provider_estimate.provider_name == 'heygen-avatar-iv-relay':
             if not unlimited:
                 raise HTTPException(403, 'Закрытый тест аватаров доступен только владельцу')
@@ -298,7 +301,7 @@ def public_task_result(task: GenerationTask) -> object:
             "model": result.get("model"),
             "images": images,
         }
-    if task.kind in {"video", "video_continue", "video_dub", "video_translate_lipsync", "talking_avatar"} and task.state is TaskState.COMPLETED:
+    if task.kind in {"video", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync", "talking_avatar"} and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         if result.get("video_path"):
             return {
@@ -332,13 +335,13 @@ def estimate_generation(
             resolve_avatar_input(db,user.id,payload.payload)
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
-    elif payload.kind in {"work_analysis", "work_speech", "video_continue", "video_dub", "video_translate_lipsync"}:
+    elif payload.kind in {"work_analysis", "work_speech", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync"}:
         try:
             source = resolve_work_input(db, user.id, payload.kind, payload.payload)
             if payload.kind == 'video_continue':
                 source_meta(source['path'])
-            elif payload.kind in {'video_dub','video_translate_lipsync'}:
-                validate_source(source['path'], payload.kind == 'video_translate_lipsync')
+            elif payload.kind in {'video_dub','video_translate_lipsync','video_lipsync'}:
+                validate_source(source['path'], payload.kind != 'video_dub', require_audio=payload.kind != 'video_lipsync')
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     else:
@@ -383,13 +386,13 @@ def confirm_generation(
             resolve_avatar_input(db,user.id,payload.payload)
         except ValueError as exc:
             raise HTTPException(422,str(exc)) from exc
-    elif payload.kind in {"work_analysis", "work_speech", "video_continue", "video_dub", "video_translate_lipsync"}:
+    elif payload.kind in {"work_analysis", "work_speech", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync"}:
         try:
             source = resolve_work_input(db, user.id, payload.kind, payload.payload)
             if payload.kind == 'video_continue':
                 source_meta(source['path'])
-            elif payload.kind in {'video_dub','video_translate_lipsync'}:
-                validate_source(source['path'], payload.kind == 'video_translate_lipsync')
+            elif payload.kind in {'video_dub','video_translate_lipsync','video_lipsync'}:
+                validate_source(source['path'], payload.kind != 'video_dub', require_audio=payload.kind != 'video_lipsync')
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     else:
@@ -541,7 +544,7 @@ def get_task(
     )
     if (
         http_request.app.state.run_tasks
-        and task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "talking_avatar"}
+        and task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar"}
         and task.state is TaskState.RUNNING
         and has_provider_task
         and is_stale
@@ -570,7 +573,7 @@ def get_task_video(
         task = TaskService(db).get_task(task_id, user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Task not found") from exc
-    if task.kind not in {"video", "video_continue", "video_dub", "video_translate_lipsync", "talking_avatar"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync", "talking_avatar"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(status_code=409, detail="Video result is not ready")
     result = task.result if isinstance(task.result, dict) else {}
     raw_path = str(result.get("video_path") or "").strip()
@@ -603,8 +606,8 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if task.kind == "talking_avatar":
-        raise HTTPException(409,"Создайте новую задачу аватара с отдельным подтверждением")
+    if task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync"}:
+        raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
