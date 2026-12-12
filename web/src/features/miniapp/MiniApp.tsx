@@ -72,7 +72,7 @@ function readFeature(): Feature {
 
 export function MiniApp() {
   const [feature, setFeature] = useState<Feature>(readFeature);
-  const [videoTool,setVideoTool] = useState<'create'|'continue'>('create');
+  const [videoTool,setVideoTool] = useState<'create'|'continue'|'dub'|'lipsync'>('create');
   const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(() => readFeature() === 'work' ? readWorkWorkflow() : null);
   const [authenticated, setAuthenticated] = useState(hasSession());
   const [authReady, setAuthReady] = useState(false);
@@ -146,7 +146,7 @@ export function MiniApp() {
   }, []);
 
   const handleBack = useCallback(() => {
-    if (feature === 'video' && videoTool === 'continue') {setVideoTool('create'); return;}
+    if (feature === 'video' && videoTool !== 'create') {setVideoTool('create'); return;}
     if (feature === 'work' && selectedWorkflow) {
       selectWorkWorkflow(null);
       return;
@@ -205,7 +205,7 @@ export function MiniApp() {
 
         {feature !== 'home' && feature !== 'billing' && <section className="miniapp-mode-controls" aria-label="Навигация по направлению">
           <button type="button" className="miniapp-back-to-modes" onClick={handleBack}>
-            {feature === 'video' && videoTool === 'continue' ? '← AI-Видео' : feature === 'work' && selectedWorkflow ? '← Работа / Бизнес' : '← Все направления'}
+            {feature === 'video' && videoTool !== 'create' ? '← AI-Видео' : feature === 'work' && selectedWorkflow ? '← Работа / Бизнес' : '← Все направления'}
           </button>
         </section>}
 
@@ -233,7 +233,7 @@ export function MiniApp() {
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
         {feature === 'celebrity' && <SelfieWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
-        {feature === 'video' && <><div className="text-suggestions" aria-label="Видеосценарии"><button type="button" onClick={()=>setVideoTool('create')}>Создать видео {videoTool==='create'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('continue')}>Продолжить MP4 {videoTool==='continue'?'✓':''}</button></div>{videoTool==='create'?<ModelHub key="video-models" initialCategory="video" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />:<WorkToolWorkspace key="continuation" tool="continuation" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />}</>}
+        {feature === 'video' && <><div className="text-suggestions" aria-label="Видеосценарии"><button type="button" onClick={()=>setVideoTool('create')}>Создать видео {videoTool==='create'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('continue')}>Продолжить MP4 {videoTool==='continue'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('dub')}>Перевод и озвучка {videoTool==='dub'?'✓':''}</button><button type="button" onClick={()=>setVideoTool('lipsync')}>Перевод + Lip Sync {videoTool==='lipsync'?'✓':''}</button></div>{videoTool==='create'?<ModelHub key="video-models" initialCategory="video" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />:<WorkToolWorkspace key={videoTool} tool={videoTool==="continue"?"continuation":videoTool} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />}</>}
         {feature === 'photo' && <ModelHub key="image-models" initialCategory="image" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
         {feature === 'realty' && <>
           <WorkWorkspace key="realty-script" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow="property" onOpenMarketplace={() => navigate('marketplace')} />
