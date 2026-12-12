@@ -116,6 +116,7 @@ class TranslationProvider:
     def available(self):
         return bool(self.stt and self.text and self.tts and self.credits and
             (not self.lip_sync or (self.comet_key and self.secret and self.public_base.startswith("https://")
+            and os.getenv("WEB_TRANSLATION_MEDIA_HOSTS","").strip()
             and os.getenv("WEB_TRANSLATION_LIPSYNC_ENABLED","").lower() in {"1","true","yes","on"})))
 
     def capabilities(self):
@@ -125,6 +126,11 @@ class TranslationProvider:
         if not self.available:
             raise ValueError("Тариф или провайдер не настроен")
         return CostEstimate(self.credits,self.provider_name)
+
+    def media_allowed(self, url):
+        parsed=urlsplit(url)
+        hosts={v.strip().lower() for v in os.getenv("WEB_TRANSLATION_MEDIA_HOSTS","").split(",") if v.strip()}
+        return parsed.scheme=="https" and parsed.hostname in hosts and not parsed.username and not parsed.password and parsed.port in (None,443)
 
     def publish(self, task, filename):
         expires=int(time.time())+1800
@@ -138,7 +144,10 @@ class TranslationProvider:
                 raise CometVideoSubmissionUnknown()
             if r.status_code>=400:
                 raise ValueError(f"Kling отклонил запрос (HTTP {r.status_code})")
-            body=r.json()
+            try:
+                body=r.json()
+            except ValueError as exc:
+                raise CometVideoSubmissionUnknown() from exc
             if not isinstance(body,dict):
                 raise CometVideoSubmissionUnknown()
             if str(body.get("code",0)) not in {"0","200","None"}:
@@ -182,6 +191,10 @@ class TranslationProvider:
         progress=p.get("provider_progress") or {}
         provider_id=str(progress.get("provider_task_id") or "")
         audio=folder/"dub.mp3"
+        if output.is_file():
+            final=probe(output)
+            if final["audio"] and abs(final["seconds"]-duration)<=.35:
+                return ProviderResult({"video_path":str(output),"seconds":final["seconds"],"model":"kling-lipsync" if self.lip_sync else "video-dub"})
         visual=source
         if not provider_id:
             self._dub(source,folder,duration,p["operation"])
@@ -231,7 +244,7 @@ class TranslationProvider:
                         raise ValueError("Kling не смог синхронизировать видео")
                     if state in {"completed","succeeded","success","finished","ready","done","succeed"}:
                         url=result_url(status_payload)
-                        if not url or urlsplit(url).scheme!="https":
+                        if not url or not self.media_allowed(url):
                             raise CometVideoTaskPending(provider_id,"completed","Нет ссылки на готовый MP4")
                         visual=folder/"synced.mp4"
                         # Never forward the provider API key to the media host.
@@ -262,5 +275,8 @@ class TranslationProvider:
         finally:
             temporary.unlink(missing_ok=True)
         for name in ("source.mp4","dub.mp3","synced.mp4","original.mp3","raw.mp3"):
-            (folder/name).unlink(missing_ok=True)
+            try:
+                (folder/name).unlink(missing_ok=True)
+            except OSError:
+                pass
         return ProviderResult({"video_path":str(output),"seconds":final["seconds"],"model":"kling-lipsync" if self.lip_sync else "video-dub"})
