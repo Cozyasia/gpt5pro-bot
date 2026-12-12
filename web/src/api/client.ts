@@ -129,6 +129,8 @@ export type ApiClient = {
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
   downloadVideo: (taskId: string) => Promise<string>;
+  getVideoToolsStatus: () => Promise<{continuation: boolean; checks: Record<string, boolean>}>;
+  createVideoDownload: (taskId: string) => Promise<{url:string;file_name:string;expires_in:number}>;
   downloadMarketplaceImage: (taskId: string, imageIndex: number) => Promise<string>;
   downloadMarketplaceVideo: (taskId: string) => Promise<string>;
   createMarketplaceVideoDownload: (taskId: string) => Promise<{ url: string; file_name: string; expires_in: number }>;
@@ -216,6 +218,8 @@ export const apiClient: ApiClient = {
     if (!response.ok) throw new Error(`Не удалось загрузить результат: ${response.status}`);
     return URL.createObjectURL(await response.blob());
   },
+  getVideoToolsStatus: () => request(`${API_BASE}/api/v1/work/video-status`),
+  createVideoDownload: (taskId) => request(`${API_BASE}/api/v1/work/tasks/${encodeURIComponent(taskId)}/video/download-link`, {method:'POST'}),
   downloadVideo: async (taskId) => {
     const token = window.localStorage.getItem(TOKEN_KEY);
     const headers = new Headers();
