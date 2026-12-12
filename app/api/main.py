@@ -420,3 +420,4 @@ def _register_translation(providers, settings, secret):
     providers["talking_avatar"]=AvatarProvider(settings.bot_token,tts)
     providers["video_dub"]=TranslationProvider(*common)
     providers["video_translate_lipsync"]=TranslationProvider(*common,lip_sync=True)
+    providers["video_lipsync"]=TranslationProvider(*common,lip_sync=True,direct=True)
