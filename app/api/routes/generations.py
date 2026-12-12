@@ -65,6 +65,18 @@ def provider_is_available(provider) -> bool:
     return getattr(provider, "available", getattr(provider, "client", None) and getattr(provider.client, "available", True)) is not False
 
 
+def validate_video_request(payload: dict) -> None:
+    if set(payload) - {"model_id", "prompt", "asset_ids", "reference_asset_id", "seconds", "size"}:
+        raise HTTPException(422, "Недопустимые параметры видео")
+    if not isinstance(payload.get("prompt"), str) or not 1 <= len(payload["prompt"].strip()) <= 4000:
+        raise HTTPException(422, "Опишите видео (до 4000 символов)")
+    ids = payload.get("asset_ids", [])
+    if not isinstance(ids, list) or len(ids) > 1 or any(not isinstance(i, str) or len(i) > 64 for i in ids):
+        raise HTTPException(422, "Загрузите одно исходное изображение")
+    if payload.get("reference_asset_id") and payload["reference_asset_id"] not in ids:
+        raise HTTPException(422, "Исходное изображение не загружено")
+
+
 def validate_assets(db: Database, user: User, payload: dict) -> None:
     asset_ids = payload.get("asset_ids", [])
     if not isinstance(asset_ids, list):
@@ -288,6 +300,8 @@ def estimate_generation(
     user: User = Depends(get_current_user),
     db: Database = Depends(get_database),
 ):
+    if payload.kind == "video":
+        validate_video_request(payload.payload)
     if payload.kind == "marketplace":
         validate_marketplace_request(payload.payload)
     if payload.kind == "audio":
@@ -329,6 +343,8 @@ def confirm_generation(
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
+    if payload.kind == "video":
+        validate_video_request(payload.payload)
     if payload.kind == "marketplace":
         validate_marketplace_request(payload.payload)
     if payload.kind == "audio":
