@@ -135,6 +135,9 @@ export type ApiClient = {
   downloadMusicTrack: (taskId: string, trackIndex: number) => Promise<string>;
   createWorkDeckDownload: (taskId: string, format: 'pdf' | 'pptx') => Promise<{ url: string; file_name: string; expires_in: number }>;
   getWorkExportStatus: () => Promise<{ pdf: boolean; pptx: boolean }>;
+  getWorkToolsStatus: () => Promise<{ analysis: boolean; speech: boolean; formats: Record<string, boolean> }>;
+  downloadWorkSpeech: (taskId: string) => Promise<string>;
+  createWorkSpeechDownload: (taskId: string) => Promise<{url: string; file_name: string; expires_in: number}>;
   createMusicTrackDownload: (taskId: string, trackIndex: number) => Promise<{ url: string; file_name: string; expires_in: number }>;
   estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
   confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
@@ -248,6 +251,16 @@ export const apiClient: ApiClient = {
   },
   createWorkDeckDownload: (taskId, format) => request(`${API_BASE}/api/v1/work/tasks/${encodeURIComponent(taskId)}/export/${format}/download-link`, { method: 'POST' }),
   getWorkExportStatus: () => request(`${API_BASE}/api/v1/work/export-status`),
+  getWorkToolsStatus: () => request(`${API_BASE}/api/v1/work/tools-status`),
+  downloadWorkSpeech: async (taskId) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/work/tasks/${encodeURIComponent(taskId)}/speech`, { headers });
+    if (!response.ok) throw new Error('Аудиофайл недоступен');
+    return URL.createObjectURL(await response.blob());
+  },
+  createWorkSpeechDownload: (taskId) => request(`${API_BASE}/api/v1/work/tasks/${encodeURIComponent(taskId)}/speech/download-link`, {method: 'POST'}),
   createMusicTrackDownload: (taskId, trackIndex) => request(`${API_BASE}/api/v1/music/tasks/${taskId}/tracks/${trackIndex}/download-link`, { method: 'POST' }),
   loginWithTelegram: async (initData) => {
     const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram`, { method: 'POST', body: JSON.stringify({ init_data: initData }) });
