@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiClient, Task } from '../../api/client';
 
 type Props = {
-  tool: 'analysis' | 'voice' | 'continuation' | 'dub' | 'lipsync';
+  tool: 'analysis' | 'voice' | 'continuation' | 'dub' | 'lipsync' | 'direct_lipsync';
   isAuthenticated?: boolean;
   onRequireAuth?: () => void;
   initialTasks?: Task[];
@@ -28,8 +28,12 @@ const textOf = (task: Task | null) => {
 
 export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth, initialTasks = [], onRefresh, onBack}: Props) {
   const isTranslation = tool === 'dub' || tool === 'lipsync';
-  const isVideo = tool === 'continuation' || isTranslation;
-  const kind = tool === 'dub' ? 'video_dub' : tool === 'lipsync' ? 'video_translate_lipsync' : isVideo ? 'video_continue' : tool === 'analysis' ? 'work_analysis' : 'work_speech';
+  const directLip = tool === 'direct_lipsync';
+  const requiresConsent = tool === 'lipsync' || directLip;
+  const isVideo = tool === 'continuation' || isTranslation || directLip;
+  const [consent,setConsent]=useState(false);
+  const [pilot,setPilot]=useState(false);
+  const kind = directLip ? 'video_lipsync' : tool === 'dub' ? 'video_dub' : tool === 'lipsync' ? 'video_translate_lipsync' : isVideo ? 'video_continue' : tool === 'analysis' ? 'work_analysis' : 'work_speech';
   const [language,setLanguage] = useState('ru');
   const [operation, setOperation] = useState<'transcribe'|'synthesize'>('transcribe');
   const [prompt, setPrompt] = useState('');
@@ -49,11 +53,11 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
   const recordTimer = useRef<number | null>(null);
   const alive = useRef(true);
   const needsFile = isVideo || tool === 'analysis' || operation === 'transcribe';
-  const needsPrompt = tool === 'continuation' || tool === 'analysis' || (tool === 'voice' && operation === 'synthesize');
+  const needsPrompt = directLip || tool === 'continuation' || tool === 'analysis' || (tool === 'voice' && operation === 'synthesize');
 
   useEffect(() => {
     alive.current = true;
-    const status = isTranslation ? apiClient.getTranslationStatus().then(s=>tool==='dub'?s.dub:s.lipsync) : isVideo ? apiClient.getVideoToolsStatus().then(s => s.continuation) : apiClient.getWorkToolsStatus().then(s => tool === 'analysis' ? s.analysis : s.speech);
+    const status = isTranslation || directLip ? apiClient.getTranslationStatus().then(s=>{if(alive.current)setPilot(s.owner_pilot);return directLip?s.direct_lipsync:tool==='dub'?s.dub:s.lipsync;}) : isVideo ? apiClient.getVideoToolsStatus().then(s => s.continuation) : apiClient.getWorkToolsStatus().then(s => tool === 'analysis' ? s.analysis : s.speech);
     void status.then(value => {if(alive.current) setReady(value);}).catch(() => {if(alive.current) setReady(false);});
     return () => {
       alive.current = false;
@@ -161,13 +165,14 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
   const stopRecord = () => {if(recorder.current?.state === 'recording') recorder.current.stop();};
 
   const calculate = async () => {
-    if (busy || !ready || (needsFile && !file) || (needsPrompt && !prompt.trim())) return;
+    if (busy || !ready || (requiresConsent && !consent) || (needsFile && !file) || (needsPrompt && !prompt.trim())) return;
     if (!isAuthenticated) {onRequireAuth?.(); return;}
     setBusy(true); setError(''); setQuote(null); setNotice('');
     try {
       const payload: Record<string, unknown> = {prompt: needsPrompt ? prompt.trim() : '', work_workflow:isVideo ? kind : tool === 'analysis' ? 'analysis_file' : 'voice'};
       if(tool === 'voice') payload.operation=operation;
       if(isTranslation) payload.operation=language;
+      if(requiresConsent) payload.consent=consent;
       if(needsFile && file) {
         const projects=await apiClient.getProjects();
         const project=projects.find(p=>p.name==='Рабочие материалы') || await apiClient.createProject('Рабочие материалы');
@@ -206,12 +211,12 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
     finally {setBusy(false);}
   };
   const switchOperation = (next:'transcribe'|'synthesize') => {setOperation(next);setQuote(null);setFile(null);setPrompt('');setError('');setNotice('');};
-  const title=tool==='dub'?'Перевод и новая озвучка':tool==='lipsync'?'Перевод + Kling Lip Sync':isVideo?'Продолжить видео':tool==='analysis'?'Аналитика по файлу или скриншоту':'Диктовка и озвучивание';
+  const title=directLip?'Lip Sync по тексту':tool==='dub'?'Перевод и новая озвучка':tool==='lipsync'?'Перевод + Kling Lip Sync':isVideo?'Продолжить видео':tool==='analysis'?'Аналитика по файлу или скриншоту':'Диктовка и озвучивание';
   const answer=textOf(task);
 
   return <section className="text-workspace" aria-label={title}>
     <header className="text-workspace-heading"><div><div className="eyebrow">Рабочий сценарий NEYRONIX</div><h1>{title}</h1>
-      <p>{tool==='dub'?'Выберите язык и загрузите видео с речью. Новая синтетическая озвучка заменит исходный звук; движение губ останется прежним.':tool==='lipsync'?'Перевод короткого видео с новой озвучкой и синхронизацией губ одного говорящего человека. Запуск доступен только при настроенном тарифе Kling.':isVideo?'Добавьте исходный MP4 и опишите следующее действие. Seedance создаст 8 секунд от последнего кадра, затем сервис соберёт один ролик.':tool==='analysis'?'Загрузите документ, таблицу или фотографию и задайте вопрос. Ответ появится прямо здесь.':'Запишите или загрузите голосовое сообщение, либо превратите текст в MP3.'}</p></div></header>
+      <p>{tool==='dub'?'Выберите язык и загрузите видео с речью. Новая синтетическая озвучка заменит исходный звук; движение губ останется прежним.':directLip?'Загрузите короткое видео с одним человеком и напишите его новую реплику. Kling синхронизирует губы с синтетическим голосом.':tool==='lipsync'?'Перевод короткого видео с новой озвучкой и синхронизацией губ одного говорящего человека.':isVideo?'Добавьте исходный MP4 и опишите следующее действие. Seedance создаст 8 секунд от последнего кадра, затем сервис соберёт один ролик.':tool==='analysis'?'Загрузите документ, таблицу или фотографию и задайте вопрос. Ответ появится прямо здесь.':'Запишите или загрузите голосовое сообщение, либо превратите текст в MP3.'}</p></div></header>
     <section className="text-workspace-form">
       {onBack && <button className="work-back-button" type="button" onClick={onBack}>← Все инструменты «Работа»</button>}
       {ready===null && <p role="status">Проверяем доступность сервиса…</p>}
@@ -220,7 +225,7 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
         <button type="button" disabled={busy||recording||recordPending} onClick={()=>switchOperation('transcribe')}>Распознать речь {operation==='transcribe'?'✓':''}</button>
         <button type="button" disabled={busy||recording||recordPending} onClick={()=>switchOperation('synthesize')}>Озвучить текст {operation==='synthesize'?'✓':''}</button>
       </div>}
-      {needsFile && <label className="text-prompt"><span>{tool==='lipsync'?'Исходный MP4 · 2–10 секунд, до 25 МБ':isVideo?'Исходный MP4 · 2–60 секунд, до 25 МБ':tool==='analysis'?'Файл PDF, DOCX, XLSX, CSV, TXT или изображение':'Аудио до 2 минут (MP3, M4A, WAV, OGG, WebM)'}</span>
+      {needsFile && <label className="text-prompt"><span>{requiresConsent?'Исходный MP4 · 2–10 секунд, до 25 МБ':isVideo?'Исходный MP4 · 2–60 секунд, до 25 МБ':tool==='analysis'?'Файл PDF, DOCX, XLSX, CSV, TXT или изображение':'Аудио до 2 минут (MP3, M4A, WAV, OGG, WebM)'}</span>
         <input type="file" accept={isVideo?'.mp4':tool==='analysis'?'.pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg,.webp':'.mp3,.m4a,.mp4,.wav,.ogg,.oga,.webm,.aac'} disabled={busy||recording||recordPending} onChange={e=>{selectFile(e.target.files?.[0]||null);e.target.value='';}} />
       </label>}
       {tool==='voice' && operation==='transcribe' && <div className="text-quote-actions">
@@ -230,8 +235,9 @@ export function WorkToolWorkspace({tool, isAuthenticated = false, onRequireAuth,
       {needsFile&&file&&<p>{file.name} · {(file.size/1024).toFixed(0)} КБ <button type="button" disabled={busy||recording} onClick={()=>selectFile(null)}>Удалить</button></p>}
       {tool==='analysis'&&<small>Один файл до 10 МБ. PDF — до 60 страниц с текстом; скан без текста загрузите как фото. Excel — сохранённые значения, без исполнения формул.</small>}
       {isTranslation && <label className="text-prompt"><span>Язык перевода</span><select value={language} disabled={busy} onChange={e=>{setLanguage(e.target.value);setQuote(null);setError('');}}><option value="ru">Русский</option><option value="en">Английский</option><option value="th">Тайский</option><option value="es">Испанский</option></select></label>}
-      {needsPrompt&&<label className="text-prompt"><span>{isVideo?'Что происходит в следующем фрагменте?':tool==='analysis'?'Что нужно проанализировать?':'Текст для озвучивания'}</span><textarea rows={6} maxLength={4000} value={prompt} disabled={busy} onChange={e=>{setPrompt(e.target.value);setQuote(null);setError('');}} placeholder={isVideo?'Например: камера плавно отъезжает, персонаж продолжает движение':tool==='analysis'?'Например: найди риски, выдели цифры и укажи страницы источника':'Введите текст на русском или другом языке'}/></label>}
-      <button type="button" className="button primary text-calculate" disabled={busy||ready!==true||recording||recordPending||(needsFile&&!file)||(needsPrompt&&!prompt.trim())} onClick={()=>void calculate()}>Рассчитать стоимость</button>
+      {requiresConsent&&<><label><input type="checkbox" checked={consent} disabled={busy} onChange={e=>{setConsent(e.target.checked);setQuote(null);}}/> Подтверждаю право изменять видео и голос.</label>{pilot&&<small>Закрытый тест для подтверждённого владельца. 0 кредитов NEYRONIX; возможен расход лимита провайдера.</small>}</>}
+      {needsPrompt&&<label className="text-prompt"><span>{directLip?'Текст новой реплики (до 250 символов)':isVideo?'Что происходит в следующем фрагменте?':tool==='analysis'?'Что нужно проанализировать?':'Текст для озвучивания'}</span><textarea rows={6} maxLength={directLip?250:4000} value={prompt} disabled={busy} onChange={e=>{setPrompt(e.target.value);setQuote(null);setError('');}} placeholder={directLip?'Напишите точную реплику персонажа':isVideo?'Например: камера плавно отъезжает, персонаж продолжает движение':tool==='analysis'?'Например: найди риски, выдели цифры и укажи страницы источника':'Введите текст на русском или другом языке'}/></label>}
+      <button type="button" className="button primary text-calculate" disabled={busy||ready!==true||recording||recordPending||(requiresConsent&&!consent)||(needsFile&&!file)||(needsPrompt&&!prompt.trim())} onClick={()=>void calculate()}>Рассчитать стоимость</button>
       {quote&&<div className="text-quote"><strong>{quote.credits} кр.</strong><p>Запуск только после отдельного подтверждения.</p><button type="button" className="button primary" disabled={busy} onClick={()=>void run()}>Подтвердить и запустить</button></div>}
       {error&&<p className="alert" role="alert">{error}</p>}{notice&&<p className="medical-notice" role="status">{notice}</p>}
     </section>
