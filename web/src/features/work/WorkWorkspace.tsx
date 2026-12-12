@@ -2,6 +2,7 @@ import { ComponentProps, useState } from 'react';
 import { Task } from '../../api/client';
 import { TextWorkspace } from '../text/TextWorkspace';
 import { ModelHub } from '../models/ModelHub';
+import { WorkToolWorkspace } from './WorkToolWorkspace';
 import './WorkWorkspace.css';
 
 type Workflow = NonNullable<ComponentProps<typeof TextWorkspace>['workWorkflow']>;
@@ -114,21 +115,24 @@ const textTools = [
 ];
 
 const telegramTools = [
-  { icon: '📊', title: 'Аналитика по файлу или скриншоту', detail: 'Загрузите документ, таблицу или изображение и получите разбор в Telegram.', slug: 'work_report' },
+  { icon: '📊', title: 'Аналитика по файлу или скриншоту', detail: 'Загрузите PDF, Word, Excel, CSV или фото и получите анализ здесь.', slug: 'work_report' },
   { icon: '📑', title: 'Презентация PDF + PPTX', detail: 'Мастер собирает слайды, добавляет материалы и экспортирует готовый файл.', slug: 'work_presentation' },
   { icon: '📕', title: 'Каталог PDF + PPTX', detail: 'Соберите каталог из позиций и фотографий с готовым экспортом.', slug: 'work_catalog' },
   { icon: '🎨', title: 'Создать изображение логотипа', detail: 'Подготовьте бриф и запустите генерацию фирменного визуала.', slug: 'work_logo' },
   { icon: '🧽', title: 'Убрать водяной знак или объект', detail: 'Загрузите фото и укажите, что удалить или восстановить.', slug: 'work_retouch' },
-  { icon: '🗣', title: 'Диктовка и озвучка ответов', detail: 'Отправьте голосовое для распознавания; команда /voice_on включает озвучивание ответов.', slug: 'work_voice' },
+  { icon: '🗣', title: 'Диктовка и озвучка ответов', detail: 'Запишите голос, распознайте речь или озвучьте текст с получением MP3.', slug: 'work_voice' },
 ];
 
 export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace, initialWorkflow, onWorkflowSelect, embeddedMedia = false, mediaTasks = [] }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(() => initialWorkflow && (workflows[initialWorkflow] || (embeddedMedia && initialWorkflow === 'retouch')) ? initialWorkflow : null);
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialWorkflow && (workflows[initialWorkflow] || ['analysis_file','voice'].includes(initialWorkflow) || (embeddedMedia && initialWorkflow === 'retouch')) ? initialWorkflow : null);
   const selected = selectedId ? workflows[selectedId] : undefined;
   const selectWorkflow = (workflow: string | null) => {
     setSelectedId(workflow);
     onWorkflowSelect?.(workflow);
   };
+  if (selectedId === 'analysis_file' || selectedId === 'voice') {
+    return <WorkToolWorkspace key={selectedId} tool={selectedId === 'analysis_file' ? 'analysis' : 'voice'} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks.length ? mediaTasks : initialTasks} onRefresh={onRefresh} onBack={() => selectWorkflow(null)} />;
+  }
   if (embeddedMedia && selectedId === 'retouch') {
     return <section className="work-workspace" aria-label="Ретушь изображений">
       <button type="button" className="button ghost" onClick={() => selectWorkflow(null)}>← Работа / Бизнес</button>
@@ -187,11 +191,12 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
       </section>
 
       <section className="work-tool-group">
-        <div className="work-group-title"><span>Файлы, визуалы и производство</span><small>{embeddedMedia ? "Рабочие формы и дополнительные сценарии Telegram" : "Сценарии, которые запускаются в Telegram"}</small></div>
+        <div className="work-group-title"><span>Файлы, визуалы и производство</span><small>{embeddedMedia ? "Рабочие формы и дополнительные сценарии Telegram" : "Рабочие формы и дополнительные сценарии Telegram"}</small></div>
         <div className="work-tool-grid">
           {telegramTools.map((item) => (
             <article className="work-tool-card work-tool-card--bot" key={item.slug}>
               <span className="work-tool-icon">{item.icon}</span><strong>{item.title}</strong><span>{item.detail}</span>
+              {(item.slug === 'work_report' || item.slug === 'work_voice') && <button type="button" onClick={() => selectWorkflow(item.slug === 'work_report' ? 'analysis_file' : 'voice')}>Работать здесь →</button>}
               {(item.slug === "work_presentation" || item.slug === "work_catalog") && <button type="button" onClick={() => selectWorkflow(item.slug === "work_presentation" ? "presentation" : "catalog")}>Работать здесь →</button>}{embeddedMedia && (item.slug === 'work_logo' || item.slug === 'work_retouch') && <button type="button" onClick={() => selectWorkflow(item.slug === 'work_logo' ? 'logo' : 'retouch')}>Работать здесь →</button>}
               <button type="button" onClick={() => startBot(item.slug)}>Открыть этот сценарий в Telegram ↗</button>
             </article>
@@ -199,7 +204,7 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
         </div>
       </section>
 
-      <p className="work-tool-footnote">{embeddedMedia ? "Логотипы, ретушь, презентации и каталоги PDF/PPTX доступны здесь; обработка документов и голосовые сценарии пока доступны в Telegram. " : "Презентации и каталоги PDF/PPTX доступны здесь. Для некоторых мультимедиа и обработки документов можно открыть сценарий в Telegram. "}Кредиты списываются только после отдельного подтверждения.</p>
+      <p className="work-tool-footnote">{embeddedMedia ? "Логотипы, ретушь, презентации, каталоги, анализ файлов и голосовые инструменты доступны здесь. Telegram — дополнительный вариант. " : "Презентации, каталоги, анализ файлов и голосовые инструменты доступны здесь. Telegram — дополнительный вариант. "}Кредиты списываются только после отдельного подтверждения.</p>
     </section>
   );
 }
