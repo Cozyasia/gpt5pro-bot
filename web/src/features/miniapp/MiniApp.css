@@ -14,16 +14,16 @@ html:has(.miniapp-root){background:#edf4fb}body:has(.miniapp-root){min-width:320
 .miniapp-mode-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:0}
 .miniapp-mode-card{display:block;min-height:0;padding:0;overflow:hidden;border:1px solid #a9d2f3;border-radius:22px;background:linear-gradient(155deg,#fff,#eaf5ff);box-shadow:0 9px 24px #2a73b226;text-align:left;transition:transform .16s ease,box-shadow .16s ease}
 .miniapp-mode-card:active{transform:scale(.985)}
-.miniapp-mode-card>.miniapp-mode-art{position:relative;display:block;width:100%;height:auto;aspect-ratio:320/390;padding:0;border:0;border-radius:0;background-color:#cce9ff;background-repeat:no-repeat;background-size:400% 300%;box-shadow:none}
-.miniapp-mode-art i{position:absolute;top:10px;left:10px;display:grid;place-items:center;width:34px;height:34px;border:1px solid #fff;border-radius:50%;background:#ffffffed;color:#2670bb;font-size:18px;font-style:normal;box-shadow:0 4px 12px #245e8e20}
+.miniapp-mode-card>.miniapp-mode-art{position:relative;display:block;width:100%;height:auto;aspect-ratio:320/390;overflow:hidden;padding:0;border:0;border-radius:0;background-color:#cce9ff;box-shadow:none}.miniapp-sprite-image{position:absolute;z-index:0;display:block;width:400%;height:300%;max-width:none;max-height:none;object-fit:fill;pointer-events:none}
+.miniapp-mode-art i{position:absolute;z-index:1;top:10px;left:10px;display:grid;place-items:center;width:34px;height:34px;border:1px solid #fff;border-radius:50%;background:#ffffffed;color:#2670bb;font-size:18px;font-style:normal;box-shadow:0 4px 12px #245e8e20}
 .miniapp-mode-card-copy{display:grid;gap:6px;padding:12px 13px 13px}
 .miniapp-mode-card-copy strong{color:#193d6c;font-size:15px;line-height:1.24}
 .miniapp-mode-card-copy small{color:#5d789d;font-size:11px;line-height:1.4}
 .miniapp-mode-card-copy b{display:flex;align-items:center;justify-content:space-between;margin-top:2px;color:#1768bc;font-size:11px;font-weight:850;letter-spacing:.015em;text-transform:lowercase}
 .miniapp-mode-card-copy em{display:grid;place-items:center;width:27px;height:27px;border-radius:50%;background:#dff0ff;color:#1768bc;font-size:17px;font-style:normal}
 .miniapp-robot-detail{overflow:hidden;margin:2px 0 15px;padding:13px 16px 16px;border:1px solid #b5d8f2;border-radius:25px;background:linear-gradient(155deg,#fff,#eaf6ff);box-shadow:0 10px 28px #2b659015}
-.miniapp-robot-detail-art{position:relative;display:block;width:min(100%,360px);height:auto;aspect-ratio:320/390;margin:0 auto 13px;border:1px solid #b7daf7;border-radius:22px;background-color:#cce9ff;background-repeat:no-repeat;background-size:400% 300%;box-shadow:inset 0 1px #fff}
-.miniapp-robot-detail-art span{position:absolute;right:11px;bottom:11px;padding:8px 12px;border:1px solid #fff;border-radius:24px;background:#ffffffec;color:#2464a7;font-size:12px;font-weight:850;box-shadow:0 4px 14px #245e8e20}
+.miniapp-robot-detail-art{position:relative;display:block;width:min(100%,360px);height:auto;aspect-ratio:320/390;overflow:hidden;margin:0 auto 13px;border:1px solid #b7daf7;border-radius:22px;background-color:#cce9ff;box-shadow:inset 0 1px #fff}
+.miniapp-robot-detail-art span{position:absolute;z-index:1;right:11px;bottom:11px;padding:8px 12px;border:1px solid #fff;border-radius:24px;background:#ffffffec;color:#2464a7;font-size:12px;font-weight:850;box-shadow:0 4px 14px #245e8e20}
 .miniapp-robot-detail h1{margin:5px 0;color:#163d6d;font-size:clamp(25px,6vw,34px);line-height:1.12;letter-spacing:-.03em}
 .miniapp-robot-subtitle{margin:0;color:#5a7691;font-size:13px;line-height:1.45}
 .miniapp-robot-greeting{margin:13px 0 0;padding-top:12px;border-top:1px solid #d5e6f4;color:#2c4c73;font-size:14px;line-height:1.55}

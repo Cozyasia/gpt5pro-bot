@@ -48,6 +48,10 @@ const robotPositions: Record<string, string> = {
   realty: '0% 50%', photo: '33.333333% 50%', music: '66.666667% 50%', study: '100% 50%',
   work: '33.333333% 100%', assistant: '66.666667% 100%', advert: '100% 100%',
 };
+const robotSpriteOffset = (art: string) => {
+  const [x = 0, y = 0] = (robotPositions[art] || '0% 0%').split(' ').map((value) => Number.parseFloat(value) || 0);
+  return { left: `${-x * 3}%`, top: `${-y * 2}%` };
+};
 const workflowBotSlug: Record<string, string> = {
   document: 'work_doc', analytics: 'work_report', plan: 'work_plan', checklist: 'work_checklist', brief: 'work_idea',
   presentation: 'work_presentation', catalog: 'work_catalog', ugc: 'advert', service: 'advert', property: 'realty', logo: 'work_logo', retouch: 'work_retouch',
@@ -206,14 +210,14 @@ export function MiniApp() {
           <section className="miniapp-welcome"><span className="miniapp-eyebrow">✦ ТВОЯ НЕЙРОСТУДИЯ</span><h1>Идеи становятся реальностью</h1><p>Выбери направление и работай прямо здесь. Запустить сценарий в Telegram или открыть его на сайте можно в любой момент.</p></section>
           <h2 className="miniapp-section-title">Выбери направление</h2>
           <div className="miniapp-mode-grid">{modeCards.map((card) => <button key={card.id} type="button" className="miniapp-mode-card" onClick={() => navigate(card.id)}>
-            <span className="miniapp-mode-art" style={{ backgroundImage: `url("${robotSpriteUrl}")`, backgroundPosition: robotPositions[card.art] }} aria-hidden="true"><i>{card.icon}</i></span>
+            <span className="miniapp-mode-art" aria-hidden="true"><img className="miniapp-sprite-image" src={robotSpriteUrl} alt="" referrerPolicy="no-referrer" style={robotSpriteOffset(card.art)} /><i>{card.icon}</i></span>
             <span className="miniapp-mode-card-copy"><strong>{card.title}</strong><small>{card.description}</small><b>● доступно <em>↗</em></b></span>
           </button>)}</div>
           <section className="miniapp-account-card"><div><span className="miniapp-eyebrow">МОЁ ПРОСТРАНСТВО</span><h2>{authenticated ? `${credits ?? '—'} кредитов` : 'Баланс и история'}</h2><p>{authenticated ? `${tasks.length} последних задач · общий аккаунт WebApp и сайта` : 'Войдите через Telegram WebApp, чтобы увидеть баланс и результаты.'}</p></div><button type="button" onClick={() => navigate('billing')}>Личный кабинет →</button></section>
         </>}
 
         {activeMode && <section className="miniapp-robot-detail" aria-label={activeMode.title}>
-          <div className="miniapp-robot-detail-art" style={{ backgroundImage: `url("${robotSpriteUrl}")`, backgroundPosition: robotPositions[activeMode.art] }} aria-hidden="true"><span>{activeMode.icon} {activeMode.role}</span></div>
+          <div className="miniapp-robot-detail-art" aria-hidden="true"><img className="miniapp-sprite-image" src={robotSpriteUrl} alt="" referrerPolicy="no-referrer" style={robotSpriteOffset(activeMode.art)} /><span>{activeMode.icon} {activeMode.role}</span></div>
           <h1>{activeMode.title}</h1>
           <p className="miniapp-robot-subtitle">{activeMode.description}</p>
           <p className="miniapp-robot-greeting">Нейро-Ботик — {activeMode.role}: «{activeMode.greeting}»</p>
