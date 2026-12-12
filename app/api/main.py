@@ -36,6 +36,7 @@ from app.providers.marketplace import MarketplaceProvider
 from app.providers.suno import suno_provider_from_env
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
+from app.providers.work_tools import WorkAnalysisProvider, WorkSpeechProvider
 from app.services.comet_catalog import CometCatalog
 
 
@@ -372,6 +373,8 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             "text": TextProvider(_UnavailableTextClient()),
             "image": ImageProvider(_UnavailableImageClient()),
             "medical_image": VisionProvider(_UnavailableVisionClient()),
+            "work_analysis": WorkAnalysisProvider(None, settings.openai_model, settings.openai_vision_model),
+            "work_speech": WorkSpeechProvider(None),
             "selfie": selfie_provider,
             "comet_text": comet_text_provider,
             "comet_image": comet_image_provider,
@@ -387,6 +390,8 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "text": TextProvider(OpenAITextClient(client, settings.openai_model), provider_name="openai-text"),
         "image": ImageProvider(OpenAIImageClient(client, settings.openai_image_model), provider_name="openai-images"),
         "medical_image": VisionProvider(OpenAIVisionClient(client, settings.openai_vision_model)),
+        "work_analysis": WorkAnalysisProvider(client, settings.openai_model, settings.openai_vision_model),
+        "work_speech": WorkSpeechProvider(client),
         "selfie": selfie_provider,
         "comet_text": comet_text_provider,
         "comet_image": comet_image_provider,
