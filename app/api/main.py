@@ -21,7 +21,7 @@ from app.services.telegram_oidc import (
     exchange_telegram_oidc_code,
     verify_telegram_oidc_id_token,
 )
-from app.api.routes import billing, catalog, chat, generations, marketplace, medical, music, projects, scenarios, selfie
+from app.api.routes import billing, catalog, chat, generations, marketplace, medical, music, projects, scenarios, selfie, work
 from app.providers.images import ImageProvider
 from app.providers.comet import (
     CometImageProvider,
@@ -311,6 +311,7 @@ def create_app(
     app.include_router(marketplace.router)
     app.include_router(music.router)
     app.include_router(billing.router)
+    app.include_router(work.router)
 
     return app
 
