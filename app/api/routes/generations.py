@@ -13,6 +13,7 @@ from app.providers.base import ProviderRequest
 from app.providers.text import system_prompt_for_mode
 from app.services.tasks import TaskService, provider_task_recovery_stale_seconds
 from app.services.work_inputs import resolve_work_input
+from app.providers.video_continue import source_meta
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.model_catalog import default_model_for_kind, get_model_definition
@@ -266,7 +267,7 @@ def public_task_result(task: GenerationTask) -> object:
             "model": result.get("model"),
             "images": images,
         }
-    if task.kind == "video" and task.state is TaskState.COMPLETED:
+    if task.kind in {"video", "video_continue"} and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         if result.get("video_path"):
             return {
@@ -293,9 +294,11 @@ def estimate_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
-    if payload.kind in {"work_analysis", "work_speech"}:
+    if payload.kind in {"work_analysis", "work_speech", "video_continue"}:
         try:
-            resolve_work_input(db, user.id, payload.kind, payload.payload)
+            source = resolve_work_input(db, user.id, payload.kind, payload.payload)
+            if payload.kind == 'video_continue':
+                source_meta(source['path'])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     else:
@@ -332,9 +335,11 @@ def confirm_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
-    if payload.kind in {"work_analysis", "work_speech"}:
+    if payload.kind in {"work_analysis", "work_speech", "video_continue"}:
         try:
-            resolve_work_input(db, user.id, payload.kind, payload.payload)
+            source = resolve_work_input(db, user.id, payload.kind, payload.payload)
+            if payload.kind == 'video_continue':
+                source_meta(source['path'])
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
     else:
@@ -483,7 +488,7 @@ def get_task(
     )
     if (
         http_request.app.state.run_tasks
-        and task.kind in {"marketplace", "audio"}
+        and task.kind in {"marketplace", "audio", "video_continue", "video"}
         and task.state is TaskState.RUNNING
         and has_provider_task
         and is_stale
@@ -512,7 +517,7 @@ def get_task_video(
         task = TaskService(db).get_task(task_id, user.id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Task not found") from exc
-    if task.kind != "video" or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video", "video_continue"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(status_code=409, detail="Video result is not ready")
     result = task.result if isinstance(task.result, dict) else {}
     raw_path = str(result.get("video_path") or "").strip()
