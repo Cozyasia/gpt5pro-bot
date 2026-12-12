@@ -221,6 +221,7 @@ export function Dashboard() {
   const sectionModels = searchParams.get('section') === 'models'
     || (!isAuthenticated && !sectionScenarios && !sectionBilling && !featureMedicine && !featureSelfie && !featureMarketplace && !featureMusic && !featureTextMode);
   const [credits, setCredits] = useState<number | null>(null);
+  const [unlimited,setUnlimited]=useState<boolean|null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -246,6 +247,7 @@ export function Dashboard() {
       apiClient.getBalance(), apiClient.getProjects(), apiClient.getTasks(),
     ]);
     setCredits(balance.credits);
+    setUnlimited(balance.unlimited ?? null);
     setProjects(loadedProjects);
     setTasks(loadedTasks);
   }, []);
@@ -596,7 +598,7 @@ export function Dashboard() {
           <ReturnToModes />
           <div className="dashboard-heading"><div><div className="eyebrow">Рабочее пространство</div><h1>Добро пожаловать в NEYRONIX</h1></div><a className="button primary" href="/app?section=models">+ Новая задача</a></div>
           {error && <div className="alert" role="alert">{error}</div>}
-          <div className="stats-row"><div className="stat-card"><span>Баланс</span><strong>{credits === null ? '—' : `${credits} кредитов`}</strong><small>Доступно сейчас · <a href="/app?section=billing">Личный кабинет</a></small></div><div className="stat-card"><span>Проекты</span><strong>{projects.length}</strong><small>Рабочих пространств</small></div><div className="stat-card accent"><span>История</span><strong>{tasks.length}</strong><small>Последних задач</small></div></div>
+          <div className="stats-row"><div className="stat-card"><span>Баланс</span><strong>{unlimited===true?'Безлимит':credits === null ? '—' : `${credits} кредитов`}</strong><small>Доступно сейчас · <a href="/app?section=billing">Личный кабинет</a></small></div><div className="stat-card"><span>Проекты</span><strong>{projects.length}</strong><small>Рабочих пространств</small></div><div className="stat-card accent"><span>История</span><strong>{tasks.length}</strong><small>Последних задач</small></div></div>
           <section className="workspace-card" id="chat"><div><div className="eyebrow">Выбор AI-модели</div><h2>Что создаём сегодня?</h2><p>Выберите нейросеть в каталоге, изучите её возможности и получите результат в истории задач.</p></div><a className="button primary" href="/app?section=models">Выбрать нейросеть</a></section>
           
           <section id="projects" className="projects-section"><div className="section-title"><h2>Последние проекты</h2></div>{projects.length === 0 ? <div className="empty-card">Проектов пока нет. Результаты генераций сохраняются в истории задач ниже.</div> : <div className="project-list">{projects.map(project => <a className="project-card" key={project.id} href={`#project-${project.id}`}><span className="project-icon">✦</span><span><strong>{project.name}</strong><small>Открыть проект</small></span><span>→</span></a>)}</div>}</section>
