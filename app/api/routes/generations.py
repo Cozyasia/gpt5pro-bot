@@ -432,6 +432,7 @@ def public_task_history(task: GenerationTask) -> dict:
         "error": task.error,
         "prompt": prompt if isinstance(prompt, str) else None,
         "model_id": model_id if isinstance(model_id, str) else None,
+        "work_workflow": payload.get("work_workflow") if isinstance(payload.get("work_workflow"), str) else None,
         "created_at": task.created_at.isoformat() if task.created_at else None,
     }
 
