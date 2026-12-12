@@ -130,6 +130,7 @@ export type ApiClient = {
   downloadSelfieImage: (taskId: string) => Promise<string>;
   downloadVideo: (taskId: string) => Promise<string>;
   getVideoToolsStatus: () => Promise<{continuation: boolean; checks: Record<string, boolean>}>;
+  getMusicClipStatus: () => Promise<{ready:boolean;owner_pilot:boolean;checks:Record<string,boolean>;seconds:number}>;
   getCharacterStatus: () => Promise<{anchor:boolean;video:boolean;owner_pilot:boolean;checks:Record<string,boolean>;relay_connected:boolean}>;
   downloadCharacterAnchor: (taskId:string) => Promise<string>;
   getAvatarStatus: () => Promise<{ready:boolean;owner_pilot:boolean}>;
@@ -223,6 +224,7 @@ export const apiClient: ApiClient = {
     return URL.createObjectURL(await response.blob());
   },
   getVideoToolsStatus: () => request(`${API_BASE}/api/v1/work/video-status`),
+  getMusicClipStatus: () => request(`${API_BASE}/api/v1/work/music-clip-status`),
   getCharacterStatus: () => request(`${API_BASE}/api/v1/work/character-status`),
   downloadCharacterAnchor: async (taskId) => {
     const token=window.localStorage.getItem(TOKEN_KEY);
