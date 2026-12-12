@@ -91,7 +91,7 @@ def _settle_success(db: Database, task_id: str, output: object, provider_name: s
         task.error = None
         reservation = session.scalar(select(CreditReservation).where(CreditReservation.task_id == task_id))
         if reservation is not None and reservation.state is ReservationState.RESERVED:
-            session.add(CreditLedgerEntry(user_id=reservation.user_id, task_id=task_id, kind="generation", amount=-reservation.credits, reference_key=f"capture:{reservation.id}"))
+            session.add(CreditLedgerEntry(user_id=reservation.user_id, task_id=task_id, kind="generation_unlimited" if reservation.credits == 0 else "generation", amount=-reservation.credits, reference_key=f"capture:{reservation.id}"))
             reservation.state = ReservationState.CAPTURED
 
 
