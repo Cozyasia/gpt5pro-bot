@@ -18,6 +18,7 @@ RUN patch --batch --forward -p1 < /app/ops/main_veo_start_guard.patch || true
 RUN patch --batch --forward -p1 < /app/ops/main_veo_recovery.patch || true
 RUN patch --batch --forward -p1 < /app/ops/main_start_welcome.patch || true
 RUN patch --batch --forward -p1 < /app/ops/main_neyronix.patch || true
+RUN patch --batch --forward -p1 < /app/ops/main_neyronix_menu_url.patch
 RUN patch --batch --forward -p1 < /app/ops/main_neyronix_welcome_card.patch || true
 RUN python /app/ops/apply_neyronix_welcome_flow.py
 RUN patch --batch --forward -p1 < /app/ops/main_cryptobot_secret.patch || true
