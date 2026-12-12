@@ -41,13 +41,78 @@ def get_balance(request: Request, user: User = Depends(get_current_user), db: Da
     return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"telegram_entitlements":bridge_enabled()}
 
 
+from functools import lru_cache
+
+
+@lru_cache(maxsize=1)
+def _unlimited_smoke():
+    from app.models import User, TaskState
+    from app.services.tasks import TaskService
+    from app.workers.tasks import _settle_success, _settle_failure
+    from app.services.estimates import issue_estimate_token, verify_estimate_token
+    db=Database("sqlite:///:memory:")
+    try:
+        db.create_all()
+        with db.session() as session:
+            user=User()
+            session.add(user)
+            session.flush()
+            uid=user.id
+        credit=CreditService(db)
+        credit.add_credits(uid,100,"test:balance")
+        service=TaskService(db)
+        def new_task(key):
+            task=service.create_task(uid,"text",{},key)
+            service.transition(task.id,TaskState.QUEUED)
+            return task
+        zero=new_task("test:unlimited")
+        try:
+            credit.reserve(uid,zero.id,0)
+            rejected=False
+        except ValueError:
+            rejected=True
+        reserve=credit.reserve(uid,zero.id,0,allow_zero=True)
+        same=credit.reserve(uid,zero.id,0,allow_zero=True)
+        service.claim(zero.id)
+        _settle_success(db,zero.id,{"text":"ok"},"test")
+        _settle_success(db,zero.id,{"text":"ok"},"test")
+        unchanged=credit.balance(uid)==100
+        entries=[e for e in credit.ledger(uid) if e.task_id==zero.id]
+        paid=new_task("test:paid")
+        credit.reserve(uid,paid.id,12)
+        held=credit.balance(uid)==88
+        service.claim(paid.id)
+        _settle_success(db,paid.id,{"text":"ok"},"test")
+        paid_ok=credit.balance(uid)==88
+        failed=new_task("test:failure")
+        credit.reserve(uid,failed.id,8)
+        service.claim(failed.id)
+        _settle_failure(db,failed.id,"test failure","test")
+        released=credit.balance(uid)==88
+        terms=dict(user_id=uid,kind="text",payload={},provider="test",credits=0,secret="test-only-secret")
+        token,_=issue_estimate_token(**terms)
+        verify_estimate_token(token,**terms)
+        try:
+            verify_estimate_token(token,**{**terms,"credits":12})
+            stale=False
+        except ValueError:
+            stale=True
+        return {"zero_without_entitlement_rejected":rejected,"unlimited_no_debit":unchanged,
+                "idempotent_capture":reserve.id==same.id and len(entries)==1 and entries[0].amount==0,
+                "paid_debit":held and paid_ok,"failure_release":released,"quote_change_rejected":stale}
+    except Exception:
+        return {"self_test":False}
+    finally:
+        db.dispose()
+
+
 @router.get("/entitlement-status")
 def entitlement_status(request: Request):
     try:
         ready=call_bridge(request.app.state.config.bot_token,{"op":"health"}).get("version")==1
     except EntitlementUnavailable:
         ready=False
-    return {"connected":ready,"enabled":bridge_enabled()}
+    return {"connected":ready,"enabled":bridge_enabled(),"checks":_unlimited_smoke()}
 
 
 @router.get("/ledger")
