@@ -902,17 +902,7 @@ def _make_tariff_url(src: str = "subscribe") -> str:
     return base
 TARIFF_URL = _make_tariff_url("subscribe")
 # Keep the Telegram mode launcher separate from the tariff/checkout URL.
-def _make_bot_menu_url() -> str:
-    if MINIAPP_URL:
-        return MINIAPP_URL
-    # Derive the dedicated Mini App route from the configured public site host.
-    # WEBAPP_URL may still point to the tariff page, so keep only its origin.
-    parsed = urllib.parse.urlsplit(WEBAPP_URL)
-    if parsed.hostname and parsed.hostname.lower() != "neyro-studio-ui.onrender.com":
-        return urllib.parse.urlunsplit((parsed.scheme or "https", parsed.netloc, "/miniapp.html", "", ""))
-    return "https://neyronix-web.onrender.com/miniapp.html"
-
-BOT_MENU_URL = _make_bot_menu_url()
+BOT_MENU_URL = MINIAPP_URL or "https://neyronix-web.onrender.com/miniapp.html"
 
 
 # ── Telegram profile / pre-start description ──
