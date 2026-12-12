@@ -25,10 +25,26 @@ router = APIRouter(prefix="/api/v1/work", tags=["work"])
 def export_status():
     # A real in-memory smoke test, including Cyrillic, no provider or credits.
     try:
-        slides = parse_deck({"slides": [{"title": "Проверка экспорта", "bullets": ["Русский текст"], "photo": None}]})
-        pdf = render_deck(slides, [], "pdf")
-        pptx = render_deck(slides, [], "pptx")
-        return {"pdf": pdf.startswith(b"%PDF-"), "pptx": pptx.startswith(b"PK")}
+        import io
+        from tempfile import TemporaryDirectory
+        from PIL import Image
+        from PyPDF2 import PdfReader
+        from pptx import Presentation
+        slides = parse_deck({"slides": [
+            {"title": "Проверка экспорта", "bullets": ["Русский текст"], "photo": 1, "notes": "Заметки"},
+            {"title": "Вторая страница", "bullets": ["Проверка структуры"], "photo": None},
+        ]})
+        with TemporaryDirectory() as tmp:
+            image = Path(tmp) / "sample.png"
+            Image.new("RGB", (240, 160), "#1679a6").save(image)
+            pdf = render_deck(slides, [image], "pdf")
+            pptx = render_deck(slides, [image], "pptx")
+        pages = PdfReader(io.BytesIO(pdf)).pages
+        presentation = Presentation(io.BytesIO(pptx))
+        return {"pdf": len(pages) == 2 and "Русский текст" in pages[0].extract_text(),
+                "pptx": len(presentation.slides) == 2 and any(
+                    shape.shape_type == 13 for shape in presentation.slides[0].shapes
+                ) and "Заметки" in presentation.slides[0].notes_slide.notes_text_frame.text}
     except Exception:
         return {"pdf": False, "pptx": False}
 
