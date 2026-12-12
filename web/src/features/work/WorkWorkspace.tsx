@@ -1,6 +1,7 @@
 import { ComponentProps, useState } from 'react';
 import { Task } from '../../api/client';
 import { TextWorkspace } from '../text/TextWorkspace';
+import { ModelHub } from '../models/ModelHub';
 import './WorkWorkspace.css';
 
 type Workflow = NonNullable<ComponentProps<typeof TextWorkspace>['workWorkflow']>;
@@ -14,6 +15,8 @@ type Props = {
   onOpenMarketplace?: () => void;
   initialWorkflow?: string;
   onWorkflowSelect?: (workflow: string | null) => void;
+  embeddedMedia?: boolean;
+  mediaTasks?: Task[];
 };
 
 const workflows: Record<string, Workflow> = {
@@ -119,15 +122,28 @@ const telegramTools = [
   { icon: '🗣', title: 'Диктовка и озвучка ответов', detail: 'Отправьте голосовое для распознавания; команда /voice_on включает озвучивание ответов.', slug: 'work_voice' },
 ];
 
-export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace, initialWorkflow, onWorkflowSelect }: Props) {
-  const [selectedId, setSelectedId] = useState<string | null>(() => initialWorkflow && workflows[initialWorkflow] ? initialWorkflow : null);
+export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace, initialWorkflow, onWorkflowSelect, embeddedMedia = false, mediaTasks = [] }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialWorkflow && (workflows[initialWorkflow] || (embeddedMedia && initialWorkflow === 'retouch')) ? initialWorkflow : null);
   const selected = selectedId ? workflows[selectedId] : undefined;
   const selectWorkflow = (workflow: string | null) => {
     setSelectedId(workflow);
     onWorkflowSelect?.(workflow);
   };
+  if (embeddedMedia && selectedId === 'retouch') {
+    return <section className="work-workspace" aria-label="Ретушь изображений">
+      <button type="button" className="button ghost" onClick={() => selectWorkflow(null)}>← Работа / Бизнес</button>
+      <section className="miniapp-extra-workflow"><h2>Ретушь и удаление объектов</h2><p>Загрузите собственное изображение или файл, на редактирование которого у вас есть разрешение. Опишите, что убрать или восстановить. Выберите доступную модель, рассчитайте стоимость и подтвердите запуск.</p>
+        <ModelHub key="work-retouch" workspaceScope="work-retouch" requireImageReference initialCategory="image" isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks} />
+      </section>
+    </section>;
+  }
   if (selected) {
-    return <TextWorkspace mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />;
+    return <>
+      <TextWorkspace mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />
+      {embeddedMedia && selectedId === 'logo' && <section className="miniapp-extra-workflow"><h2>Создать логотип</h2><p>Перенесите утверждённую концепцию в описание изображения или напишите свой запрос. При необходимости добавьте референс. После расчёта подтвердите генерацию и получите изображение здесь.</p>
+        <ModelHub key="work-logo" workspaceScope="work-logo" initialCategory="image" isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks} />
+      </section>}
+    </>;
   }
 
   const startBot = (payload: string) => {
@@ -152,7 +168,7 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
           <div className="work-tool-grid">
             {textTools.filter((tool) => tool.group === group).map((tool) => (
               <button type="button" className="work-tool-card" key={tool.id} onClick={() => selectWorkflow(tool.id)}>
-                <span className="work-tool-icon">{tool.icon}</span><strong>{tool.name}</strong><span>{tool.detail}</span><b>Открыть сценарий →</b>
+                <span className="work-tool-icon">{tool.icon}</span><strong>{embeddedMedia && tool.id === 'logo' ? 'Логотип: бриф и изображение' : tool.name}</strong><span>{embeddedMedia && tool.id === 'logo' ? 'Концепция, ТЗ и генерация изображения здесь' : tool.detail}</span><b>Открыть сценарий →</b>
               </button>
             ))}
           </div>
@@ -171,18 +187,19 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
       </section>
 
       <section className="work-tool-group">
-        <div className="work-group-title"><span>Файлы, визуалы и производство</span><small>Сценарии, которые запускаются в Telegram</small></div>
+        <div className="work-group-title"><span>Файлы, визуалы и производство</span><small>{embeddedMedia ? "Рабочие формы и дополнительные сценарии Telegram" : "Сценарии, которые запускаются в Telegram"}</small></div>
         <div className="work-tool-grid">
           {telegramTools.map((item) => (
             <article className="work-tool-card work-tool-card--bot" key={item.slug}>
               <span className="work-tool-icon">{item.icon}</span><strong>{item.title}</strong><span>{item.detail}</span>
+              {embeddedMedia && (item.slug === 'work_logo' || item.slug === 'work_retouch') && <button type="button" onClick={() => selectWorkflow(item.slug === 'work_logo' ? 'logo' : 'retouch')}>Работать здесь →</button>}
               <button type="button" onClick={() => startBot(item.slug)}>Открыть этот сценарий в Telegram ↗</button>
             </article>
           ))}
         </div>
       </section>
 
-      <p className="work-tool-footnote">Выберите инструмент прямо здесь. Для готовых PDF/PPTX и некоторых мультимедиа откройте соответствующий сценарий в Telegram — ссылка ведёт сразу к нужному действию. Кредиты списываются только после отдельного подтверждения.</p>
+      <p className="work-tool-footnote">{embeddedMedia ? "Логотипы и ретушь доступны здесь; экспорт PDF/PPTX, обработка документов и голосовые сценарии пока доступны в Telegram. " : "Выберите инструмент прямо здесь. Для готовых PDF/PPTX и некоторых мультимедиа откройте соответствующий сценарий в Telegram — ссылка ведёт сразу к нужному действию. "}Кредиты списываются только после отдельного подтверждения.</p>
     </section>
   );
 }
