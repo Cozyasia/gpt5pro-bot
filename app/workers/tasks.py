@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.db import Database
 from app.models import CreditLedgerEntry, CreditReservation, GenerationTask, ReservationState, TaskState, utcnow
-from app.providers.comet import CometVideoTaskPending
+from app.providers.comet import CometVideoTaskPending, CometVideoSubmissionUnknown
 from app.providers.suno import SunoTaskPending
 from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
@@ -53,6 +53,14 @@ def run_generation_task(
                 on_provider_update=on_update,
             )
         )
+    except CometVideoSubmissionUnknown as exc:
+        with db.session() as session:
+            unresolved = session.get(GenerationTask, task.id)
+            if unresolved is not None and unresolved.state is TaskState.RUNNING:
+                unresolved.error = str(exc)
+                unresolved.provider = provider.capabilities().provider_name
+                unresolved.updated_at = utcnow()
+        return
     except (CometVideoTaskPending, SunoTaskPending) as exc:
         _settle_pending(db, task.id, exc, provider.capabilities().provider_name)
         return
