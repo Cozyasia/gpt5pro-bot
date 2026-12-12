@@ -252,7 +252,7 @@ def _video_file(task_id, request, user_id, db):
         task=TaskService(db).get_task(task_id,user_id)
     except KeyError as exc:
         raise HTTPException(404,"Видео не найдено") from exc
-    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","talking_avatar"} or task.state is not TaskState.COMPLETED:
+    if task.kind not in {"video","video_continue","video_dub","video_translate_lipsync","video_lipsync","talking_avatar"} or task.state is not TaskState.COMPLETED:
         raise HTTPException(409,"Видео ещё не готово")
     result=task.result if isinstance(task.result,dict) else {}
     path=Path(str(result.get("video_path") or "")).resolve()
@@ -314,8 +314,21 @@ def translation_status(request: Request):
     checks=_translation_smoke()
     dub=request.app.state.providers.get("video_dub")
     lip=request.app.state.providers.get("video_translate_lipsync")
+    from app.services.provider_media import security_smoke
+    from app.services.telegram_entitlements import call_bridge
+    direct=request.app.state.providers.get("video_lipsync")
+    owner_pilot=bool(lip and lip.owner_pilot)
+    checks.update(security_smoke())
+    owner_ready=False
+    if owner_pilot:
+        try:
+            owner_ready=call_bridge(request.app.state.config.bot_token,{"op":"health"}).get("owner_pilot_ready") is True
+        except Exception:
+            pass
     return {"dub":bool(dub and dub.available) and all(checks.values()),
-            "lipsync":bool(lip and lip.available) and all(checks.values()),
+            "lipsync":bool(lip and lip.available) and all(checks.values()) and (not owner_pilot or owner_ready),
+            "direct_lipsync":bool(direct and direct.available and owner_ready) and all(checks.values()),
+            "owner_pilot":owner_pilot,"owner_scope_ready":owner_ready,
             "checks":checks,"lipsync_pricing_configured":bool(lip and lip.credits)}
 
 
