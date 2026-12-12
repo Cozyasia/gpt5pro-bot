@@ -39,6 +39,7 @@ from app.providers.vision import VisionProvider
 from app.providers.work_tools import WorkAnalysisProvider, WorkSpeechProvider
 from app.providers.video_continue import ContinuationProvider
 from app.providers.video_translation import TranslationProvider
+from app.providers.avatar import AvatarProvider
 from app.services.comet_catalog import CometCatalog
 
 
@@ -416,5 +417,6 @@ def _register_translation(providers, settings, secret):
     tts=client(os.getenv("OPENAI_TTS_KEY") or settings.openai_api_key, os.getenv("OPENAI_TTS_BASE_URL") or settings.openai_base_url)
     common=(stt,text_client,tts,settings.openai_model,settings.comet_api_key,settings.comet_base_url,
             settings.data_dir,secret,os.getenv("WEB_TRANSLATION_PUBLIC_BASE","https://neyronix-web-api.onrender.com"))
+    providers["talking_avatar"]=AvatarProvider(settings.bot_token,tts)
     providers["video_dub"]=TranslationProvider(*common)
     providers["video_translate_lipsync"]=TranslationProvider(*common,lip_sync=True)
