@@ -11,6 +11,7 @@ from app.services.billing_bridge import (
     verify_bridge_signature,
 )
 from app.services.credits import CreditService
+from app.services.telegram_entitlements import bridge_enabled, call_bridge, has_unlimited, EntitlementUnavailable
 
 
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
@@ -32,8 +33,21 @@ class MarketplaceTopupEvent(BaseModel):
 
 
 @router.get("/balance")
-def get_balance(user: User = Depends(get_current_user), db: Database = Depends(get_database)):
-    return {"credits": CreditService(db).balance(user.id)}
+def get_balance(request: Request, user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    try:
+        unlimited=has_unlimited(db,user.id,request.app.state.config.bot_token)
+    except EntitlementUnavailable:
+        unlimited=None
+    return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"telegram_entitlements":bridge_enabled()}
+
+
+@router.get("/entitlement-status")
+def entitlement_status(request: Request):
+    try:
+        ready=call_bridge(request.app.state.config.bot_token,{"op":"health"}).get("version")==1
+    except EntitlementUnavailable:
+        ready=False
+    return {"connected":ready,"enabled":bridge_enabled()}
 
 
 @router.get("/ledger")
