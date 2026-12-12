@@ -10,6 +10,7 @@ from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
 from app.services.work_inputs import resolve_work_input
 from app.providers.avatar import resolve_avatar_input, telegram_id
+from app.services.telegram_entitlements import has_owner_unlimited
 from sqlalchemy import select
 
 log = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ def run_generation_task(
         return
     try:
         on_update = None
-        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "talking_avatar"}:
+        if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar"}:
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
         provider_payload = task.payload
         if task.kind == 'talking_avatar':
@@ -43,11 +44,15 @@ def run_generation_task(
             provider_payload['_avatar_sources'] = resolve_avatar_input(db,task.user_id,{k:v for k,v in task.payload.items() if k!='provider_progress'})
             provider_payload['_avatar_output'] = str(Path(os.getenv('DATA_DIR','/tmp/neyronix-data'))/'generated'/str(task.user_id)/f'{task.id}.mp4')
             provider_payload['_avatar_telegram_user_id'] = telegram_id(db,task.user_id)
-        if task.kind in {"work_analysis", "work_speech", "video_continue", "video_dub", "video_translate_lipsync"}:
+        if task.kind in {"work_analysis", "work_speech", "video_continue", "video_dub", "video_translate_lipsync", "video_lipsync"}:
             source = resolve_work_input(db, task.user_id, task.kind, {key: value for key, value in task.payload.items() if key != "provider_progress"})
             provider_payload = dict(task.payload)
             provider_payload["_work_source"] = source
-            if task.kind in {"video_dub","video_translate_lipsync"}:
+            if task.kind in {"video_dub","video_translate_lipsync","video_lipsync"}:
+                if getattr(provider,"owner_pilot",False) and not task.payload.get("provider_progress"):
+                    token=os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN") or ""
+                    if not has_owner_unlimited(db,task.user_id,token):
+                        raise ValueError("Закрытый тест Kling доступен только владельцу")
                 provider_payload["_translation_source"] = source["path"]
                 provider_payload["_translation_output"] = str(Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(task.user_id) / f"{task.id}.mp4")
             if task.kind == "video_continue":
