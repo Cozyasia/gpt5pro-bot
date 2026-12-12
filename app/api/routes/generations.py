@@ -17,6 +17,7 @@ from app.providers.video_continue import source_meta
 from app.providers.video_translation import validate_source
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
+from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited
 from app.services.model_catalog import default_model_for_kind, get_model_definition
 from app.workers.tasks import run_generation_task
 
@@ -31,8 +32,18 @@ class GenerationRequest(BaseModel):
 
 class GenerationConfirm(GenerationRequest):
     idempotency_key: str = Field(min_length=1, max_length=160)
-    estimated_credits: int = Field(ge=1)
+    estimated_credits: int = Field(ge=0)
     estimate_token: str = Field(min_length=1)
+
+
+def confirmed_price(db, user, request, provider_estimate):
+    try:
+        unlimited = has_unlimited(db, user.id, request.app.state.config.bot_token)
+    except EntitlementUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not unlimited and provider_estimate.credits <= 0:
+        raise HTTPException(503, "Тариф не настроен")
+    return (0 if unlimited else provider_estimate.credits), unlimited
 
 
 def get_provider(http_request: Request, kind: str, payload: dict | None = None):
@@ -324,15 +335,16 @@ def estimate_generation(
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    credits, unlimited = confirmed_price(db, user, http_request, estimate)
     estimate_token, expires_at = issue_estimate_token(
         user_id=user.id,
         kind=payload.kind,
         payload=payload.payload,
         provider=estimate.provider_name,
-        credits=estimate.credits,
+        credits=credits,
         secret=http_request.app.state.token_secret,
     )
-    return {"provider": estimate.provider_name, "credits": estimate.credits, "estimate_token": estimate_token, "expires_at": expires_at}
+    return {"provider": estimate.provider_name, "credits": credits, "unlimited": unlimited, "estimate_token": estimate_token, "expires_at": expires_at}
 
 
 @router.post("/generations/confirm", status_code=status.HTTP_202_ACCEPTED)
@@ -366,7 +378,8 @@ def confirm_generation(
     else:
         validate_assets(db, user, payload.payload)
     estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
-    if estimate.credits != payload.estimated_credits:
+    credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    if credits != payload.estimated_credits:
         raise HTTPException(status_code=409, detail="Credit estimate is stale")
     try:
         verify_estimate_token(
@@ -375,7 +388,7 @@ def confirm_generation(
             kind=payload.kind,
             payload=payload.payload,
             provider=estimate.provider_name,
-            credits=estimate.credits,
+            credits=credits,
             secret=http_request.app.state.token_secret,
         )
     except ValueError as exc:
@@ -434,21 +447,23 @@ def confirm_generation(
     already_reserved = existing_reservation is not None and existing_reservation.state.value == "reserved"
     if not already_reserved:
         available = credit_service.balance(user.id)
-        if available < estimate.credits:
+        if credits and available < credits:
             service.discard_unreserved_draft(task.id)
             raise HTTPException(
                 status_code=402,
-                detail=f"Недостаточно кредитов: нужно {estimate.credits}, доступно {available}. Пополните баланс WebApp.",
+                detail=f"Недостаточно кредитов: нужно {credits}, доступно {available}. Пополните баланс WebApp.",
             )
     try:
-        credit_service.reserve(user.id, task.id, estimate.credits)
+        credit_service.reserve(user.id, task.id, credits, allow_zero=unlimited)
     except InsufficientCredits as exc:
         available = credit_service.balance(user.id)
         service.discard_unreserved_draft(task.id)
         raise HTTPException(
             status_code=402,
-            detail=f"Недостаточно кредитов: нужно {estimate.credits}, доступно {available}. Пополните баланс WebApp.",
+            detail=f"Недостаточно кредитов: нужно {credits}, доступно {available}. Пополните баланс WebApp.",
         ) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     if task.state is TaskState.DRAFT:
         service.transition(task.id, TaskState.READY_FOR_CONFIRMATION)
         task = service.transition(task.id, TaskState.QUEUED)
@@ -575,8 +590,12 @@ def retry_task(
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
+    credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    previous = CreditService(db).reservation_for_task(task.id)
+    if previous is None or previous.credits != credits:
+        raise HTTPException(409, "Тариф изменился. Рассчитайте стоимость новой задачи.")
     try:
-        CreditService(db).reserve(user.id, task.id, estimate.credits)
+        CreditService(db).reserve(user.id, task.id, credits, allow_zero=unlimited)
         task = TaskService(db).transition(task.id, TaskState.QUEUED)
     except InsufficientCredits as exc:
         raise HTTPException(status_code=402, detail="Not enough credits") from exc
