@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, apiClient, Task } from '../../api/client';
 import './MusicWorkspace.css';
 
-type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; billingHref?: string };
 type Quote = {
   payload: Record<string, unknown>;
   credits: number;
@@ -39,7 +39,7 @@ function stateLabel(state: string) {
   return 'В обработке';
 }
 
-export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
+export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], billingHref = '/app?section=billing' }: Props) {
   const [preset, setPreset] = useState<string>('vocal_song');
   const [prompt, setPrompt] = useState('');
   const [lyrics, setLyrics] = useState('');
@@ -250,7 +250,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
       </header>
 
       {!isAuthenticated && <div className="music-login-note">Войдите через Telegram, чтобы увидеть баланс, рассчитать стоимость и сохранить историю. <button className="button secondary" type="button" onClick={onRequireAuth}>Войти</button></div>}
-      {error && <div className="music-alert music-alert--error" role="alert">{error}{/недостаточно кредитов/i.test(error) && <> <a href="/app?section=billing">Открыть личный кабинет →</a></>}</div>}
+      {error && <div className="music-alert music-alert--error" role="alert">{error}{/недостаточно кредитов/i.test(error) && <> <a href={billingHref}>Открыть личный кабинет →</a></>}</div>}
       {notice && <div className="music-alert" aria-live="polite">{notice}</div>}
 
       <form className="music-form" onSubmit={calculate}>
@@ -281,7 +281,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
       <section className="music-history"><div className="music-result-title"><div><div className="music-kicker">ВАШИ РАБОТЫ</div><h2>История музыки</h2></div><span className="music-state">{history.length}</span></div>
         {history.length === 0 ? <div className="music-empty">Здесь появятся созданные песни и инструментальные композиции.</div> : <div className="music-history-list">{history.map((item) => <button className="music-history-item" type="button" key={item.id} onClick={() => { setTask(item); loadedTaskId.current = null; setTracks([]); setError(null); setNotice(null); if (ACTIVE.has(item.state)) setActiveTaskId(item.id); else setActiveTaskId(null); }}><span>♫</span><span><strong>{item.prompt || 'Музыкальная композиция'}</strong><small>{stateLabel(item.state)} · {item.created_at ? new Date(item.created_at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</small></span><b>→</b></button>)}</div>}
       </section>
-      <a className="music-billing-link" href="/app?section=billing">Баланс, операции и пополнение →</a>
+      <a className="music-billing-link" href={billingHref}>Баланс, операции и пополнение →</a>
     </div>
   );
 }

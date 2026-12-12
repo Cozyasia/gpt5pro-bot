@@ -11,6 +11,16 @@ type Props = {
   initialTasks?: Task[];
   balanceCredits?: number | null;
   onRefresh?: () => Promise<void>;
+  billingHref?: string;
+  workWorkflow?: {
+    id: string;
+    title: string;
+    description: string;
+    placeholder: string;
+    suggestions: string[];
+    instructions: string;
+  };
+  onBackToWorkTools?: () => void;
 };
 
 type Quote = {
@@ -79,8 +89,19 @@ export function TextWorkspace({
   initialTasks = [],
   balanceCredits = null,
   onRefresh,
+  billingHref = '/app?section=billing',
+  workWorkflow,
+  onBackToWorkTools,
 }: Props) {
-  const config = MODES[mode];
+  const baseConfig = MODES[mode];
+  const config = workWorkflow ? {
+    ...baseConfig,
+    title: workWorkflow.title,
+    subtitle: 'Рабочий сценарий NEYRONIX',
+    description: workWorkflow.description,
+    placeholder: workWorkflow.placeholder,
+    suggestions: workWorkflow.suggestions,
+  } : baseConfig;
   const [prompt, setPrompt] = useState('');
   const [quote, setQuote] = useState<Quote | null>(null);
   const [busy, setBusy] = useState(false);
@@ -134,7 +155,10 @@ export function TextWorkspace({
     }
     setBusy(true); setError(null); setNotice(null); setQuote(null);
     try {
-      const payload = { prompt: prompt.trim(), model_id: 'gpt-chat', assistant_mode: mode };
+      const requestPrompt = workWorkflow
+        ? `${workWorkflow.instructions}\n\nИсходные данные пользователя:\n${prompt.trim()}`
+        : prompt.trim();
+      const payload = { prompt: requestPrompt, model_id: 'gpt-chat', assistant_mode: mode };
       const estimate = await apiClient.estimate('text', payload);
       setQuote({ ...estimate, payload });
       setNotice('Стоимость рассчитана. Запуск подтвердите отдельной кнопкой.');
@@ -185,20 +209,21 @@ export function TextWorkspace({
       </header>
 
       <section className="text-workspace-form" id="text-form">
+        {onBackToWorkTools && <button className="work-back-button" type="button" onClick={onBackToWorkTools}>← Все инструменты «Работа»</button>}
         <div className="section-kicker">Опишите задачу</div>
-        <h2>{mode === 'study' ? 'Что хотите понять?' : mode === 'work' ? 'С чем помочь по работе?' : 'Какой у вас вопрос?'}</h2>
+        <h2>{workWorkflow ? 'Подготовьте исходные данные' : mode === 'study' ? 'Что хотите понять?' : mode === 'work' ? 'С чем помочь по работе?' : 'Какой у вас вопрос?'}</h2>
         <div className="text-suggestions">{config.suggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => chooseSuggestion(suggestion)}>{suggestion}</button>)}</div>
         <form onSubmit={(event: FormEvent) => { event.preventDefault(); void calculate(); }}>
           <label className="text-prompt"><span>Ваш запрос</span><textarea rows={7} maxLength={50000} value={prompt} onChange={(event) => { setPrompt(event.target.value); setQuote(null); setError(null); }} placeholder={config.placeholder} disabled={busy} /></label>
           <div className="text-workspace-form-footer"><small>Запрос сначала оценивается. Кредиты списываются только после отдельного подтверждения запуска.</small>{balanceCredits !== null && <small>Баланс: <strong>{balanceCredits} кредитов</strong></small>}</div>
           <button className="button primary text-calculate" type="submit" disabled={busy || !prompt.trim()}>{busy ? (quote ? 'Запускаем…' : 'Считаем…') : 'Рассчитать стоимость'}</button>
         </form>
-        {error && <div className="alert" role="alert">{error}<div className="text-error-actions"><a href="/app?section=billing">Баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Поддержка NEYRONIX ↗</a></div></div>}
+        {error && <div className="alert" role="alert">{error}<div className="text-error-actions"><a href={billingHref}>Баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Поддержка NEYRONIX ↗</a></div></div>}
         {notice && <div className="medical-notice" role="status">{notice}</div>}
-        {quote && <div className="text-quote" aria-live="polite"><div><div className="section-kicker">Расчёт готов</div><strong>{quote.credits} {quote.credits === 1 ? 'кредит' : 'кредитов'}</strong><p>Провайдер: {quote.provider}. Это отдельный текстовый ответ; генерация начнётся только после подтверждения.</p>{hasInsufficientBalance && <p className="text-insufficient">На балансе не хватает кредитов. Пополните баланс, затем вернитесь к задаче.</p>}</div><div className="text-quote-actions"><a className="button ghost" href="/app?section=billing">Баланс и операции</a><button className="button primary" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Запускаем…' : 'Запустить за ' + quote.credits + ' кр.'}</button></div></div>}
+        {quote && <div className="text-quote" aria-live="polite"><div><div className="section-kicker">Расчёт готов</div><strong>{quote.credits} {quote.credits === 1 ? 'кредит' : 'кредитов'}</strong><p>Провайдер: {quote.provider}. Это отдельный текстовый ответ; генерация начнётся только после подтверждения.</p>{hasInsufficientBalance && <p className="text-insufficient">На балансе не хватает кредитов. Пополните баланс, затем вернитесь к задаче.</p>}</div><div className="text-quote-actions"><a className="button ghost" href={billingHref}>Баланс и операции</a><button className="button primary" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Запускаем…' : 'Запустить за ' + quote.credits + ' кр.'}</button></div></div>}
       </section>
 
-      {currentTask && <section className="text-task-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>{config.title}</h2></div><span className={`text-task-status state-${currentTask.state}`}>{taskStateLabel(currentTask.state)}</span></div>{currentTask.state === 'completed' ? <div className="text-task-answer">{resultText(currentTask) || 'Задача завершилась без текстового ответа.'}</div> : currentTask.state === 'failed' || currentTask.state === 'retryable' ? <div className="alert">{currentTask.error || 'Генерация не завершилась.'}<div className="text-error-actions"><a href="/app?section=billing">Проверить баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Написать в поддержку ↗</a></div><small>Номер задачи: {currentTask.id}</small></div> : <p className="text-task-progress">Запрос принят, обрабатываем ответ…</p>}{currentTask.prompt && <details className="text-task-prompt"><summary>Исходный запрос</summary><p>{currentTask.prompt}</p></details>}</section>}
+      {currentTask && <section className="text-task-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>{config.title}</h2></div><span className={`text-task-status state-${currentTask.state}`}>{taskStateLabel(currentTask.state)}</span></div>{currentTask.state === 'completed' ? <div className="text-task-answer">{resultText(currentTask) || 'Задача завершилась без текстового ответа.'}</div> : currentTask.state === 'failed' || currentTask.state === 'retryable' ? <div className="alert">{currentTask.error || 'Генерация не завершилась.'}<div className="text-error-actions"><a href={billingHref}>Проверить баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Написать в поддержку ↗</a></div><small>Номер задачи: {currentTask.id}</small></div> : <p className="text-task-progress">Запрос принят, обрабатываем ответ…</p>}{currentTask.prompt && <details className="text-task-prompt"><summary>Исходный запрос</summary><p>{currentTask.prompt}</p></details>}</section>}
 
       <section className="text-workspace-history"><div className="section-title"><div><div className="section-kicker">Ваши работы</div><h2>История · {config.title}</h2></div><span className="text-history-count">{orderedHistory.length}</span></div>{orderedHistory.length === 0 ? <div className="empty-card">Здесь появятся ваши вопросы и ответы.</div> : <div className="text-history-list">{orderedHistory.slice(0, 10).map((task) => <button className={`text-history-item ${currentTask?.id === task.id ? 'active' : ''}`} key={task.id} type="button" onClick={() => { setCurrentTask(task); setError(null); setNotice(null); }}><span><strong>{task.prompt || 'Текстовый запрос'}</strong><small>{taskStateLabel(task.state)}{task.created_at ? ' · ' + new Date(task.created_at).toLocaleString('ru-RU') : ''}</small></span><b>→</b></button>)}</div>}</section>
     </section>

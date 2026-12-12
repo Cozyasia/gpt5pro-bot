@@ -2,7 +2,7 @@ import { ChangeEvent, FormEvent, MouseEvent, useEffect, useRef, useState } from 
 import { ApiError, apiClient, Task } from '../../api/client';
 import './MarketplaceWorkspace.css';
 
-type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[]; billingHref?: string };
 type Quote = {
   payload: Record<string, unknown>;
   provider: string;
@@ -83,7 +83,7 @@ function statusLabel(task: Task) {
   return 'В обработке';
 }
 
-export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
+export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], billingHref = '/app?section=billing' }: Props) {
   const [marketplace, setMarketplace] = useState('wildberries');
   const [output, setOutput] = useState<OutputMode>('infographics');
   const [shotRoles, setShotRoles] = useState<string[]>([]);
@@ -683,7 +683,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
             ? <p className="marketplace-quote-error" role="alert">{error}</p>
             : quote.balance !== null && quote.balance < quote.credits && <p className="marketplace-quote-error" role="status">Не хватает {quote.credits - quote.balance} кредитов. Запуск недоступен, пока на балансе WebApp не появится нужная сумма.</p>}
           {insufficientCredits && <div className="marketplace-credit-actions">
-            <a className="button secondary" href="/app?section=billing">{topupsEnabled ? 'Пополнить WebApp-баланс' : 'Открыть баланс и операции'}</a>
+            <a className="button secondary" href={billingHref}>{topupsEnabled ? 'Пополнить WebApp-баланс' : 'Открыть баланс и операции'}</a>
             <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>{supportCopied ? 'Обращение скопировано' : 'Скопировать обращение'}</button>
             <a className="button secondary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
           </div>}
@@ -699,7 +699,7 @@ export function MarketplaceWorkspace({ isAuthenticated = false, onRequireAuth, i
           <p>{task.state === 'cancelled' ? 'Задача отменена.' : 'Генерация не завершилась.'} Номер задачи: <code>{task.id}</code>.</p>
           <p>Проверьте резерв и историю операций в личном кабинете. При повторной ошибке отправьте номер задачи в поддержку.</p>
           <div className="marketplace-credit-actions">
-            <a className="button secondary" href="/app?section=billing">Баланс и операции</a>
+            <a className="button secondary" href={billingHref}>Баланс и операции</a>
             <button className="button secondary" type="button" onClick={() => void copySupportMessage()}>{supportCopied ? 'Обращение скопировано' : 'Скопировать обращение'}</button>
             <a className="button secondary" href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer">Открыть чат NEYRONIX</a>
           </div>

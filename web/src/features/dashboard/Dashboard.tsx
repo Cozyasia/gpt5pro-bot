@@ -10,6 +10,7 @@ import { BillingWorkspace } from '../billing/BillingWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
 import { TextWorkspace } from '../text/TextWorkspace';
 import type { TextMode } from '../text/TextWorkspace';
+import { WorkWorkspace } from '../work/WorkWorkspace';
 
 const TELEGRAM_LOGIN_PENDING_KEY = 'neyronix_telegram_login_pending';
 type PendingTelegramLogin = { state: string; nonce: string; codeVerifier: string; expiresAt: number };
@@ -559,7 +560,9 @@ export function Dashboard() {
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href="/app">Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=study" className={featureTextMode === 'study' ? 'active' : ''}>Учёба</a><a href="/app?feature=work" className={featureTextMode === 'work' ? 'active' : ''}>Работа</a><a href="/app?feature=assistant" className={featureTextMode === 'assistant' ? 'active' : ''}>AI-Ассистент</a><a href="/app?feature=marketplace">Marketplace</a><a href="/app?feature=music">Музыка</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToCatalog />
-          <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} />
+          {featureTextMode === 'work'
+            ? <WorkWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} onOpenMarketplace={() => { window.location.assign('/app?feature=marketplace'); }} />
+            : <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} />}
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href="/app">Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href={'/app?feature=' + featureTextMode}>{featureTextMode === 'study' ? '🎓 Учёба' : featureTextMode === 'work' ? '💼 Работа' : '🧠 Ассистент'}</a><a className="create" href={'/app?feature=' + featureTextMode + '#text-form'}>+</a><a href="/app?section=billing">Профиль</a></nav>
