@@ -23,7 +23,7 @@ BASE="https://api.heygen.com"
 
 
 def enabled():
-    return os.getenv("WEB_AVATAR_OWNER_PILOT_ENABLED","").strip().lower() in {"1","true","yes","on"}
+    return os.getenv("WEB_AVATAR_OWNER_PILOT_ENABLED","1").strip().lower() in {"1","true","yes","on"}
 
 
 def key():
