@@ -342,7 +342,10 @@ def avatar_status(request: Request):
     from app.providers.avatar import relay
     provider=request.app.state.providers.get("talking_avatar")
     try:
-        connected=bool(relay(request.app.state.config.bot_token,{"op":"health"}).get("ready"))
+        status=relay(request.app.state.config.bot_token,{"op":"health"})
+        connected=bool(status.get("ready"))
+        checks=status.get("checks",{})
     except Exception:
         connected=False
-    return {"ready":bool(provider and provider.available and connected),"owner_pilot":True}
+        checks={}
+    return {"ready":bool(provider and provider.available and connected),"owner_pilot":True,"checks":checks}
