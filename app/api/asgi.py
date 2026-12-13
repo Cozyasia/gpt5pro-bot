@@ -129,3 +129,14 @@ if os.getenv("WEB_PROVIDER_COST_PROBE","").strip()=="20261213-v1":
         run(settings,app.state.providers)
     except Exception as exc:
         print("WEB_PROVIDER_COST_PROBE unavailable:"+type(exc).__name__,flush=True)
+
+
+if os.getenv("WEB_MARKETPLACE_FULL_PROBE","").strip()=="20261213-v1":
+    from threading import Thread
+    def _marketplace_full_probe():
+        try:
+            from app.services.marketplace_full_probe import run
+            run(settings,app.state.providers)
+        except Exception as exc:
+            print("WEB_MARKETPLACE_FULL_PROBE unavailable:"+type(exc).__name__,flush=True)
+    Thread(target=_marketplace_full_probe,name="marketplace-full-probe",daemon=True).start()

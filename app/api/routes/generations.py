@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
-from app.models import Asset, GenerationTask, TaskState, User, utcnow
+from app.models import Asset, GenerationTask, Project, TaskState, User, utcnow
 from app.providers.base import ProviderRequest
 from app.providers.text import system_prompt_for_mode
 from app.services.tasks import TaskService, provider_task_recovery_stale_seconds
@@ -178,6 +178,8 @@ def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
 
 
 def validate_marketplace_request(payload: dict) -> None:
+    if set(payload) - {"model_id","project_id","marketplace","output","brief","shot_roles","asset_ids","video_script","video_duration_seconds","aspect_ratio"}:
+        raise HTTPException(422,"Недопустимые параметры Marketplace")
     marketplace = str(payload.get("marketplace") or "")
     if marketplace not in {"wildberries", "ozon", "yandex", "amazon", "generic", "avito"}:
         raise HTTPException(status_code=422, detail="Выберите поддерживаемый маркетплейс")
@@ -202,7 +204,7 @@ def validate_marketplace_request(payload: dict) -> None:
         if duration != 15 or payload.get("aspect_ratio") != "9:16":
             raise HTTPException(status_code=422, detail="Видеобзор Marketplace создаётся в формате 9:16 длительностью 15 секунд")
     asset_ids = payload.get("asset_ids")
-    if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30:
+    if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30 or any(not isinstance(i,str) or not 1<=len(i)<=64 for i in asset_ids):
         raise HTTPException(status_code=422, detail="Загрузите от 1 до 30 фотографий товара")
     if len({str(item) for item in asset_ids}) != len(asset_ids):
         raise HTTPException(status_code=422, detail="В списке фотографий есть дубликаты")
@@ -239,6 +241,27 @@ def prepare_music_payload(user: User, payload: dict, task_id: str) -> dict:
     resolved["task_id"] = task_id
     resolved["user_id"] = str(user.id)
     return resolved
+
+
+def validate_marketplace_assets(db: Database, user: User, payload: dict) -> None:
+    project_id = payload.get("project_id")
+    with db.session() as session:
+        if project_id is not None:
+            if not isinstance(project_id,str) or not 1<=len(project_id)<=64:
+                raise HTTPException(422,"Некорректный проект")
+            project = session.get(Project,project_id)
+            if project is None or project.user_id != user.id:
+                raise HTTPException(404,"Проект не найден")
+        for asset_id in payload["asset_ids"]:
+            asset=session.get(Asset,asset_id)
+            if asset is None or asset.user_id!=user.id or (project_id is not None and asset.project_id!=project_id):
+                raise HTTPException(404,"Фото товара не найдено")
+            if not asset.uploaded_at or not asset.storage_path:
+                raise HTTPException(409,"Фото ещё не загружено")
+            if asset.mime_type not in {"image/png","image/jpeg","image/webp"} or not 0<asset.size_bytes<=20_000_000:
+                raise HTTPException(422,"Загрузите JPEG, PNG или WebP до 20 МБ")
+            if not ensure_local(asset.storage_path,user.id):
+                raise HTTPException(503,"Исходное фото недоступно")
 
 
 def prepare_marketplace_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
@@ -358,6 +381,7 @@ def estimate_generation(
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
         validate_marketplace_request(payload.payload)
+        validate_marketplace_assets(db,user,payload.payload)
     if payload.kind == "audio":
         validate_music_request(payload.payload)
     if payload.kind == "text":
@@ -440,6 +464,7 @@ def confirm_generation(
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
         validate_marketplace_request(payload.payload)
+        validate_marketplace_assets(db,user,payload.payload)
     if payload.kind == "audio":
         validate_music_request(payload.payload)
     if payload.kind == "text":
@@ -731,11 +756,9 @@ def retry_task(
     media_size = None
     if task.kind == "video_continue":
         from app.providers.video_continue import canvas_size
-        source_path = task.payload.get("_continue_source")
         try:
-            if not source_path or not ensure_local(source_path, user.id):
-                raise ValueError("Исходное видео недоступно")
-            media_size = "x".join(map(str, canvas_size(source_meta(source_path))))
+            source = resolve_work_input(db,user.id,task.kind,{k:v for k,v in task.payload.items() if k != "provider_progress"})
+            media_size = "x".join(map(str, canvas_size(source_meta(source["path"]))))
         except (ValueError, OSError) as exc:
             raise HTTPException(422, "Исходное видео недоступно для повторного расчёта") from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
