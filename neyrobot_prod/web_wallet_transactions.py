@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 import tornado.web
 from .web_entitlements import bridge_mac
+from .web_pilot_access import support_test, pilot_allowed
 
 FEATURE="web_generation"
 MAX_CREDITS=100000
@@ -101,11 +102,11 @@ def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
                     uid=payload["telegram_user_id"]
                     if type(uid) is not int or not 0<uid<2**63:
                         raise ValueError("Invalid user")
-                    pilot=bool(owner_id and uid==owner_id and type(payload["credits"]) is int and payload["credits"]==0 and owner_pilot())
+                    pilot=bool(pilot_allowed(uid,owner_id) and type(payload["credits"]) is int and payload["credits"]==0 and owner_pilot())
                     if op!="status" and not enabled() and not pilot:
                         result={"ok":True,"state":"disabled"}
                     else:
-                        result=transact(db_path,op,uid,payload["job"],payload["credits"],to_usd,is_unlimited(uid,None) if op=="reserve" else False)
+                        result=transact(db_path,op,uid,payload["job"],payload["credits"],to_usd,(is_unlimited(uid,None) or support_test(uid)) if op=="reserve" else False)
                 else:
                     raise ValueError("Invalid payload")
             except (ValueError,TypeError,KeyError,sqlite3.Error):
