@@ -6,6 +6,7 @@ import re
 import time
 
 import tornado.web
+from .web_pilot_access import support_test, pilot_allowed
 
 
 def bridge_mac(token, direction, timestamp, nonce, body):
@@ -38,7 +39,8 @@ def make_handler(token, is_unlimited, owner_id=0):
                     response={"ok":True,"version":1,"owner_scope":bool(owner_id),"owner_pilot_ready":bool(owner_id and is_unlimited(owner_id,None))}
                 elif set(request)=={"telegram_user_id"} and type(request["telegram_user_id"]) is int and 0<request["telegram_user_id"]<2**63:
                     # Only immutable IDs; do not grant rights from a stale or recycled username.
-                    response={"ok":True,"unlimited":bool(is_unlimited(request["telegram_user_id"],None)),
+                    response={"ok":True,"unlimited":bool(is_unlimited(request["telegram_user_id"],None) or support_test(request["telegram_user_id"])),
+                              "pilot":pilot_allowed(request["telegram_user_id"],owner_id),
                               "owner":bool(owner_id and request["telegram_user_id"]==owner_id)}
                 else:
                     raise ValueError()
