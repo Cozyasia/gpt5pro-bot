@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import base64
-import json
+import io
 import os
 from pathlib import Path
 from typing import Any, Protocol
@@ -44,24 +44,38 @@ def build_selfie_prompt(prompt: str, preset: str = "celebrity") -> str:
     )
 
 
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+NANO_BANANA_REPLACEMENT_MODEL = "gemini-nano-banana-2.1"
+
+
+def verified_image(data: bytes) -> tuple[bytes, str]:
+    from PIL import Image
+    if not data or len(data) > MAX_IMAGE_BYTES:
+        raise ValueError("Invalid image byte count")
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            mime = {"PNG":"image/png","JPEG":"image/jpeg","WEBP":"image/webp"}.get(image.format)
+            if not mime or not 1 <= image.width * image.height <= 4096 * 4096:
+                raise ValueError("Invalid image format or dimensions")
+            image.verify()
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("Invalid image payload") from exc
+    return data, mime
+
+
 def _extract_image_bytes(payload: Any) -> tuple[bytes, str] | None:
     if isinstance(payload, dict):
+        if payload.get("thought") is True:
+            return None
         for key in ("b64_json", "base64", "data"):
             value = payload.get(key)
-            if isinstance(value, str) and len(value) > 100:
+            if isinstance(value, str) and 100 < len(value) <= ((MAX_IMAGE_BYTES + 2) // 3) * 4:
                 try:
-                    return base64.b64decode(value), "image/png"
+                    return verified_image(base64.b64decode(value, validate=True))
                 except (ValueError, base64.binascii.Error):
                     pass
-        for key in ("image", "generated_image", "output", "content", "candidates", "data", "result", "response"):
+        for key in ("inlineData","inline_data","image","generated_image","output","content","candidates","parts","data","result","response"):
             result = _extract_image_bytes(payload.get(key))
-            if result:
-                return result
-        url = payload.get("url")
-        if isinstance(url, str) and url.startswith(("https://", "http://")):
-            return None
-        for value in payload.values():
-            result = _extract_image_bytes(value)
             if result:
                 return result
     elif isinstance(payload, list):
@@ -102,12 +116,12 @@ class OpenAISelfieClient:
                 item = (payload.get("data") or [{}])[0]
                 encoded = item.get("b64_json") if isinstance(item, dict) else None
                 if encoded:
-                    return base64.b64decode(encoded), "image/png"
+                    return verified_image(base64.b64decode(encoded, validate=True))
                 url = item.get("url") if isinstance(item, dict) else None
                 if url:
                     downloaded = client.get(url)
                     downloaded.raise_for_status()
-                    return downloaded.content, downloaded.headers.get("content-type", "image/png").split(";", 1)[0]
+                    return verified_image(downloaded.content)
                 raise RuntimeError("Image edit provider returned no image")
         except httpx.TimeoutException as exc:
             raise RuntimeError(f"Selfie image generation timed out after {self.timeout:g}s") from exc
@@ -151,7 +165,7 @@ class CometSelfieClient:
                 result = _extract_image_bytes(response.json())
                 if result:
                     return result
-                raise RuntimeError(f"Comet image edit returned no image: {json.dumps(response.json(), ensure_ascii=False)[:700]}")
+                raise RuntimeError("Comet image edit returned no valid image")
         except httpx.TimeoutException as exc:
             raise RuntimeError(f"Comet image generation timed out after {self.timeout:g}s") from exc
 
@@ -201,7 +215,10 @@ class SelfieProvider:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         mime_type = str(payload.get("mime_type", "image/jpeg"))
         result_bytes, result_mime = self.client.generate(reference_path.read_bytes(), prompt, mime_type)
-        output_path.write_bytes(result_bytes)
+        result_bytes, result_mime = verified_image(result_bytes)
+        temporary = output_path.with_suffix(".partial")
+        temporary.write_bytes(result_bytes)
+        temporary.replace(output_path)
         return ProviderResult(
             {"image_path": str(output_path), "mime_type": result_mime, "size_bytes": len(result_bytes)},
             {"kind": "selfie", "preset": payload.get("preset", "celebrity")},
