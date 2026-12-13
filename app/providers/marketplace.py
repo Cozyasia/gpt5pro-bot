@@ -477,9 +477,11 @@ class MarketplaceProvider:
                 if not isinstance(image_url, str) or not image_url:
                     raise RuntimeError("Comet did not return a product image")
                 raw_image_content = _image_bytes(image_url)
-                if index == 1:
-                    infographic_source = raw_image_content
                 image_content = format_marketplace_image(raw_image_content, marketplace.value)
+                if index == 1:
+                    # Use the same full-bleed, platform-sized canvas as the
+                    # cover. Overlay facts directly, without a new panel.
+                    infographic_source = image_content
                 image_path = _write_image(task_directory, f"{index:02d}-{name}.png", image_content)
                 generated.append((name, image_path))
         finally:
