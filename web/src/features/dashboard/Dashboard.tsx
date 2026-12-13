@@ -8,6 +8,8 @@ import { SelfieWorkspace } from '../selfie/SelfieWorkspace';
 import { MarketplaceWorkspace } from '../marketplace/MarketplaceWorkspace';
 import { BillingWorkspace } from '../billing/BillingWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
+import { MusicClipWorkspace } from '../music/MusicClipWorkspace';
+import { VideoWorkspace } from '../video/VideoWorkspace';
 import { TextWorkspace } from '../text/TextWorkspace';
 import type { TextMode } from '../text/TextWorkspace';
 import { WorkWorkspace } from '../work/WorkWorkspace';
@@ -213,13 +215,15 @@ export function Dashboard() {
   const featureSelfie = searchParams.get('feature') === 'selfie';
   const featureMarketplace = searchParams.get('feature') === 'marketplace';
   const featureMusic = searchParams.get('feature') === 'music';
+  const featureVideo = searchParams.get('feature') === 'video' || (searchParams.get('section') === 'scenarios' && searchParams.get('mode') === 'video');
+  const [musicTool,setMusicTool]=useState<'music'|'clip'>('music');
   const requestedTextMode = searchParams.get('feature');
   const featureTextMode: TextMode | null = requestedTextMode === 'study' || requestedTextMode === 'work' || requestedTextMode === 'assistant' ? requestedTextMode : null;
-  const sectionScenarios = searchParams.get('section') === 'scenarios';
+  const sectionScenarios = searchParams.get('section') === 'scenarios' && !featureVideo;
   const sectionBilling = searchParams.get('section') === 'billing';
   const [isAuthenticated, setIsAuthenticated] = useState(hasSession());
   const sectionModels = searchParams.get('section') === 'models'
-    || (!isAuthenticated && !sectionScenarios && !sectionBilling && !featureMedicine && !featureSelfie && !featureMarketplace && !featureMusic && !featureTextMode);
+    || (!isAuthenticated && !sectionScenarios && !sectionBilling && !featureMedicine && !featureSelfie && !featureMarketplace && !featureMusic && !featureVideo && !featureTextMode);
   const [credits, setCredits] = useState<number | null>(null);
   const [unlimited,setUnlimited]=useState<boolean|null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -565,11 +569,19 @@ export function Dashboard() {
         <section className="dashboard-content">
           <ReturnToModes />
           {featureTextMode === 'work'
-            ? <WorkWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} onOpenMarketplace={() => { window.location.assign('/app?feature=marketplace'); }} initialWorkflow={searchParams.get('workflow') || undefined} />
-            : <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} balanceCredits={credits} onRefresh={loadCabinet} />}
+            ? <WorkWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks.filter(task=>task.kind==="text")} mediaTasks={tasks} embeddedMedia balanceCredits={credits} unlimited={unlimited} onRefresh={loadCabinet} onOpenMarketplace={() => { window.location.assign('/app?feature=marketplace'); }} initialWorkflow={searchParams.get('workflow') || undefined} />
+            : <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks.filter(task=>task.kind==="text")} balanceCredits={credits} unlimited={unlimited} onRefresh={loadCabinet} />}
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href={'/app?feature=' + featureTextMode}>{featureTextMode === 'study' ? '🎓 Учёба' : featureTextMode === 'work' ? '💼 Работа' : '🧠 Ассистент'}</a><a className="create" href={'/app?feature=' + featureTextMode + '#text-form'}>+</a><a href="/app?section=billing">Профиль</a></nav>
+      {authDialog}
+    </main>
+  );
+
+  if (featureVideo) return (
+    <main className="cabinet">
+      <TopBar cabinet authenticated={isAuthenticated} onLogin={() => setAuthRequired(true)} />
+      <div className="cabinet-layout shell"><aside className="sidebar"><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a className="active" href="/app?feature=video">AI-Видео</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside><section className="dashboard-content"><ReturnToModes /><h1>AI-Видео</h1><VideoWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} tasks={tasks} onRefresh={loadCabinet} /></section></div>
       {authDialog}
     </main>
   );
@@ -581,7 +593,7 @@ export function Dashboard() {
         <aside className="sidebar"><div className="profile-chip"><span className="avatar">N</span><span>Мой NEYRONIX</span></div><nav aria-label="Основная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Каталог моделей</a><a href="/app?section=scenarios">Готовые сценарии</a><a href="/app?feature=marketplace">Marketplace</a><a className="active" href="/app?feature=music">Музыка</a><a href="/app#projects">Проекты</a><a href="/app?section=billing">Кредиты и тариф</a></nav></aside>
         <section className="dashboard-content">
           <ReturnToModes />
-          <MusicWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />
+          <div className="text-suggestions" aria-label="Музыкальные сценарии"><button type="button" onClick={()=>setMusicTool('music')}>Создать музыку {musicTool==='music'?'✓':''}</button><button type="button" onClick={()=>setMusicTool('clip')}>Музыкальный клип {musicTool==='clip'?'✓':''}</button></div>{musicTool==='music'?<MusicWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} />:<MusicClipWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks} onRefresh={loadCabinet} />}
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href="/app?feature=music">♫ Музыка</a><a className="create" href="/app?feature=music">+</a><a href="/app?section=billing">Профиль</a></nav>
