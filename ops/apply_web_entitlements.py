@@ -23,5 +23,17 @@ source=source[:start]+'''def _wallet_total_take(user_id: int, usd: float) -> boo
     return debit_available(DB_PATH, int(user_id), usd, _credit_release_stale)
 
 '''+source[end:]
+# The verified direct model gets an exact, single-request contract.
+image_marker="async def _generate_openai_image_bytes(prompt: str) -> bytes | None:\n"
+if source.count(image_marker)!=1:
+    raise RuntimeError("Image adapter insertion point changed")
+source=source.replace(image_marker,image_marker+'''    if IMAGES_MODEL == "gpt-image-2.6-flare":
+        from neyrobot_prod.image_parity import direct_image
+        try:
+            return await asyncio.to_thread(direct_image, oai_img, prompt)
+        except Exception as exc:
+            log.warning("Verified image request failed: %s", type(exc).__name__)
+            return None
+''')
 compile(source,str(path),"exec")
 path.write_text(source,encoding="utf-8")

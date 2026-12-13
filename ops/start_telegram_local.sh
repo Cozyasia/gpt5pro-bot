@@ -15,6 +15,9 @@ if [ "${NEYRONIX_STAGING:-0}" = "1" ]; then
       echo "NEYRONIX_LIVE_PROVIDER_PROBE_FAILED"
     fi
   fi
+  if [ "${NEYRONIX_IMAGE_PARITY_PROBE:-}" = "20261213-v1" ]; then
+    python -u -m neyrobot_prod.image_parity || echo "TELEGRAM_IMAGE_PARITY unavailable"
+  fi
   exec python -u main.py
 fi
 export TELEGRAM_LOCAL_API_URL=http://127.0.0.1:8081
