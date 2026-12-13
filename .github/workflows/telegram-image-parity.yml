@@ -8,6 +8,7 @@ on:
       - work/canonical-image-cost-20261214
       - work/welcome-transfer-receiver-20261214
       - work/shared-topup-routing-20261214
+      - work/shared-welcome-onboarding-bot-20261214
 permissions:
   contents: read
 jobs:
