@@ -147,6 +147,7 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
   if (selected) {
     return <>
       <TextWorkspace key={selectedId} exportDeck={selectedId === "presentation" || selectedId === "catalog"} mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} unlimited={unlimited} onRefresh={onRefresh} billingHref={billingHref} />
+      {embeddedMedia && selectedId === 'property' && <section className="miniapp-extra-workflow"><h2>Создать видео по фото объекта</h2><p>Загрузите исходный кадр объекта, опишите сцену и проверьте стоимость до запуска. Сохраняйте фактические характеристики недвижимости.</p><ModelHub key="property-video" workspaceScope="property-video" initialCategory="video" isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks} /></section>}
       {embeddedMedia && selectedId === 'logo' && <section className="miniapp-extra-workflow"><h2>Создать логотип</h2><p>Перенесите утверждённую концепцию в описание изображения или напишите свой запрос. При необходимости добавьте референс. После расчёта подтвердите генерацию и получите изображение здесь.</p>
         <ModelHub key="work-logo" workspaceScope="work-logo" initialCategory="image" isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks} />
       </section>}
