@@ -51,7 +51,7 @@ def download_marketplace_image(
         image_path.relative_to(data_root)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Marketplace image is unavailable") from exc
-    if not ensure_local(image_path,user_id):
+    if not ensure_local(image_path,user.id):
         raise HTTPException(status_code=404, detail="Marketplace image is unavailable")
 
     filename = Path(str(image.get("name") or f"marketplace-{image_index + 1}.png")).name
