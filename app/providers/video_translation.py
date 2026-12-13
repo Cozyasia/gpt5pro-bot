@@ -4,6 +4,7 @@ import hmac
 import math
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -14,6 +15,7 @@ from app.providers.comet import CometVideoTaskPending, CometVideoSubmissionUnkno
 from app.providers.video_continue import probe, run_checked, ffmpeg
 from app.services.provider_media import download_provider_video
 from app.services.telegram_entitlements import bridge_enabled
+from app.services.durable_media import store, ensure_local, enabled as durable_enabled, StorageUnavailable
 
 LANGUAGES = {"ru": "Russian", "en": "English", "th": "Thai", "es": "Spanish"}
 ASSETS = {"source.mp4", "dub.mp3"}
@@ -208,6 +210,7 @@ class TranslationProvider:
         task=output.stem
         folder=self.data_dir/"translation_inputs"/task
         folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+        persistent=output.parent/(task+"-translation")
         output.parent.mkdir(parents=True,exist_ok=True)
         meta=validate_source(source,self.lip_sync,require_audio=not self.direct)
         duration=meta["seconds"]
@@ -219,11 +222,18 @@ class TranslationProvider:
             if final["audio"] and abs(final["seconds"]-duration)<=.35:
                 return ProviderResult({"video_path":str(output),"seconds":final["seconds"],"model":"kling-lipsync" if self.lip_sync else "video-dub"})
         visual=source
+        if not audio.is_file() and durable_enabled():
+            saved=persistent/"dub.mp3"
+            if ensure_local(saved):
+                shutil.copyfile(saved,audio)
         if not provider_id:
-            if self.direct:
-                self._script_audio(p["prompt"],folder,duration)
-            else:
-                self._dub(source,folder,duration,p["operation"])
+            if not audio.is_file():
+                if self.direct:
+                    self._script_audio(p["prompt"],folder,duration)
+                else:
+                    self._dub(source,folder,duration,p["operation"])
+            if durable_enabled():
+                store(audio,destination=persistent/"dub.mp3")
         elif not audio.is_file():
             raise CometVideoTaskPending(provider_id,"completed","Исходная озвучка недоступна для сборки")
         if self.lip_sync:
@@ -231,7 +241,12 @@ class TranslationProvider:
                 if not provider_id:
                     # Normalize source video to prevent rotation/timing mismatches.
                     normalized=folder/"source.mp4"
-                    mux(source,audio,normalized,duration)
+                    if not normalized.is_file() and durable_enabled() and ensure_local(persistent/"source.mp4"):
+                        shutil.copyfile(persistent/"source.mp4",normalized)
+                    if not normalized.is_file():
+                        mux(source,audio,normalized,duration)
+                    if durable_enabled():
+                        store(normalized,destination=persistent/"source.mp4")
                     identified=data_obj(self._post(client,"/kling/v1/videos/identify-face",{"video_url":self.publish(task,"source.mp4")}))
                     session=identified.get("session_id")
                     faces=identified.get("face_data") or identified.get("faces") or []
