@@ -76,7 +76,10 @@ def debit_available(db_path,user_id,usd,release_stale=lambda cur,uid:None):
 def enabled():
     return os.getenv("WEB_SHARED_WALLET_WRITE_ENABLED","")=="1"
 
-def make_handler(token,db_path,to_usd,is_unlimited):
+def owner_pilot():
+    return os.getenv("WEB_SHARED_WALLET_OWNER_PILOT","")=="1"
+
+def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
     class Handler(tornado.web.RequestHandler):
         def set_default_headers(self):
             self.set_header("Cache-Control","private, no-store")
@@ -92,15 +95,16 @@ def make_handler(token,db_path,to_usd,is_unlimited):
             try:
                 payload=json.loads(body)
                 if payload=={"op":"health"}:
-                    result={"ok":True,"version":1,"writes_enabled":enabled()}
+                    result={"ok":True,"version":1,"writes_enabled":enabled(),"owner_pilot":bool(owner_id and owner_pilot())}
                 elif set(payload)=={"op","telegram_user_id","job","credits"}:
                     op=payload["op"]
-                    if op!="status" and not enabled():
+                    uid=payload["telegram_user_id"]
+                    if type(uid) is not int or not 0<uid<2**63:
+                        raise ValueError("Invalid user")
+                    pilot=bool(owner_id and uid==owner_id and type(payload["credits"]) is int and payload["credits"]==0 and owner_pilot())
+                    if op!="status" and not enabled() and not pilot:
                         result={"ok":True,"state":"disabled"}
                     else:
-                        uid=payload["telegram_user_id"]
-                        if type(uid) is not int or not 0<uid<2**63:
-                            raise ValueError("Invalid user")
                         result=transact(db_path,op,uid,payload["job"],payload["credits"],to_usd,is_unlimited(uid,None) if op=="reserve" else False)
                 else:
                     raise ValueError("Invalid payload")
