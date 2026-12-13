@@ -49,7 +49,19 @@ def snapshot(runtime, catalog):
             result[key]=positive_int(runtime["_retail_credits"](cost))
         except (ValueError,TypeError,KeyError,OverflowError,ArithmeticError):
             result[key]=None
+    # Only public model identifiers and the endpoint classification are returned.
+    # No URLs, API keys, or upstream account information.
+    def model_value(key):
+        value=runtime.get(key)
+        return value if isinstance(value,str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}",value) else None
+    image_model=model_value("IMAGES_MODEL")
+    quality=model_value("OPENAI_IMAGE_QUALITY")
+    image_contract={"model":image_model,"quality":quality,
+        "official_endpoint":str(runtime.get("IMAGES_BASE_URL","")).rstrip("/")=="https://api.openai.com/v1",
+        "single_request":image_model=="gpt-image-2.6-flare",
+        "size":"1024x1024","complexity":"low" if image_model=="gpt-image-2.6-flare" else None}
     return {"ok":True,"version":1,"packages":packages,"retail_references":result,
+            "image_contract":image_contract,"selfie_model":model_value("COMET_IMAGE_EDIT_MODEL"),
             "credit_scale_v1":runtime.get("NEYRONIX_USD_CREDITS_ENABLED") is True}
 
 def make_handler(token,runtime,catalog):
