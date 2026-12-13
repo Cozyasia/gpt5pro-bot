@@ -20,6 +20,8 @@ def resolve_work_input(db, user_id, kind, payload):
     if not isinstance(prompt, str):
         raise ValueError("Некорректный текст")
     if kind == "work_analysis":
+        if payload.get("work_workflow") not in (None,"analysis_file","study_file"):
+            raise ValueError("Неизвестный сценарий анализа файла")
         if len(ids) != 1 or not prompt.strip() or len(prompt) > 4000:
             raise ValueError("Загрузите один файл и укажите вопрос до 4000 символов")
         mimes = set(DOC_TYPES) | IMAGE_TYPES

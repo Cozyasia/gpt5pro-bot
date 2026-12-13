@@ -6,6 +6,7 @@ import { MusicWorkspace } from '../music/MusicWorkspace';
 import { MusicClipWorkspace } from '../music/MusicClipWorkspace';
 import { ModelHub } from '../models/ModelHub';
 import { VideoWorkspace, type VideoTool } from '../video/VideoWorkspace';
+import { StudyWorkspace } from '../study/StudyWorkspace';
 import { TextWorkspace, TextMode } from '../text/TextWorkspace';
 import { WorkWorkspace } from '../work/WorkWorkspace';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
@@ -234,7 +235,7 @@ export function MiniApp() {
         {feature === 'marketplace' && <MarketplaceWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />}
         {feature === 'music' && <><div className="text-suggestions" aria-label="Музыкальные сценарии"><button type="button" onClick={()=>setMusicTool('music')}>Создать музыку {musicTool==='music'?'✓':''}</button><button type="button" onClick={()=>{setMusicTool('clip');if(authenticated)void loadAccount().catch(()=>undefined);}}>Музыкальный клип {musicTool==='clip'?'✓':''}</button></div>{musicTool==='music'?<MusicWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} billingHref={billingHref} />:<MusicClipWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} onRefresh={loadAccount} />}</>}
         {feature === 'work' && <WorkWorkspace key={selectedWorkflow || 'work-tools'} isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow={selectedWorkflow || undefined} onWorkflowSelect={selectWorkWorkflow} embeddedMedia mediaTasks={tasks} onOpenMarketplace={() => navigate('marketplace')} />}
-        {feature === 'study' && <TextWorkspace mode="study" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadAccount} billingHref={billingHref} />}
+        {feature === 'study' && <StudyWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} tasks={tasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
         {feature === 'celebrity' && <SelfieWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}

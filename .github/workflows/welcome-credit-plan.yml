@@ -8,6 +8,7 @@ on:
       - work/shared-paid-routing-20261214
       - work/shared-welcome-onboarding-20261214
       - work/assistant-context-20261214
+      - work/study-files-20261214
 permissions:
   contents: read
 jobs:
@@ -22,6 +23,7 @@ jobs:
           python-version: '3.12'
       - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2 fastapi==0.141.1 starlette==1.6.0 Pillow==10.4.0 imageio-ffmpeg==0.6.0 "websockets>=15,<17" openai==1.51.0 python-multipart cryptography beautifulsoup4 PyPDF2 python-docx openpyxl
       - run: python -m compileall -q app
+      - run: python -m unittest discover -s tests -p test_study_file_http.py -v
       - run: python -m unittest discover -s tests -p test_assistant_context_http.py -v
       - run: python -m unittest discover -s tests -p test_welcome_credit_plan.py -v
       - run: python -m unittest discover -s tests -p test_welcome_migration.py -v
@@ -57,4 +59,4 @@ jobs:
       - run: |
           BROWSER="$(node -e "process.stdout.write(require('playwright').chromium.executablePath())")"
           sudo ln -sf "$BROWSER" /usr/bin/chromium
-          npx playwright test native-workspace-parity.spec.ts miniapp-marketplace.spec.ts assistant-context.spec.ts
+          npx playwright test native-workspace-parity.spec.ts miniapp-marketplace.spec.ts assistant-context.spec.ts study-files.spec.ts
