@@ -86,7 +86,9 @@ def video_stage(model, size, seconds, *, reference):
         raise TariffUnavailable("Video model unavailable")
     if type(seconds) is not int or not 4 <= seconds <= 30:
         raise TariffUnavailable("Invalid video duration")
-    if size not in ("1280x720", "720x1280", "720x720"):
+    if size not in ("854x480", "752x560", "640x640", "560x752", "480x854", "992x432",
+                    "1280x720", "1112x834", "960x960", "834x1112", "720x1280", "1470x630",
+                    "720x720", "1920x1080", "3840x2160"):
         raise TariffUnavailable("Video size has no verified tariff")
     return Stage(f"video:{model}:{size}:{'i2v' if reference else 't2v'}:second", seconds)
 
@@ -134,12 +136,28 @@ def stage_plan(provider, kind, payload, *, media_size=None):
         return (video_stage(MODEL, size, SCENE_SECONDS, reference=bool(payload.get("asset_ids"))),
                 video_stage(MODEL, size, SCENE_SECONDS, reference=True),
                 Stage("local:music-clip:assembly:job")), True
+    if kind in {"video_dub", "video_translate_lipsync", "video_lipsync"}:
+        # Fixed ceilings for the actual validated input limits (10s / 60s),
+        # not a client-supplied duration. Include all external stages.
+        limit = 60 if kind == "video_dub" else 10
+        stt = os.getenv("OPENAI_STT_MODEL", "whisper-1")
+        tts = os.getenv("OPENAI_TTS_MODEL", "tts-1")
+        stages = []
+        if not getattr(provider, "direct", False):
+            stages.extend((Stage(f"stt:{stt}:translation-{limit}s:job"),
+                           Stage(f"text:{provider.text_model}:translation-{limit}s:job")))
+        stages.append(Stage(f"tts:openai:{tts}:translation-{limit}s:job"))
+        if getattr(provider, "lip_sync", False):
+            stages.extend((Stage("video:kling:identify-face:job"),
+                           Stage("video:kling:advanced-lip-sync:10s:job")))
+        stages.append(Stage("local:translation:assembly:job"))
+        return tuple(stages), True
     if kind == "image" and getattr(provider, "provider_name", "") == "comet-images":
         model = provider._provider_model(payload)
         return (image_stage(model, str(payload.get("size") or "1024x1024"),
                             str(payload.get("quality") or "low"),
                             reference=bool(payload.get("asset_ids") or payload.get("reference_asset_id") or payload.get("reference_path"))),), False
-    if kind == "audio" and getattr(provider, "client", None) is not None:
+    if kind == "audio" and getattr(provider, "client", None) is not None and provider.capabilities().provider_name == "comet-suno":
         model = getattr(provider.client, "model", None)
         if not isinstance(model, str) or not model:
             raise TariffUnavailable("Music model unavailable")
@@ -162,6 +180,17 @@ def mode():
     return value
 
 
+def strict_scope(kind, payload):
+    raw = os.getenv("WEB_TARIFF_STRICT_KINDS", "").strip()
+    if not raw:
+        return True
+    scopes = {v.strip() for v in raw.split(",") if v.strip()}
+    if not scopes:
+        raise TariffUnavailable("Invalid tariff scope")
+    specific = f"{kind}:{payload.get('output', '')}" if kind == "marketplace" else kind
+    return kind in scopes or specific in scopes
+
+
 def effective_price(provider, kind, payload, legacy_credits, *, unlimited=False, media_size=None):
     """The same function is used at estimate, confirm and retry."""
     if unlimited:
@@ -169,10 +198,11 @@ def effective_price(provider, kind, payload, legacy_credits, *, unlimited=False,
     selected = mode()
     if selected == "legacy":
         return legacy_credits
+    strict = selected == "strict" and strict_scope(kind, payload)
     try:
         candidate = price_for(provider, kind, payload, media_size=media_size)
     except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, RuntimeError) as exc:
-        if selected == "strict":
+        if strict:
             raise TariffUnavailable("Тариф этой операции пока не подтверждён") from exc
         return legacy_credits
-    return candidate if selected == "strict" else legacy_credits
+    return candidate if strict else legacy_credits
