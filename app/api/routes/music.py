@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 from pathlib import Path
+from app.services.durable_media import ensure_local
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -41,7 +42,7 @@ def _music_track(task_id: str, track_index: int, user_id: int, http_request: Req
         audio_path.relative_to(data_root)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Аудиофайл недоступен") from exc
-    if not audio_path.is_file():
+    if not ensure_local(audio_path,user_id):
         raise HTTPException(status_code=404, detail="Аудиофайл недоступен")
     name = Path(str(item.get("name") or f"neyronix-track-{track_index + 1}.mp3")).name
     mime_type = str(item.get("mime_type") or "audio/mpeg")
