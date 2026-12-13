@@ -151,3 +151,14 @@ if os.getenv("WEB_WALLET_MIGRATION_AUDIT","").strip()=="1":
         print("WEB_WELCOME_CREDIT_PLAN "+json.dumps(plan(db),separators=(",",":")),flush=True)
     except Exception as exc:
         print("WEB_WALLET_MIGRATION_AUDIT unavailable:"+type(exc).__name__,flush=True)
+
+
+if os.getenv("WEB_TEXT_CONTEXT_PROBE","")=="20261214-v1":
+    from threading import Thread
+    def _text_context_probe():
+        try:
+            from app.services.text_context_probe import run
+            run(app.state.providers)
+        except Exception as exc:
+            print("WEB_TEXT_CONTEXT_PROBE unavailable:"+type(exc).__name__,flush=True)
+    Thread(target=_text_context_probe,name="text-context-probe",daemon=True).start()
