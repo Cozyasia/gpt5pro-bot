@@ -60,6 +60,19 @@ def transact(db_path,op,user_id,job,credits,to_usd,unlimited=False):
         conn.execute("UPDATE credit_ledger SET status='charged',updated_ts=? WHERE tx_id=?",(int(time.time()),tx))
         return {"ok":True,"state":"charged"}
 
+def debit_available(db_path,user_id,usd,release_stale=lambda cur,uid:None):
+    amount=float(usd)
+    if type(user_id) is not int or user_id<=0 or not math.isfinite(amount) or amount<0:
+        return False
+    with sqlite3.connect(Path(db_path).resolve().as_uri()+"?mode=rw",uri=True,timeout=30) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur=conn.cursor()
+        release_stale(cur,user_id)
+        cur.execute("INSERT OR IGNORE INTO wallet(user_id) VALUES (?)",(user_id,))
+        cur.execute("UPDATE wallet SET usd=COALESCE(usd,0)-? WHERE user_id=? AND COALESCE(usd,0)+1e-9 >= ? + (SELECT COALESCE(SUM(retail_usd),0) FROM credit_ledger WHERE user_id=? AND status='reserved')",
+                    (amount,user_id,amount,user_id))
+        return cur.rowcount==1
+
 def enabled():
     return os.getenv("WEB_SHARED_WALLET_WRITE_ENABLED","")=="1"
 
