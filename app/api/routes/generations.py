@@ -151,7 +151,7 @@ def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str
 
 
 def validate_image_request(payload: dict) -> None:
-    if any(key in payload for key in ("reference_path","reference_paths","mime_type","output_path","provider_progress","image_path")) or any(str(key).startswith("_") for key in payload):
+    if set(payload)-{"model_id","prompt","asset_ids","reference_asset_id"}:
         raise HTTPException(422,"Недопустимые параметры изображения")
     ids = payload.get("asset_ids", [])
     if not isinstance(ids,list) or len(ids)>1 or any(not isinstance(i,str) or not 1<=len(i)<=64 for i in ids):
@@ -172,8 +172,21 @@ def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
         asset = session.get(Asset, asset_id)
         if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
             raise HTTPException(status_code=409, detail="Uploaded reference image is required")
-        if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
-            raise HTTPException(status_code=400, detail="Reference must be a PNG, JPEG or WebP image")
+        if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"} or not 0<asset.size_bytes<=12*1024*1024:
+            raise HTTPException(status_code=400, detail="Reference must be a PNG, JPEG or WebP image up to 12 MiB")
+        from app.services.durable_media import root
+        from app.providers.selfie import verified_image
+        path=Path(asset.storage_path).resolve()
+        if not path.is_relative_to(root()/"assets"/str(user.id)) or not ensure_local(path,user.id):
+            raise HTTPException(422,"Исходное изображение недоступно")
+        try:
+            if path.stat().st_size!=asset.size_bytes:
+                raise ValueError("Reference size mismatch")
+            _,actual_mime=verified_image(path.read_bytes())
+            if actual_mime!=asset.mime_type:
+                raise ValueError("Reference MIME mismatch")
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,"Некорректное исходное изображение") from exc
         resolved = dict(payload)
         resolved["reference_asset_id"] = asset.id
         resolved["reference_path"] = asset.storage_path
@@ -313,6 +326,8 @@ def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str,
 def public_task_result(task: GenerationTask) -> object:
     if task.state is not TaskState.COMPLETED and isinstance(task.result,dict) and any(k in task.result for k in ("_media_pending","_wallet_failure")):
         return None
+    if task.kind=="image" and task.state is TaskState.COMPLETED and isinstance(task.result,dict) and task.result.get("image_path"):
+        return {"image_url":f"/api/v1/tasks/{task.id}/image","model":task.result.get("model")}
     if task.kind == "work_speech" and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         return {"text": result.get("text"), "audio_url": f"/api/v1/work/tasks/{task.id}/speech" if result.get("audio_path") else None}
@@ -381,6 +396,7 @@ def estimate_generation(
 ):
     if payload.kind == "image":
         validate_image_request(payload.payload)
+        prepare_image_payload(db,user,payload.payload)
     if payload.kind == "video":
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
@@ -471,6 +487,7 @@ def confirm_generation(
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
     if payload.kind == "image":
         validate_image_request(payload.payload)
+        prepare_image_payload(db,user,payload.payload)
     if payload.kind == "video":
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
@@ -725,6 +742,57 @@ def get_task(
     }
 
 
+def _photo_file(db,task_id,uid):
+    try:
+        task=TaskService(db).get_task(task_id,uid)
+    except KeyError as exc:
+        raise HTTPException(404,"Image task not found") from exc
+    if task.kind!="image" or task.state is not TaskState.COMPLETED:
+        raise HTTPException(409,"Image not ready")
+    from app.services.durable_media import root
+    result=task.result if isinstance(task.result,dict) else {}
+    raw=result.get("image_path")
+    expected=root()/"generated"/str(uid)/(task.id+".png")
+    if not isinstance(raw,str) or Path(raw).resolve()!=expected.resolve() or not ensure_local(expected,uid):
+        raise HTTPException(404,"Stored image unavailable")
+    return FileResponse(expected,media_type="image/png",filename=f"neyronix-{task.id}.png",headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
+
+@router.get("/tasks/{task_id}/image")
+def get_task_image(task_id:str,user:User=Depends(get_current_user),db:Database=Depends(get_database)):
+    return _photo_file(db,task_id,user.id)
+
+def _photo_signature(encoded,secret):
+    import hmac,hashlib
+    return hmac.new(secret.encode(),("photo-download-v1."+encoded).encode(),hashlib.sha256).hexdigest()
+
+@router.post("/tasks/{task_id}/image/download-link")
+def photo_download_link(task_id:str,request:Request,user:User=Depends(get_current_user),db:Database=Depends(get_database)):
+    import base64,json,time
+    from urllib.parse import urlencode
+    _photo_file(db,task_id,user.id)
+    encoded=base64.urlsafe_b64encode(json.dumps({"task":task_id,"sub":user.id,"exp":int(time.time())+300},separators=(",",":")).encode()).decode().rstrip("=")
+    token=encoded+"."+_photo_signature(encoded,request.app.state.token_secret)
+    url=request.url_for("photo_download_file",task_id=task_id)
+    if url.scheme!="https" and url.hostname not in {"localhost","127.0.0.1"}:
+        url=url.replace(scheme="https")
+    return {"url":f"{url}?{urlencode({'token':token})}","file_name":f"neyronix-{task_id}.png","expires_in":300}
+
+@router.get("/tasks/{task_id}/image/file",name="photo_download_file")
+def photo_download_file(task_id:str,token:str,request:Request,db:Database=Depends(get_database)):
+    import base64,json,time,hmac
+    try:
+        if len(token)>2048:
+            raise ValueError("Invalid token")
+        encoded,sig=token.split(".",1)
+        if not hmac.compare_digest(sig,_photo_signature(encoded,request.app.state.token_secret)):
+            raise ValueError("Invalid signature")
+        claims=json.loads(base64.urlsafe_b64decode(encoded+"="*(-len(encoded)%4)))
+        if claims["task"]!=task_id or type(claims["sub"]) is not int or int(claims["exp"])<=int(time.time()):
+            raise ValueError("Invalid claims")
+    except (ValueError,TypeError,KeyError) as exc:
+        raise HTTPException(403,"Invalid or expired download") from exc
+    return _photo_file(db,task_id,claims["sub"])
+
 @router.get("/tasks/{task_id}/video")
 def get_task_video(
     task_id: str,
@@ -769,7 +837,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
+    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"image","talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
         raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):

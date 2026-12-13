@@ -133,8 +133,11 @@ def run_generation_task(
         return
     try:
         output=append_sources(result.output,research_sources,provider_payload.get('_research_scope')) if research_sources else result.output
-    except ValueError as exc:
-        _settle_failure(db,task.id,str(exc),provider.capabilities().provider_name)
+        if task.kind=="image" and not model_id.startswith("comet:") and getattr(getattr(provider,"client",None),"model",None)=="gpt-image-2.6-flare":
+            from app.services.photo_delivery import persist_native_image
+            output=persist_native_image(output,task.user_id,task.id,provider.client.model)
+    except (ValueError,OSError) as exc:
+        _settle_failure(db,task.id,"Не удалось подготовить результат изображения. Кредиты не списаны." if task.kind=="image" else str(exc),provider.capabilities().provider_name)
         return
     _persist_and_settle(db,task,output,provider.capabilities().provider_name)
 

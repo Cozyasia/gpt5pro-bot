@@ -128,6 +128,8 @@ export type ApiClient = {
   getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
+  downloadPhoto: (taskId:string) => Promise<string>;
+  createPhotoDownload: (taskId:string) => Promise<{url:string;file_name:string;expires_in:number}>;
   downloadVideo: (taskId: string) => Promise<string>;
   getVideoToolsStatus: () => Promise<{continuation: boolean; checks: Record<string, boolean>}>;
   getMusicClipStatus: () => Promise<{ready:boolean;owner_pilot:boolean;checks:Record<string,boolean>;seconds:number}>;
@@ -215,6 +217,15 @@ export const apiClient: ApiClient = {
     return request(`${API_BASE}/api/v1/catalog/scenarios${suffix}`);
   },
   getTask: (taskId) => request<Task>(`${API_BASE}/api/v1/tasks/${taskId}`),
+  createPhotoDownload: taskId => request(`${API_BASE}/api/v1/tasks/${taskId}/image/download-link`, {method:'POST'}),
+  downloadPhoto: async taskId => {
+    const headers=new Headers();
+    const token=window.localStorage.getItem(TOKEN_KEY);
+    if(token) headers.set('Authorization', 'Bearer '+token);
+    const response=await fetch(`${API_BASE}/api/v1/tasks/${taskId}/image`,{headers});
+    if(!response.ok) throw new Error('Не удалось загрузить изображение: '+response.status);
+    return URL.createObjectURL(await response.blob());
+  },
   downloadSelfieImage: async (taskId) => {
     const token = window.localStorage.getItem(TOKEN_KEY);
     const headers = new Headers();

@@ -168,10 +168,11 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
   const videoRawUrl = typeof value.video_url === 'string' ? value.video_url : null;
   const rawUrl = typeof value.image_url === 'string' ? value.image_url : videoRawUrl || (typeof value.url === 'string' ? value.url : null);
   const isProtectedVideo = Boolean(videoRawUrl && videoRawUrl.startsWith('/api/'));
-  if (isProtectedVideo && !mediaUrl) return <p>{mediaError || 'Подготавливаем видеоплеер…'}</p>;
+  const protectedPhoto = Boolean(!videoRawUrl && rawUrl?.startsWith('/api/'));
+  if ((isProtectedVideo || protectedPhoto) && !mediaUrl) return <p>{mediaError || 'Подготавливаем результат…'}</p>;
   const url = mediaUrl || (rawUrl ? apiMediaUrl(rawUrl) : null);
   if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><div className="model-result-actions">{onDownload && isProtectedVideo ? <button className="button primary" type="button" onClick={onDownload}>Скачать видео ↓</button> : <a className="button primary" href={url} download={"neyronix-video-" + task.id + ".mp4"}>Скачать видео ↓</a>}<small>Файл сохранится в загрузки устройства.</small></div></div>;
-  if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a></div>;
+  if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" />{protectedPhoto && onDownload ? <button className="button primary" type="button" onClick={onDownload}>Скачать изображение ↓</button> : <a className="model-result-link" href={url} download={url.startsWith("data:image/")?"neyronix-image-"+task.id:undefined} target="_blank" rel="noreferrer">Открыть результат ↗</a>}</div>;
   return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
 }
 
@@ -193,6 +194,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   const [pendingQuote, setPendingQuote] = useState<PendingModelQuote | null>(null);
   const availableModels = useMemo(() => models.filter((model) => (!workspaceScope || !initialCategory || model.category === initialCategory) && (!requireImageReference || (model.category === 'image' && model.web_enabled && model.status === 'ready' && model.image_edit_enabled === true))), [models, workspaceScope, initialCategory, requireImageReference]);
   const [task, setTask] = useState<Task | null>(null);
+  const [recentTasks,setRecentTasks]=useState<Task[]>([]);
   const [videoMediaUrl, setVideoMediaUrl] = useState<string | null>(null);
   const [videoMediaError, setVideoMediaError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -206,6 +208,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     activeTaskIdRef.current = next.id;
     saveActiveTaskId(next.id, workspaceScope);
     setTask(next);
+    setRecentTasks(prev=>[next,...prev.filter(t=>t.id!==next.id)].slice(0,20));
   };
 
   useEffect(() => {
@@ -230,39 +233,18 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     return () => URL.revokeObjectURL(referencePreview);
   }, [referencePreview]);
 
-  const protectedVideoUrl = task?.state === 'completed'
-    && task.kind === 'video'
-    && task.result
-    && typeof task.result === 'object'
-    && typeof (task.result as Record<string, unknown>).video_url === 'string'
-    && String((task.result as Record<string, unknown>).video_url).startsWith('/api/')
-    ? String((task.result as Record<string, unknown>).video_url)
-    : null;
-
-  useEffect(() => {
-    if (!protectedVideoUrl || !task) {
-      setVideoMediaUrl(null);
-      setVideoMediaError(null);
-      return undefined;
-    }
-    let disposed = false;
-    let objectUrl: string | null = null;
-    setVideoMediaUrl(null);
-    setVideoMediaError(null);
-    void apiClient.downloadVideo(task.id)
-      .then((url) => {
-        objectUrl = url;
-        if (disposed) URL.revokeObjectURL(url);
-        else setVideoMediaUrl(url);
-      })
-      .catch((reason) => {
-        if (!disposed) setVideoMediaError(reason instanceof Error ? reason.message : 'Не удалось подготовить видеоплеер.');
-      });
-    return () => {
-      disposed = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [protectedVideoUrl, task?.id]);
+  const mediaResult=task?.state==='completed' && task.result && typeof task.result==='object'?task.result as Record<string,unknown>:null;
+  const rawProtectedUrl=task?.kind==='image'?mediaResult?.image_url:task?.kind==='video'?mediaResult?.video_url:null;
+  const protectedMediaUrl=typeof rawProtectedUrl==='string' && rawProtectedUrl.startsWith('/api/')?rawProtectedUrl:null;
+  useEffect(()=>{
+    setVideoMediaUrl(null);setVideoMediaError(null);
+    if(!protectedMediaUrl || !task || !isAuthenticated) return;
+    let disposed=false;let objectUrl:string|null=null;
+    void (task.kind==='image'?apiClient.downloadPhoto(task.id):apiClient.downloadVideo(task.id)).then(url=>{
+      objectUrl=url;if(disposed)URL.revokeObjectURL(url);else setVideoMediaUrl(url);
+    }).catch(reason=>{if(!disposed)setVideoMediaError(reason instanceof Error?reason.message:'Не удалось загрузить результат.');});
+    return ()=>{disposed=true;if(objectUrl)URL.revokeObjectURL(objectUrl);};
+  },[protectedMediaUrl,task?.id,isAuthenticated]);
 
   useEffect(() => {
     void apiClient.getModels().then((response) => { setModels(response.items); setCategories(response.categories); setCatalogMeta(response.meta?.comet || null); }).catch(() => undefined);
@@ -295,7 +277,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     return matchesCategory && (!query.trim() || haystack.includes(query.trim().toLowerCase()));
   }).sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name)), [availableModels, category, query]);
 
-  const modelHistory = useMemo(() => initialTasks.filter((item) => item.kind === (category === 'image' ? 'image' : 'video') && item.id !== task?.id).slice(0, 5), [initialTasks, task?.id, category]);
+  const modelHistory = useMemo(() => Array.from(new Map([...initialTasks,...recentTasks].map(item=>[item.id,item])).values()).filter((item) => item.kind === (category === 'image' ? 'image' : 'video') && item.id !== task?.id).slice(0, 20), [initialTasks,recentTasks,task?.id,category]);
 
   const selectTask = (selectedTask: Task) => {
     updateTask(selectedTask);
@@ -333,6 +315,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
 
   const chooseReference = (file: File | null) => {
     setPendingQuote(null);
+    if(file && (!['image/png','image/jpeg','image/webp'].includes(file.type)||!file.size||file.size>12*1024*1024)){setError('Выберите PNG, JPEG или WebP до 12 МБ.');return;}
     setReferenceFile(file);
     setReferencePreview(file ? URL.createObjectURL(file) : null);
     setReferenceSaving(Boolean(file));
@@ -372,9 +355,9 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   }, [task?.id]);
 
   const downloadResult = async () => {
-    if (!task || task.kind !== 'video') return;
+    if (!task || !['image','video'].includes(task.kind)) return;
     try {
-      const file = await apiClient.createVideoDownload(task.id);
+      const file = await (task.kind==='image'?apiClient.createPhotoDownload(task.id):apiClient.createVideoDownload(task.id));
       const tg = window.Telegram?.WebApp;
       if (tg?.downloadFile) tg.downloadFile({url:file.url,file_name:file.file_name}, accepted => {if(!accepted)setNotice('Скачивание не подтверждено.');});
       else if (tg?.openLink) tg.openLink(file.url);
@@ -382,12 +365,13 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     } catch (reason) {setError(reason instanceof Error ? reason.message : 'Не удалось скачать видео.');}
   };
 
-  const requireConfirmation = Boolean(workspaceScope || selected?.category === 'video');
+  const requireConfirmation = Boolean(workspaceScope || selected?.category === 'video' || selected?.category === 'image');
   const activeQuote = pendingQuote && pendingQuote.modelId === selected?.id && pendingQuote.prompt === prompt.trim() && pendingQuote.reference === referenceFile ? pendingQuote : null;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!selected || !prompt.trim() || busy || referenceSaving || (requireImageReference && (!referenceFile || !supportsReference))) return;
+    if(referenceFile && !supportsReference){setError('Выберите модель с поддержкой редактирования или уберите референс.');return;}
     if (!isAuthenticated) {
       setError(null);
       setNotice('Войдите через Telegram, чтобы запустить генерацию. Ваш запрос останется в форме.');
