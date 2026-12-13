@@ -147,5 +147,7 @@ if os.getenv("WEB_WALLET_MIGRATION_AUDIT","").strip()=="1":
         import json
         from app.services.wallet_migration_inventory import inventory
         print("WEB_WALLET_MIGRATION_AUDIT "+json.dumps(inventory(db),separators=(",",":")),flush=True)
+        from app.services.welcome_credit_plan import plan
+        print("WEB_WELCOME_CREDIT_PLAN "+json.dumps(plan(db),separators=(",",":")),flush=True)
     except Exception as exc:
         print("WEB_WALLET_MIGRATION_AUDIT unavailable:"+type(exc).__name__,flush=True)
