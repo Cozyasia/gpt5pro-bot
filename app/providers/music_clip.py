@@ -21,7 +21,7 @@ MODEL="seedance-2-5"
 SCENE_SECONDS=8
 TOTAL=16
 KIND="music_clip"
-SIZES={"9:16":(720,1280),"16:9":(1280,720),"1:1":(720,720)}
+SIZES={"9:16":(720,1280),"16:9":(1280,720),"1:1":(960,960)}
 
 def digest(path):
     h=hashlib.sha256()
