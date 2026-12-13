@@ -5,7 +5,7 @@ import { MarketplaceWorkspace } from '../marketplace/MarketplaceWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
 import { MusicClipWorkspace } from '../music/MusicClipWorkspace';
 import { ModelHub } from '../models/ModelHub';
-import { VideoWorkspace } from '../video/VideoWorkspace';
+import { VideoWorkspace, type VideoTool } from '../video/VideoWorkspace';
 import { TextWorkspace, TextMode } from '../text/TextWorkspace';
 import { WorkWorkspace } from '../work/WorkWorkspace';
 import { MedicalWorkspace } from '../medical/MedicalWorkspace';
@@ -74,6 +74,7 @@ function readFeature(): Feature {
 export function MiniApp() {
   const [feature, setFeature] = useState<Feature>(readFeature);
   const [musicTool,setMusicTool]=useState<'music'|'clip'>('music');
+  const [videoTool,setVideoTool]=useState<VideoTool>('create');
   const [selectedWorkflow, setSelectedWorkflow] = useState<string | null>(() => readFeature() === 'work' ? readWorkWorkflow() : null);
   const [authenticated, setAuthenticated] = useState(hasSession());
   const [authReady, setAuthReady] = useState(false);
@@ -237,7 +238,7 @@ export function MiniApp() {
         {feature === 'assistant' && <TextWorkspace mode="assistant" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadAccount} billingHref={billingHref} />}
         {feature === 'medicine' && <MedicalWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} />}
         {feature === 'celebrity' && <SelfieWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
-        {feature === 'video' && <VideoWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} tasks={tasks} onRefresh={loadAccount} />}
+        {feature === 'video' && <VideoWorkspace isAuthenticated={authenticated} onRequireAuth={requestAuth} tasks={tasks} onRefresh={loadAccount} tool={videoTool} onToolChange={setVideoTool} />}
         {feature === 'photo' && <ModelHub key="image-models" initialCategory="image" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={tasks} />}
         {feature === 'realty' && <>
           <WorkWorkspace key="realty-script" isAuthenticated={authenticated} onRequireAuth={requestAuth} initialTasks={textTasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadAccount} billingHref={billingHref} initialWorkflow="property" onOpenMarketplace={() => navigate('marketplace')} />
