@@ -15,7 +15,10 @@ class MarketplaceVoiceRolloutTests(unittest.TestCase):
             "local:marketplace-video:assembly:job":"0.10",
             "image:openai:gpt-image-2.6-flare:1024x1024:medium:low:create:job":"0.08",
             "image:openai:gpt-image-2.6-flare:1024x1024:medium:low:edit:job":"0.12",
-            "image:comet:gemini-nano-banana-2.1:selfie-edit:job":"0.15"}
+            "image:comet:gemini-nano-banana-2.1:selfie-edit:job":"0.15",
+            "image:gpt-image-2.6-sunburst:1200x1600:medium:edit:job":"0.12",
+            "image:gpt-image-2.6-sunburst:1200x1200:medium:edit:job":"0.12",
+            "local:marketplace-images:assembly:job":"0.03"}
         self.env=patch.dict(os.environ,{"MARKETPLACE_TTS_PROVIDER":"openai-realtime",
             "OPENAI_TTS_KEY":"test-key","OPENAI_TTS_BASE_URL":"https://api.openai.com/v1",
             "WEB_SPEECH_MODE":"legacy","WEB_TARIFF_MODE":"strict",
@@ -61,3 +64,14 @@ class MarketplaceVoiceRolloutTests(unittest.TestCase):
             client=SimpleNamespace(model="gemini-nano-banana-2.1",base_url="https://api.cometapi.com"))
         with patch.dict(os.environ,{"COMET_IMAGE_EDIT_PATH":"/v1beta/models/{model}:generateContent"}):
             self.assertEqual(effective_price(nano,"selfie",{},15),45)
+
+
+    def test_marketplace_package_candidates(self):
+        from app.providers.marketplace import MarketplaceProvider
+        p=SimpleNamespace(model="gpt-image-2.6-sunburst",_shot_plan=MarketplaceProvider._shot_plan)
+        for site in ("wildberries","amazon"):
+            for output,roles,expected in (("photos",["angle","detail"],115),
+                ("infographics",[],45),("complete",["angle","detail","lifestyle"],150)):
+                payload={"marketplace":site,"output":output,"shot_roles":roles}
+                self.assertEqual(price_for(p,"marketplace",payload),expected)
+                self.assertFalse(strict_scope("marketplace",payload))
