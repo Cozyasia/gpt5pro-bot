@@ -143,12 +143,14 @@ def stage_plan(provider, kind, payload, *, media_size=None):
         # not a client-supplied duration. Include all external stages.
         limit = 60 if kind == "video_dub" else 10
         stt = os.getenv("OPENAI_STT_MODEL", "whisper-1")
-        tts = os.getenv("OPENAI_TTS_MODEL", "tts-1")
+        from app.services.realtime_speech import enabled as realtime_enabled, MODEL as realtime_model
+        tts = realtime_model if realtime_enabled() else os.getenv("OPENAI_TTS_MODEL", "tts-1")
+        tts_provider = "openai-realtime" if realtime_enabled() else "openai"
         stages = []
         if not getattr(provider, "direct", False):
             stages.extend((Stage(f"stt:{stt}:translation-{limit}s:job"),
                            Stage(f"text:{provider.text_model}:translation-{limit}s:job")))
-        stages.append(Stage(f"tts:openai:{tts}:translation-{limit}s:job"))
+        stages.append(Stage(f"tts:{tts_provider}:{tts}:translation-{limit}s:job"))
         if getattr(provider, "lip_sync", False):
             stages.extend((Stage("video:kling:identify-face:job"),
                            Stage("video:kling:advanced-lip-sync:10s:job")))
