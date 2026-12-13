@@ -27,7 +27,7 @@ def cipher():
     return AESGCM(key)
 
 MAGIC=b"NXSQL1"
-TABLES=("users","account_identities","generation_tasks","credit_reservations","credit_ledger_entries","assets","projects")
+TABLES=("users","credit_accounts","account_identities","generation_tasks","credit_reservations","credit_ledger","billing_payment_receipts","assets","projects","conversations","chat_messages","medical_profiles","medical_records","telegram_auth_assertions","telegram_login_nonces")
 
 def database_path():
     url=make_url(os.environ["DATABASE_URL"])
@@ -55,6 +55,8 @@ def backup():
     report=inspect(source)
     if report["active_tasks"]:
         raise RuntimeError("Active generations remain; drain before cutover")
+    if os.getenv("WEB_DB_CUTOVER_CONFIRMED")!="1":
+        raise RuntimeError("Confirm that writes and traffic are paused using WEB_DB_CUTOVER_CONFIRMED=1")
     with tempfile.TemporaryDirectory() as tmp:
         snapshot=Path(tmp)/"snapshot.sqlite"
         with sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=10) as live:
