@@ -20,16 +20,20 @@ def inspect_web(db,token):
     with db.session() as s:
         rows=list(s.execute(select(BillingPaymentReceipt,CreditLedgerEntry).outerjoin(CreditLedgerEntry,CreditLedgerEntry.id==BillingPaymentReceipt.ledger_entry_id)))
         mismatches=0
+        linked_pairs=set(s.execute(select(AccountIdentity.user_id,AccountIdentity.subject).where(AccountIdentity.provider=="telegram")))
         for receipt,entry in rows:
-            if entry is None or entry.user_id!=receipt.user_id or entry.amount!=receipt.credits or entry.kind!="topup" or entry.reference_key!=f"marketplace-payment:{receipt.provider}:{receipt.payment_id}":
+            if entry is None or entry.user_id!=receipt.user_id or entry.amount!=receipt.credits or entry.kind!="topup" or entry.reference_key!=f"marketplace-payment:{receipt.provider}:{receipt.payment_id}" or (receipt.user_id,str(receipt.telegram_user_id)) not in linked_pairs:
                 mismatches+=1
-        linked=set(s.scalars(select(AccountIdentity.user_id).where(AccountIdentity.provider=="telegram")))
+        linked={uid for uid,subject in linked_pairs}
+        known_receipts={r.ledger_entry_id for r,e in rows}
+        unmatched_topups=sum(1 for entry_id in s.scalars(select(CreditLedgerEntry.id).where(CreditLedgerEntry.kind=="topup",CreditLedgerEntry.reference_key.like("marketplace-payment:%"))) if entry_id not in known_receipts)
         balances=list(s.execute(select(CreditLedgerEntry.user_id,func.sum(CreditLedgerEntry.amount)).group_by(CreditLedgerEntry.user_id)))
         paid_holds=s.scalar(select(func.count()).select_from(CreditReservation).where(CreditReservation.state==ReservationState.RESERVED,CreditReservation.credits>0))
         pending=s.scalar(select(func.count()).select_from(SharedWalletIntent).where(SharedWalletIntent.state.in_(["pending","reserved"])))
         welcome=s.scalar(select(func.count()).select_from(CreditLedgerEntry).where(CreditLedgerEntry.kind=="welcome"))
-        return {"receipt_count":len(rows),"receipt_mismatches":mismatches,
+        return {"receipt_count":len(rows),"receipt_mismatches":mismatches+unmatched_topups,
                 "positive_balances":sum(1 for uid,value in balances if value>0),
+                "positive_balance_credits":sum(int(value) for uid,value in balances if value>0),
                 "positive_unlinked_balances":sum(1 for uid,value in balances if value>0 and uid not in linked),
                 "negative_balances":sum(1 for uid,value in balances if value<0),
                 "welcome_grants":int(welcome),"paid_reservations":int(paid_holds),"unsettled_shared_wallet":int(pending),
