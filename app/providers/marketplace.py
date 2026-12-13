@@ -105,8 +105,8 @@ def _write_image(directory: Path, filename: str, content: bytes) -> Path:
 
 def _voiceover_config() -> dict[str, str]:
     provider = os.getenv("MARKETPLACE_TTS_PROVIDER", "auto").strip().lower() or "auto"
-    if provider not in {"auto", "openai", "yandex"}:
-        raise RuntimeError("MARKETPLACE_TTS_PROVIDER должен быть auto, openai или yandex.")
+    if provider not in {"auto", "openai", "yandex", "openai-realtime"}:
+        raise RuntimeError("MARKETPLACE_TTS_PROVIDER должен быть auto, openai, openai-realtime или yandex.")
 
     yandex_api_key = (
         os.getenv("YANDEX_SPEECHKIT_API_KEY", "").strip()
@@ -131,7 +131,7 @@ def _voiceover_config() -> dict[str, str]:
         }
 
     from app.services.realtime_speech import enabled, direct_key, MODEL
-    if enabled():
+    if provider == "openai-realtime" or enabled():
         # Check credentials without issuing a provider request or exposing them.
         direct_key()
         return {"provider":"openai-realtime","model":MODEL,
@@ -213,6 +213,15 @@ def _ffmpeg_binary() -> str:
     return ffmpeg
 
 
+def _voice_fit_filter(audio_seconds: float, video_seconds: int) -> str:
+    """Preserve the complete approved script instead of cutting its final words."""
+    import math
+    if not math.isfinite(audio_seconds) or not 0 < audio_seconds <= 1.25 * (video_seconds - 0.15):
+        raise ValueError("Озвучка слишком длинная для ролика. Сократите текст.")
+    tempo = max(1.0, audio_seconds / (video_seconds - 0.15))
+    return f"atempo={tempo:.6f},apad,atrim=duration={video_seconds}"
+
+
 def _mux_voiceover(video_path: Path, audio_bytes: bytes, duration_seconds: int) -> None:
     ffmpeg = _ffmpeg_binary()
     with tempfile.TemporaryDirectory(prefix="neyronix-marketplace-voice-") as temp_dir:
@@ -220,11 +229,13 @@ def _mux_voiceover(video_path: Path, audio_bytes: bytes, duration_seconds: int) 
         audio_path = root / "voiceover.mp3"
         output_path = root / "product-review.mp4"
         audio_path.write_bytes(audio_bytes)
+        from app.providers.video_translation import audio_duration
+        voice_filter = _voice_fit_filter(audio_duration(audio_path), duration_seconds)
         result = subprocess.run(
             [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                 "-i", str(video_path), "-i", str(audio_path),
-                "-filter:a", "apad,atrim=duration=" + str(duration_seconds),
+                "-filter:a", voice_filter,
                 "-map", "0:v:0", "-map", "1:a:0", "-t", str(duration_seconds),
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k",
                 "-movflags", "+faststart", str(output_path),
