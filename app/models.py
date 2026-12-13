@@ -241,3 +241,15 @@ class GenerationTask(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class SharedWalletIntent(Base):
+    """Server-owned, durable linkage to one Telegram wallet transaction."""
+    __tablename__ = "shared_wallet_intents"
+    task_id: Mapped[str] = mapped_column(ForeignKey("generation_tasks.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger)
+    credits: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
