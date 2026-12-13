@@ -5,6 +5,7 @@ import re
 import time
 import tornado.web
 from .web_entitlements import bridge_mac
+from .web_pilot_access import support_test, pilot_allowed
 
 def make_handler(token, is_unlimited, owner_id, search, ready):
     class Handler(tornado.web.RequestHandler):
@@ -27,7 +28,7 @@ def make_handler(token, is_unlimited, owner_id, search, ready):
                         raise ValueError()
                     uid=payload["telegram_user_id"]
                     query=payload["query"]
-                    if type(uid) is not int or uid!=owner_id or not is_unlimited(uid,None):
+                    if not pilot_allowed(uid,owner_id) or not (is_unlimited(uid,None) or support_test(uid)):
                         raise tornado.web.HTTPError(403)
                     if not isinstance(query,str) or not 1<=len(query.strip())<=2000:
                         raise ValueError()
