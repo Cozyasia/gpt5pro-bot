@@ -51,9 +51,9 @@ def audit(snapshot,web_packages,providers):
     specs=[("openai_image_medium","image","image",{"prompt":"pricing audit"}),
            ("selfie","selfie","selfie",{"prompt":"pricing audit"}),
            ("suno","audio","audio",{"prompt":"pricing audit","preset":"custom"}),
-           ("seedance:default:4","comet_video","video",{"model_id":"comet:seedance-2.5","seconds":4}),
-           ("seedance:default:8","comet_video","video",{"model_id":"comet:seedance-2.5","seconds":8}),
-           ("seedance:default:15","comet_video","video",{"model_id":"comet:seedance-2.5","seconds":15})]
+           ("seedance:default:4","comet_video","video",{"model_id":"comet:seedance-2-5","seconds":4}),
+           ("seedance:default:8","comet_video","video",{"model_id":"comet:seedance-2-5","seconds":8}),
+           ("seedance:default:15","comet_video","video",{"model_id":"comet:seedance-2-5","seconds":15})]
     for ref,key,kind,payload in specs:
         provider=providers.get(key)
         amount=None
@@ -68,6 +68,8 @@ def audit(snapshot,web_packages,providers):
         comparisons.append({"reference":ref,"telegram_credits":remote,"web_credits":amount,
             "comparison":"unavailable" if amount is None or remote is None else "same_number" if amount==remote else "different",
             "equivalent_service_verified":False})
+    video_quotes=[item["web_credits"] for item in comparisons if item["reference"].startswith("seedance:")]
+    video_quotes_increase_with_duration=len(video_quotes)==3 and all(type(v) is int and v>0 for v in video_quotes) and video_quotes[0]<video_quotes[1]<video_quotes[2]
     return {"connected":True,"topup_packages_match":bot_packages==web_packages,"telegram_packages":bot_packages,
             "web_packages":web_packages,"telegram_credit_scale_v1":snapshot.get("credit_scale_v1") is True,
-            "references":comparisons,"paid_cutover_ready":False,"read_only":True}
+            "references":comparisons,"video_quotes_increase_with_duration":video_quotes_increase_with_duration,"paid_cutover_ready":False,"read_only":True}
