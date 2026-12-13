@@ -8,6 +8,7 @@ import os
 import httpx
 from app.services.telegram_entitlements import bridge_mac, has_pilot_unlimited
 from app.services.shared_wallet import telegram_identity
+from app.services.research_scope import daily_scope, instructions, render_daily
 
 URL="https://neyronix-bot-staging.onrender.com/internal/web-live-search/"
 LEGACY_MARKER="\n\nИсходные данные пользователя:\n"
@@ -76,10 +77,15 @@ def prepare_research(db,user_id,payload):
             "Для каждого фактического утверждения укажи номер источника в квадратных скобках. "
             "Не выдумывай ссылки и факты. Не воспроизводи список источников, он будет приложен отдельно.\n\n"
             "Запрос пользователя:\n"+query+"\n\nНайденные материалы:\n"+sources)
+    scope=daily_scope(query)
+    if scope:
+        prompt+=instructions(scope)
     # Only the internal provider payload contains retrieved context. Do not change the stored user request.
-    return {**payload,"prompt":prompt,"assistant_mode":"assistant"},sources
+    return {**payload,"prompt":prompt,"assistant_mode":"assistant","_research_scope":scope},sources
 
-def append_sources(output,sources):
+def append_sources(output,sources,scope=None):
+    if scope:
+        return render_daily(output,sources,scope)
     # Use actual URLs from retrieval, not model-generated URLs.
     entries=[]
     for block in sources.split("\n\n"):
