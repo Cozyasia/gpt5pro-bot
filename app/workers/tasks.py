@@ -11,6 +11,7 @@ from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
 from app.services.work_inputs import resolve_work_input
 from app.services.shared_wallet import get_intent, settle_intent, WalletUnavailable
+from app.services.live_research import needs_search, prepare_research, append_sources
 from app.providers.avatar import resolve_avatar_input, telegram_id
 from app.services.telegram_entitlements import has_owner_unlimited
 from app.providers.character import resolve_character, KINDS
@@ -94,6 +95,9 @@ def run_generation_task(
                 provider_payload["_continue_output"] = str(Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(task.user_id) / f"{task.id}.mp4")
             if task.kind == "work_speech" and task.payload.get("operation") == "synthesize":
                 provider_payload["_work_output"] = str(Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(task.user_id) / f"{task.id}.mp3")
+        research_sources=None
+        if task.kind=="text" and needs_search(task.payload):
+            provider_payload,research_sources=prepare_research(db,task.user_id,task.payload)
         result = provider.create(
             ProviderRequest(
                 kind=task.kind,
@@ -122,7 +126,12 @@ def run_generation_task(
         safe_error = str(exc) if task.kind not in {"work_analysis", "work_speech"} or isinstance(exc, ValueError) else "Не удалось обработать файл или выполнить запрос к модели. Кредиты не списаны."
         _settle_failure(db, task.id, safe_error, provider.capabilities().provider_name)
         return
-    _persist_and_settle(db,task,result.output,provider.capabilities().provider_name)
+    try:
+        output=append_sources(result.output,research_sources) if research_sources else result.output
+    except ValueError as exc:
+        _settle_failure(db,task.id,str(exc),provider.capabilities().provider_name)
+        return
+    _persist_and_settle(db,task,output,provider.capabilities().provider_name)
 
 
 def _persist_and_settle(db,task,output,provider_name):
