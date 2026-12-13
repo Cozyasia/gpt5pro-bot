@@ -1,6 +1,7 @@
 """Shared validation for Work file/speech requests; never accept client file paths."""
 import os
 from pathlib import Path
+from app.services.durable_media import ensure_local
 
 from app.models import Asset
 from app.providers.work_tools import AUDIO_TYPES, DOC_TYPES, IMAGE_TYPES, MAX_FILE
@@ -56,7 +57,7 @@ def resolve_work_input(db, user_id, kind, payload):
             raise ValueError(f"Недопустимый формат или размер файла (до {limit//1_000_000} МБ)")
         root = Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")).resolve()
         path = Path(asset.storage_path).resolve()
-        if not path.is_relative_to(root / "assets" / str(user_id)) or not path.is_file():
+        if not path.is_relative_to(root / "assets" / str(user_id)) or not ensure_local(path,user_id):
             raise ValueError("Исходный файл недоступен. Загрузите его снова.")
         if path.stat().st_size != asset.size_bytes:
             raise ValueError("Размер сохранённого файла не совпадает. Загрузите его снова.")
