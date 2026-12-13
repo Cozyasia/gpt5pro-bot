@@ -44,3 +44,31 @@ class PaymentReconciliationTests(unittest.TestCase):
         self.snapshot["outbox"]["delivered"] = True
         with self.assertRaises(ValueError):
             self.check()
+
+    def test_database_receipt_and_orphan_ledger(self):
+        from app.db import Database
+        from app.models import AccountIdentity, CreditLedgerEntry, User
+        from app.services.billing_bridge import credit_telegram_marketplace_payment
+        from app.services.payment_reconciliation import audit
+        db = Database("sqlite:///:memory:")
+        try:
+            db.create_all()
+            with db.session() as session:
+                user = User()
+                session.add(user)
+                session.flush()
+                uid = user.id
+                session.add(AccountIdentity(user_id=uid, provider="telegram", subject="7"))
+            result = credit_telegram_marketplace_payment(db, telegram_user_id=7,
+                provider="yookassa", payment_id="a", credits=1000, amount_minor=99000, currency="RUB")
+            self.assertEqual(result["balance"], 1000)
+            with patch("app.services.payment_reconciliation.fetch_snapshot", return_value=self.snapshot):
+                self.assertTrue(audit(db, self.token)["payment_reconciliation_clear"])
+                with db.session() as session:
+                    session.add(CreditLedgerEntry(user_id=uid, kind="topup", amount=1000,
+                        reference_key="marketplace-payment:yookassa:orphan"))
+                self.assertFalse(audit(db, self.token)["checks"]["web_ledger_matches"])
+            with db.session() as session:
+                self.assertEqual(session.query(CreditLedgerEntry).count(), 2)
+        finally:
+            db.dispose()
