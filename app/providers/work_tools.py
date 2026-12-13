@@ -177,9 +177,9 @@ class WorkSpeechProvider:
             return ProviderResult({"text": text})
         output = Path(p["_work_output"])
         output.parent.mkdir(parents=True, exist_ok=True)
-        response = self.client.audio.speech.create(model=os.getenv("OPENAI_TTS_MODEL", "tts-1"),
-                   voice="alloy", input=p["prompt"], response_format="mp3", timeout=120)
-        data = response.content
+        from app.services.realtime_speech import speech_bytes
+        data = speech_bytes(self.client, model=os.getenv("OPENAI_TTS_MODEL", "tts-1"),
+                   voice="alloy", text=p["prompt"], timeout=120)
         if not data or len(data) > 20_000_000:
             raise ValueError("Некорректный результат озвучивания")
         output.write_bytes(data)
