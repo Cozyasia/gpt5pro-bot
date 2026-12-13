@@ -5,6 +5,7 @@ on:
       - work/welcome-credit-plan-20261213
       - work/welcome-refund-audit-20261214
       - work/welcome-transfer-protocol-20261214
+      - work/shared-paid-routing-20261214
 permissions:
   contents: read
 jobs:
@@ -21,6 +22,7 @@ jobs:
       - run: python -m compileall -q app
       - run: python -m unittest discover -s tests -p test_welcome_credit_plan.py -v
       - run: python -m unittest discover -s tests -p test_welcome_migration.py -v
+      - run: python -m unittest discover -s tests -p test_shared_paid_routing.py -v
       - run: python -m unittest discover -s tests -p test_wallet_migration_inventory.py -v
       - run: python -m unittest discover -s tests -p test_payment_reconciliation.py -v
       - run: python -m unittest discover -s tests -p test_catalog_price_truthfulness.py -v
