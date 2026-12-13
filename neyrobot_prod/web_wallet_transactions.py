@@ -96,7 +96,7 @@ def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
             try:
                 payload=json.loads(body)
                 if payload=={"op":"health"}:
-                    result={"ok":True,"version":1,"writes_enabled":enabled(),"owner_pilot":bool(owner_id and owner_pilot()),"welcome_import_supported":True,"welcome_import_enabled":enabled()}
+                    result={"ok":True,"version":1,"writes_enabled":enabled(),"owner_pilot":bool(owner_id and owner_pilot()),"welcome_import_supported":True,"welcome_import_enabled":enabled(),"welcome_onboarding_supported":True}
                 elif set(payload)=={"op","telegram_user_id","job","credits"}:
                     op=payload["op"]
                     uid=payload["telegram_user_id"]
@@ -111,6 +111,16 @@ def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
                             result={"ok":True,"state":"disabled"}
                         else:
                             result=receive(db_path,op,uid,payload["job"],payload["credits"],to_usd)
+                    elif op in {"welcome-onboarding-status","welcome-onboarding-import"}:
+                        from .welcome_transfer import receive
+                        if type(payload["credits"]) is not int or payload["credits"]!=100:
+                            raise ValueError("Invalid onboarding grant")
+                        # Same unique Telegram identity and receipt table as legacy import.
+                        # Only signed server requests, never a public user callback.
+                        if not enabled() and op=="welcome-onboarding-import":
+                            result={"ok":True,"state":"disabled"}
+                        else:
+                            result=receive(db_path,"welcome-status" if op.endswith("status") else "welcome-import",uid,payload["job"],100,to_usd)
                     elif op=="reserve" and not enabled() and not pilot:
                         result={"ok":True,"state":"disabled"}
                     else:
