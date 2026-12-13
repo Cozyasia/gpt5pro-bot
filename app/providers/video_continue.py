@@ -47,7 +47,7 @@ def source_meta(path):
 
 def canvas_size(meta):
     ratio = meta["width"]/meta["height"]
-    return min(((1280,720),(720,1280),(720,720)),key=lambda wh:abs(math.log(ratio/(wh[0]/wh[1]))))
+    return min(((1280,720),(720,1280),(960,960)),key=lambda wh:abs(math.log(ratio/(wh[0]/wh[1]))))
 
 
 def run_checked(*args, timeout=120):
