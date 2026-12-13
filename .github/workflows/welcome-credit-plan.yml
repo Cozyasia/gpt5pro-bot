@@ -51,3 +51,8 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          BROWSER="$(node -e "process.stdout.write(require('playwright').chromium.executablePath())")"
+          sudo ln -sf "$BROWSER" /usr/bin/chromium
+          npx playwright test native-workspace-parity.spec.ts miniapp-marketplace.spec.ts
