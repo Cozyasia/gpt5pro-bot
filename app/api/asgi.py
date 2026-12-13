@@ -32,3 +32,36 @@ if os.getenv("WEB_REQUIRE_PERSISTENT_DB","").strip().lower() in {"1","true","yes
 db = Database(settings.database_url)
 db.create_all()
 app = create_app(db=db, bot_token=settings.bot_token, session_secret=settings.session_secret, run_tasks=settings.run_tasks)
+
+
+# Opt-in operator troubleshooting for one known test task. No user identifiers,
+# prompt text, balance details, or credentials are emitted to service logs.
+diagnostic_task=os.getenv("WEB_BILLING_DIAGNOSTIC_TASK","").strip()
+if diagnostic_task:
+    try:
+        import uuid
+        import json
+        from sqlalchemy import select
+        from app.models import GenerationTask, CreditReservation, SharedWalletIntent
+        from app.services.telegram_entitlements import account_entitlement
+        uuid.UUID(diagnostic_task)
+        with db.session() as session:
+            task=session.get(GenerationTask,diagnostic_task)
+            if task is None:
+                report={"found":False}
+            else:
+                reservation=session.scalar(select(CreditReservation).where(CreditReservation.task_id==task.id))
+                intent=session.get(SharedWalletIntent,task.id)
+                report={"found":True,"task_state":task.state.value,"quoted_credits":reservation.credits if reservation else None,
+                        "reservation_state":reservation.state.value if reservation else None,"shared_wallet":intent.state if intent else None}
+                uid=task.user_id
+        if report["found"]:
+            try:
+                entitlement=account_entitlement(db,uid,settings.bot_token)
+                report["owner"]=entitlement.get("owner") is True
+                report["unlimited"]=entitlement.get("unlimited") is True
+            except Exception:
+                report["entitlement_unavailable"]=True
+        print("WEB_BILLING_DIAGNOSTIC "+json.dumps(report,separators=(",",":")),flush=True)
+    except Exception as exc:
+        print("WEB_BILLING_DIAGNOSTIC unavailable:"+type(exc).__name__,flush=True)
