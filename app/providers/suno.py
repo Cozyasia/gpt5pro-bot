@@ -10,6 +10,9 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import httpx
+from app.services.provider_media import download_provider_video
+from app.providers.video_continue import ffmpeg
+from app.providers.comet import CometVideoSubmissionUnknown
 
 from app.providers.base import CostEstimate, ProviderCapabilities, ProviderRequest, ProviderResult
 
@@ -163,6 +166,8 @@ class CometSunoClient:
                 raise SunoTaskPending(remote_id, state, "Не удалось сохранить статус внешней задачи") from exc
 
         remote_id = provider_task_id.strip()
+        if remote_id and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",remote_id):
+            raise CometVideoSubmissionUnknown()
         latest: Any = {}
         if remote_id:
             notify(remote_id, "resuming")
@@ -175,46 +180,44 @@ class CometSunoClient:
             if instrumental:
                 create_payload.update({"prompt": "", "make_instrumental": True})
             paths = [self.create_path]
-            if self.create_path != "/suno/submit/music":
-                paths.append("/suno/submit/music")
+
             response = None
             for index, path in enumerate(paths):
                 try:
                     response = httpx.post(
                         f"{self.base_url}{path}", headers=headers, json=create_payload,
-                        timeout=min(90.0, self.timeout_s), follow_redirects=True, trust_env=False,
+                        timeout=min(90.0, self.timeout_s), follow_redirects=False, trust_env=False,
                     )
                 except httpx.HTTPError as exc:
                     # The POST may have been accepted even when its response was lost.
                     # Never submit the paid create operation a second time blindly.
-                    raise RuntimeError("Не удалось подтвердить ответ Comet/Suno после запуска. Проверьте историю задачи перед повторным запуском.") from exc
+                    raise CometVideoSubmissionUnknown() from exc
                 if response.status_code == 404 and index + 1 < len(paths):
                     continue
                 break
             if response is None:
                 raise RuntimeError("Comet/Suno не вернул ответ на запрос")
+            if response.status_code>=500 or response.status_code in {408,429} or 300<=response.status_code<400:
+                raise CometVideoSubmissionUnknown()
             if response.status_code >= 400:
-                detail = response.text[:400].replace("\n", " ")
-                raise RuntimeError(f"Comet/Suno отклонил запрос ({response.status_code}): {detail}")
+                raise RuntimeError(f"Comet/Suno отклонил запрос ({response.status_code})")
             try:
                 latest = response.json()
             except ValueError as exc:
-                raise RuntimeError("Comet/Suno вернул ответ в неизвестном формате") from exc
+                raise CometVideoSubmissionUnknown() from exc
             tracks = _strings(latest, _DIRECT_URL_KEYS)
             remote_id = _task_id(latest)
-            if not tracks and not remote_id:
-                raise RuntimeError("Comet/Suno не вернул ни аудиофайл, ни номер задачи")
-            if tracks:
-                return self._download_tracks(tracks, output_dir, task_id, self.model, remote_id)
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",remote_id):
+                raise CometVideoSubmissionUnknown()
             notify(remote_id, _status(latest) or "queued")
 
-        status_paths = [self.status_path, "/suno/fetch/{id}", "/suno/v1/music/{id}", "/api/v1/task/{id}", "/v1/tasks/{id}"]
+        status_paths = [self.status_path]
         deadline = time.monotonic() + self.timeout_s
         current_status = "processing"
         while time.monotonic() < deadline:
             tracks = _strings(latest, _DIRECT_URL_KEYS)
             current_status = _status(latest) or current_status
-            if tracks and (current_status in _SUCCESS or not _status(latest)):
+            if tracks and current_status in _SUCCESS:
                 return self._download_tracks(tracks, output_dir, task_id, self.model, remote_id)
             if current_status in _FAILURE:
                 detail = ""
@@ -227,7 +230,7 @@ class CometSunoClient:
                 try:
                     response = httpx.get(
                         f"{self.base_url}{path}".format(id=remote_id), headers=headers,
-                        timeout=min(60.0, self.timeout_s), follow_redirects=True, trust_env=False,
+                        timeout=min(60.0, self.timeout_s), follow_redirects=False, trust_env=False,
                     )
                     if response.status_code >= 400:
                         last_error = f"HTTP {response.status_code}"
@@ -258,24 +261,15 @@ class CometSunoClient:
             destination = directory / f"{task_id}-track-{index + 1}.mp3"
             temporary = destination.with_suffix(".mp3.tmp")
             try:
-                total = 0
-                with httpx.stream("GET", url, timeout=180.0, follow_redirects=True, trust_env=False) as response:
-                    response.raise_for_status()
-                    if not _safe_https_url(str(response.url)):
-                        raise RuntimeError("Comet/Suno перенаправил аудиофайл на небезопасный адрес")
-                    content_type = response.headers.get("content-type", "").casefold()
-                    if content_type.startswith("text/") or "application/json" in content_type:
-                        raise RuntimeError("Comet/Suno вернул страницу вместо аудиофайла")
-                    with temporary.open("wb") as handle:
-                        for chunk in response.iter_bytes():
-                            total += len(chunk)
-                            if total > 60_000_000:
-                                raise RuntimeError("Аудиофайл больше 60 МБ")
-                            handle.write(chunk)
-                if total < 1024:
-                    raise RuntimeError("Comet/Suno вернул пустой или неполный аудиофайл")
+                total=download_provider_video(url,temporary,max_bytes=60_000_000,accept="audio/mpeg,audio/*,application/octet-stream")
+                if total<1024:
+                    raise ValueError("Incomplete audio")
+                decoded=ffmpeg("-v","error","-xerror","-protocol_whitelist","file,pipe","-f","mp3","-i",temporary,"-map","0:a:0","-f","null","-",timeout=120)
+                if decoded.returncode:
+                    raise ValueError("Invalid MP3")
+                with temporary.open("rb") as f: os.fsync(f.fileno())
                 temporary.replace(destination)
-            except (httpx.HTTPError, OSError, RuntimeError) as exc:
+            except (httpx.HTTPError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                 temporary.unlink(missing_ok=True)
                 raise SunoTaskPending(remote_id, "completed", "Не удалось сохранить результат; повторно проверим ту же задачу") from exc
             results.append({
