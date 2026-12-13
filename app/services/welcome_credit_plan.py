@@ -5,10 +5,11 @@ matched, captured debits. Any other credit provenance is a blocker.
 No customer identifiers, remote balances, or transaction keys are emitted.
 """
 from sqlalchemy import select
+from contextlib import nullcontext
 from app.models import AccountIdentity, CreditLedgerEntry, CreditReservation, ReservationState, SharedWalletIntent, User
 
-def plan(db):
-    with db.session() as s:
+def plan(db, *, _session=None, _candidates=None):
+    with (db.session() if _session is None else nullcontext(_session)) as s:
         users=set(s.scalars(select(User.id)).all())
         links={}
         for uid,subject in s.execute(select(AccountIdentity.user_id,AccountIdentity.subject).where(AccountIdentity.provider=="telegram")):
@@ -88,6 +89,8 @@ def plan(db):
             matched_test_refunds+=local_refunds
             eligible+=1
             total+=remaining
+            if _candidates is not None:
+                _candidates.append((uid,int(linked[0]),grants[0].id,remaining))
     return {"read_only":True,"eligible_welcome_accounts":eligible,
             "eligible_remaining_welcome_credits":total,"blocked_accounts":blocked,"blocker_counts":reasons,"matched_test_refunds":matched_test_refunds,
             "exhausted_or_empty_accounts":exhausted,
