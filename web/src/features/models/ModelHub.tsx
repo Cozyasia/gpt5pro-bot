@@ -177,7 +177,7 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
 
 export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [], initialCategory, workspaceScope = '', requireImageReference = false }: Props) {
   const [savedWorkspace] = useState(() => readWorkspaceState(workspaceScope));
-  const [models, setModels] = useState<ModelDefinition[]>(fallbackModels);
+  const [models, setModels] = useState<ModelDefinition[]>(() => fallbackModels.map(model => ({ ...model, credits: null, web_enabled: false, status: model.web_enabled ? 'not_configured' : model.status })));
   const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
   const [catalogMeta, setCatalogMeta] = useState<Record<string, unknown> | null>(null);
   const requestedCategory = new URLSearchParams(window.location.search).get('category');
