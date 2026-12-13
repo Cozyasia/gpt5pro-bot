@@ -156,6 +156,21 @@ def stage_plan(provider, kind, payload, *, media_size=None):
                            Stage("video:kling:advanced-lip-sync:10s:job")))
         stages.append(Stage("local:translation:assembly:job"))
         return tuple(stages), True
+    if kind == "image" and getattr(provider, "provider_name", "") == "openai-images":
+        from app.providers.openai import IMAGE_SIZE, IMAGE_QUALITY, IMAGE_COMPLEXITY
+        model = getattr(provider.client, "model", "")
+        if not model.startswith("gpt-image-2.6-"):
+            raise TariffUnavailable("Exact direct image model not verified")
+        base = str(getattr(provider.client.client, "base_url", "")).rstrip("/")
+        if base != "https://api.openai.com/v1":
+            raise TariffUnavailable("Direct image tariff cannot apply to custom endpoint")
+        reference = bool(payload.get("asset_ids") or payload.get("reference_asset_id") or payload.get("reference_path"))
+        return (Stage(f"image:openai:{model}:{IMAGE_SIZE}:{IMAGE_QUALITY}:{IMAGE_COMPLEXITY}:{'edit' if reference else 'create'}:job"),), False
+    if kind == "selfie" and getattr(provider, "provider_name", "") == "comet-nano-banana":
+        model = provider.client.model
+        if provider.client.base_url.rstrip("/") != "https://api.cometapi.com" or os.getenv("COMET_IMAGE_EDIT_PATH","/v1beta/models/{model}:generateContent").strip() != "/v1beta/models/{model}:generateContent":
+            raise TariffUnavailable("Exact selfie endpoint not verified")
+        return (Stage(f"image:comet:{model}:selfie-edit:job"),), False
     if kind == "image" and getattr(provider, "provider_name", "") == "comet-images":
         model = provider._provider_model(payload)
         return (image_stage(model, str(payload.get("size") or "1024x1024"),
