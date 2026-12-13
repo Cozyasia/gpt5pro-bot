@@ -9,7 +9,7 @@ import uuid
 import httpx
 from sqlalchemy import select
 from app.models import AccountIdentity, SharedWalletIntent, GenerationTask, TaskState, CreditReservation, ReservationState, CreditAccount
-from app.services.telegram_entitlements import has_owner_unlimited
+from app.services.telegram_entitlements import has_pilot_unlimited
 from app.services.telegram_entitlements import bridge_mac
 
 URL="https://neyronix-bot-staging.onrender.com/internal/web-wallet-tx/"
@@ -77,7 +77,7 @@ def reserve_owner_pilot(db,user_id,token,task_id,credits,unlimited):
     if existing is None:
         if not pilot_enabled() or credits!=0 or not unlimited:
             return False
-        if not has_owner_unlimited(db,user_id,token):
+        if not has_pilot_unlimited(db,user_id,token):
             return False
         uid=telegram_identity(db,user_id)
         from sqlalchemy import text
