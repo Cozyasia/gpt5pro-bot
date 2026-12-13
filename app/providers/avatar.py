@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from app.services.durable_media import ensure_local
 from urllib.parse import urlsplit
 
 import httpx
@@ -92,7 +93,7 @@ def resolve_avatar_input(db,user_id,payload):
             if asset is None or asset.user_id!=user_id or asset.mime_type not in mimes or not asset.uploaded_at or not asset.storage_path:
                 raise ValueError("Файл не найден или недоступен")
             path=Path(asset.storage_path).resolve()
-            if not path.is_relative_to(root) or not path.is_file() or not 0<path.stat().st_size<=10_000_000 or path.stat().st_size!=asset.size_bytes:
+            if not path.is_relative_to(root) or not ensure_local(path,user_id) or not 0<path.stat().st_size<=10_000_000 or path.stat().st_size!=asset.size_bytes:
                 raise ValueError("Некорректный файл (до 10 МБ)")
             sources.append({"path":str(path),"mime":asset.mime_type})
     try:
