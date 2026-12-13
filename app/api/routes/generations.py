@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
-from app.models import Asset, GenerationTask, TaskState, User, utcnow
+from app.models import Asset, GenerationTask, Project, TaskState, User, utcnow
 from app.providers.base import ProviderRequest
 from app.providers.text import system_prompt_for_mode
 from app.services.tasks import TaskService, provider_task_recovery_stale_seconds
@@ -243,6 +243,27 @@ def prepare_music_payload(user: User, payload: dict, task_id: str) -> dict:
     return resolved
 
 
+def validate_marketplace_assets(db: Database, user: User, payload: dict) -> None:
+    project_id = payload.get("project_id")
+    with db.session() as session:
+        if project_id is not None:
+            if not isinstance(project_id,str) or not 1<=len(project_id)<=64:
+                raise HTTPException(422,"Некорректный проект")
+            project = session.get(Project,project_id)
+            if project is None or project.user_id != user.id:
+                raise HTTPException(404,"Проект не найден")
+        for asset_id in payload["asset_ids"]:
+            asset=session.get(Asset,asset_id)
+            if asset is None or asset.user_id!=user.id or (project_id is not None and asset.project_id!=project_id):
+                raise HTTPException(404,"Фото товара не найдено")
+            if not asset.uploaded_at or not asset.storage_path:
+                raise HTTPException(409,"Фото ещё не загружено")
+            if asset.mime_type not in {"image/png","image/jpeg","image/webp"} or not 0<asset.size_bytes<=20_000_000:
+                raise HTTPException(422,"Загрузите JPEG, PNG или WebP до 20 МБ")
+            if not ensure_local(asset.storage_path,user.id):
+                raise HTTPException(503,"Исходное фото недоступно")
+
+
 def prepare_marketplace_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
     asset_ids = payload.get("asset_ids") or []
     paths: list[str] = []
@@ -360,6 +381,7 @@ def estimate_generation(
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
         validate_marketplace_request(payload.payload)
+        validate_marketplace_assets(db,user,payload.payload)
     if payload.kind == "audio":
         validate_music_request(payload.payload)
     if payload.kind == "text":
@@ -442,6 +464,7 @@ def confirm_generation(
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
         validate_marketplace_request(payload.payload)
+        validate_marketplace_assets(db,user,payload.payload)
     if payload.kind == "audio":
         validate_music_request(payload.payload)
     if payload.kind == "text":
