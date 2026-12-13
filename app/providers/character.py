@@ -8,6 +8,7 @@ import secrets
 import tempfile
 import time
 from pathlib import Path
+from app.services.durable_media import ensure_local
 
 import httpx
 from PIL import Image
@@ -73,7 +74,7 @@ def assets(db,user_id,ids):
             if asset is None or asset.user_id!=user_id or asset.mime_type not in mimes or not asset.uploaded_at or not asset.storage_path:
                 raise ValueError("Файл не найден или недоступен")
             path=Path(asset.storage_path).resolve()
-            if not path.is_relative_to(root) or not path.is_file() or not 0<path.stat().st_size<=limit or path.stat().st_size!=asset.size_bytes:
+            if not path.is_relative_to(root) or not ensure_local(path,user_id) or not 0<path.stat().st_size<=limit or path.stat().st_size!=asset.size_bytes:
                 raise ValueError("Некорректный файл или размер")
             paths.append(str(path))
     source_meta(paths[0])
@@ -98,7 +99,7 @@ def anchor_file(db,user_id,task_id):
     result=task.result if isinstance(task.result,dict) else {}
     path=Path(str(result.get("image_path") or "")).resolve()
     root=Path(os.getenv("DATA_DIR","/tmp/neyronix-data")).resolve()/"generated"/str(user_id)
-    if not path.is_relative_to(root) or not path.is_file() or path.suffix!=".jpg" or digest(path)!=result.get("anchor_sha"):
+    if not path.is_relative_to(root) or not ensure_local(path,user_id) or path.suffix!=".jpg" or digest(path)!=result.get("anchor_sha"):
         raise ValueError("Контрольный кадр недоступен")
     return task,path
 
