@@ -1,5 +1,9 @@
 from datetime import datetime, timezone
 from pathlib import Path
+import tempfile
+import os
+from starlette.concurrency import run_in_threadpool
+from app.services.durable_media import store, StorageUnavailable
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
@@ -113,17 +117,27 @@ async def upload_asset(
         target_dir = Path(__import__("os").environ.get("DATA_DIR", "/tmp/neyronix-data")) / "assets" / str(user.id)
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / asset.id
-        size = 0
-        with target.open("wb") as handle:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > 50_000_000:
-                    target.unlink(missing_ok=True)
-                    raise HTTPException(status_code=413, detail="File exceeds 50 MB limit")
-                handle.write(chunk)
-        if size != asset.size_bytes:
-            target.unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail="Uploaded size does not match metadata")
+        if asset.uploaded_at:
+            raise HTTPException(409,"Этот файл уже загружен. Создайте новый файл.")
+        fd,name=tempfile.mkstemp(prefix=".upload-",dir=target_dir)
+        temporary=Path(name)
+        try:
+            size=0
+            with os.fdopen(fd,"wb") as handle:
+                while chunk := await file.read(1024*1024):
+                    size+=len(chunk)
+                    if size>50_000_000:
+                        raise HTTPException(413,"Файл больше 50 МБ")
+                    handle.write(chunk)
+            if size!=asset.size_bytes:
+                raise HTTPException(400,"Размер файла отличается от заявленного")
+            try:
+                await run_in_threadpool(lambda:store(temporary,user.id,destination=target))
+            except StorageUnavailable as exc:
+                raise HTTPException(503,"Хранилище недоступно; файл не принят") from exc
+            os.replace(temporary,target)
+        finally:
+            temporary.unlink(missing_ok=True)
         asset.storage_path = str(target)
         asset.uploaded_at = datetime.now(timezone.utc)
         return {"id": asset.id, "status": "uploaded", "size_bytes": size}
