@@ -127,7 +127,7 @@ export function MiniApp() {
     const initData = telegram?.initData || getTelegramHandoff();
     if (!initData && !hasSession()) {
       setAuthReady(true);
-      setAuthError('Откройте WebApp через меню NEYRONIX в Telegram, чтобы войти и пользоваться общим балансом.');
+      setAuthError('Откройте WebApp через меню NEYRONIX в Telegram, чтобы войти и пользоваться балансом WebApp.');
       return;
     }
     const login = initData ? apiClient.loginWithTelegram(initData) : Promise.resolve(null);

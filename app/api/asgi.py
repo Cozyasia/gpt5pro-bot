@@ -140,3 +140,12 @@ if os.getenv("WEB_MARKETPLACE_FULL_PROBE","").strip()=="20261213-v1":
         except Exception as exc:
             print("WEB_MARKETPLACE_FULL_PROBE unavailable:"+type(exc).__name__,flush=True)
     Thread(target=_marketplace_full_probe,name="marketplace-full-probe",daemon=True).start()
+
+
+if os.getenv("WEB_WALLET_MIGRATION_AUDIT","").strip()=="1":
+    try:
+        import json
+        from app.services.wallet_migration_inventory import inventory
+        print("WEB_WALLET_MIGRATION_AUDIT "+json.dumps(inventory(db),separators=(",",":")),flush=True)
+    except Exception as exc:
+        print("WEB_WALLET_MIGRATION_AUDIT unavailable:"+type(exc).__name__,flush=True)
