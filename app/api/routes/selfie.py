@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from app.services.durable_media import ensure_local
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
@@ -31,6 +32,6 @@ def get_selfie_image(
         raise HTTPException(status_code=404, detail="Selfie image is unavailable")
     root = (Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated").resolve()
     target = Path(image_path).resolve()
-    if root not in target.parents or not target.is_file():
+    if root not in target.parents or not ensure_local(target,user.id):
         raise HTTPException(status_code=404, detail="Selfie image is unavailable")
     return FileResponse(target, media_type=mime_type, filename="neyronix-selfie.png")
