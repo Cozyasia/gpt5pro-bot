@@ -1,4 +1,5 @@
 import logging
+import re
 import os
 from pathlib import Path
 
@@ -129,7 +130,7 @@ def _persist_and_settle(db,task,output,provider_name):
             stored.provider=provider_name
             payload=dict(stored.payload or {})
             previous=payload.get('provider_progress') or {}
-            payload['provider_progress']={'provider_task_id':previous.get('provider_task_id') or task.id,'status':'persisting_media'}
+            payload['provider_progress']={**previous,'provider_task_id':previous.get('provider_task_id') or task.id,'status':'persisting_media'}
             stored.payload=payload
             stored.updated_at=utcnow()
         try:
@@ -190,10 +191,13 @@ def _persist_provider_progress(db: Database, task_id: str, progress: dict[str, s
             str(previous.get("provider_task_id") or "") != provider_task_id
             or str(previous.get("status") or "") != status
         )
+        checkpoint=progress.get("checkpoint") or previous.get("checkpoint")
         payload["provider_progress"] = {
             "provider_task_id": provider_task_id,
             "status": status,
         }
+        if isinstance(checkpoint,str) and re.fullmatch(r"[a-f0-9]{64}",checkpoint):
+            payload["provider_progress"]["checkpoint"]=checkpoint
         task.payload = payload
         task.updated_at = utcnow()
     if status_changed:
