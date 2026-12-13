@@ -107,6 +107,8 @@ def process_once(
     now_ts = int(time.time())
     try:
         con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM marketplace_topup_outbox WHERE provider=? AND payment_id IN (?,?)",(provider,payment_id,charge_id)).fetchone():
+            raise ValueError("Payment belongs to Marketplace invoice routing")
         try:
             con.execute(
                 """INSERT INTO payment_events(
@@ -289,6 +291,9 @@ def register_marketplace_topup(
                    ) VALUES (?, 'yookassa', ?, ?, ?, ?, 'awaiting_payment', ?, ?)""",
                 (payment_id, user_id, chat_id, credits, amount_rub, now_ts, now_ts),
             )
+            from .shared_topup import register_route
+            from .web_wallet_transactions import enabled
+            register_route(con,payment_id,enabled())
         con.commit()
     except Exception:
         with contextlib.suppress(Exception):
@@ -380,8 +385,15 @@ async def _deliver_marketplace_topup(mod: Any, application: Any, payment_id: str
         return False, "pending"
     if row["status"] == "delivered":
         return True, "delivered"
-    if row["status"] not in {"paid_pending_delivery", "awaiting_payment"}:
+    if row["status"] != "paid_pending_delivery":
         return False, row["status"]
+    from .shared_topup import destination, deliver
+    if destination(db_path,payment_id)=="shared":
+        changed=deliver(db_path,payment_id,lambda credits:_credits_to_usd(mod,credits))
+        if changed:
+            await _notify_marketplace_topup(application,row,
+                f"✅ Оплата ЮKassa подтверждена. В единый кошелёк начислено {row['credits']} кредитов за {row['amount_rub']} ₽.")
+        return True,"delivered"
 
     bridge_url, secret = marketplace_billing_bridge_config()
     if not bridge_url.startswith("https://") or len(secret) < 32:
