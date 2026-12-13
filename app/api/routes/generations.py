@@ -712,8 +712,18 @@ def retry_task(
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
+    media_size = None
+    if task.kind == "video_continue":
+        from app.providers.video_continue import canvas_size
+        source_path = task.payload.get("_continue_source")
+        try:
+            if not source_path or not ensure_local(source_path, user.id):
+                raise ValueError("Исходное видео недоступно")
+            media_size = "x".join(map(str, canvas_size(source_meta(source_path))))
+        except (ValueError, OSError) as exc:
+            raise HTTPException(422, "Исходное видео недоступно для повторного расчёта") from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
-                                        kind=task.kind, payload=task.payload)
+                                        kind=task.kind, payload=task.payload, media_size=media_size)
     if task.kind=="text" and needs_search(task.payload):
         if task.payload.get("work_workflow") in {"presentation","catalog"}:
             raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")

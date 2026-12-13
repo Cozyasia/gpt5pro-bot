@@ -122,6 +122,8 @@ def stage_plan(provider, kind, payload, *, media_size=None):
         output = Output(str(payload.get("output") or ""))
         if output == Output.VIDEO:
             voice = _voiceover_config()
+            if voice["provider"] == "openai" and voice.get("base_url", "").rstrip("/") != "https://api.openai.com/v1":
+                raise TariffUnavailable("Custom speech endpoint has no verified tariff")
             tts_model = voice.get("model") or "speechkit"
             return (video_stage(provider.video_model, "720x1280", 15, reference=True),
                     Stage(f"tts:{voice['provider']}:{tts_model}:marketplace-1200chars:job"),
