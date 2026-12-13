@@ -35,6 +35,8 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
   const [task, setTask] = useState<Task | null>(null);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [quote,setQuote]=useState<{payload:Record<string,unknown>;credits:number;token:string;key:string;reference:File}|null>(null);
+  const activeQuote=quote && quote.reference===reference && quote.payload.prompt===prompt.trim() && quote.payload.preset===preset?quote:null;
   const [tab, setTab] = useState<'create' | 'history'>('create');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -57,7 +59,7 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
   }, [isAuthenticated, initialTasks]);
 
   const choosePreset = (next: Preset) => {
-    setPreset(next);
+    setQuote(null);setPreset(next);
     if (!prompt.trim() || Object.values(starterPrompts).includes(prompt.trim())) setPrompt(starterPrompts[next]);
   };
 
@@ -65,8 +67,9 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
     const file = event.target.files?.[0] || null;
     event.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) { setError('Загрузите изображение в формате JPG, PNG или WEBP.'); return; }
-    if (file.size > 20_000_000) { setError('Фото должно быть меньше 20 МБ.'); return; }
+    if (!['image/png','image/jpeg','image/webp'].includes(file.type)) { setError('Загрузите изображение в формате JPG, PNG или WEBP.'); return; }
+    if (!file.size || file.size > 12*1024*1024) { setError('Фото должно быть до 12 МБ.'); return; }
+    setQuote(null);
     setError(null);
     setReference(file);
     setNotice('Селфи добавлено. Теперь выберите сцену и запустите генерацию.');
@@ -90,9 +93,10 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
       onRequireAuth?.();
       return;
     }
-    setBusy(true); setError(null); setNotice(null); setTask(null);
-    if (resultUrlRef.current) { URL.revokeObjectURL(resultUrlRef.current); resultUrlRef.current = null; setResultUrl(null); }
+    setBusy(true); setError(null); setNotice(null);
     try {
+      let selected=activeQuote;
+      if(!selected){
       const projects = await apiClient.getProjects();
       const targetProject = projects.find((item) => item.name === 'AI-Селфи') || await apiClient.createProject('AI-Селфи');
       setProject(targetProject);
@@ -106,10 +110,12 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
         preset,
       };
       const estimate = await apiClient.estimate('selfie', payload);
-      const confirmed = await apiClient.confirm({
-        kind: 'selfie', payload, idempotency_key: `web-selfie-${crypto.randomUUID()}`,
-        estimated_credits: estimate.credits, estimate_token: estimate.estimate_token,
-      });
+      setQuote({payload,credits:estimate.credits,token:estimate.estimate_token,key:`web-selfie-${crypto.randomUUID()}`,reference});
+      return;
+      }
+      const confirmed = await apiClient.confirm({kind:'selfie',payload:selected.payload,idempotency_key:selected.key,estimated_credits:selected.credits,estimate_token:selected.token});
+      setQuote(null);
+      if(resultUrlRef.current){URL.revokeObjectURL(resultUrlRef.current);resultUrlRef.current=null;setResultUrl(null);}
       setTask(confirmed);
       const completed = await pollTask(confirmed.id);
       if (!isCompleted(completed)) throw new Error(completed.error || 'Не удалось создать AI-селфи');
@@ -139,6 +145,7 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
     finally { setBusy(false); }
   };
 
+  const download=async()=>{if(!task || task.state!=='completed')return;try{const file=await apiClient.createSelfieDownload(task.id);const tg=window.Telegram?.WebApp;if(tg?.downloadFile)tg.downloadFile({url:file.url,file_name:file.file_name},accepted=>{if(!accepted)setNotice('Скачивание не подтверждено.');});else if(tg?.openLink)tg.openLink(file.url);else{const a=document.createElement('a');a.href=file.url;a.download=file.file_name;a.rel='noreferrer';document.body.appendChild(a);a.click();a.remove();}}catch(e){setError(e instanceof Error?e.message:'Не удалось скачать селфи');}};
   return (
     <section className="selfie-workspace" aria-label="Селфи со звездой">
       <div className="selfie-heading">
@@ -160,11 +167,11 @@ export function SelfieWorkspace({ isAuthenticated = false, onRequireAuth, initia
           {reference && <div className="selfie-file"><span>🖼️</span><span><strong>{reference.name}</strong><small>{Math.round(reference.size / 1024)} КБ · готово к обработке</small></span></div>}
         </div>
         <div className="selfie-section"><div className="section-kicker">02 · Формат сцены</div><h2>Какой кадр создаём?</h2><div className="selfie-presets">{presets.map((item) => <button key={item.id} type="button" className={`selfie-preset ${preset === item.id ? 'active' : ''}`} onClick={() => choosePreset(item.id)}><span>{item.icon}</span><strong>{item.title}</strong><small>{item.description}</small></button>)}</div></div>
-        <div className="selfie-section"><div className="section-kicker">03 · Сценарий</div><label className="selfie-prompt"><span>Опишите, с кем и где вы хотите оказаться</span><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Например: селфи с известным актёром на красной дорожке, вечерний свет, естественная улыбка" rows={5} maxLength={2000} /></label><small className="selfie-hint">Можно написать имя знаменитости, персонажа, место, одежду и настроение. Текст и логотипы в изображение не добавляются.</small></div>
-        <div className="selfie-submit-row"><span>Ориентировочная стоимость: <strong>15 кредитов</strong></span><button className="button primary" type="submit" disabled={busy || !reference || !prompt.trim()}>{busy ? 'Создаём AI-селфи…' : 'Создать AI-селфи ✨'}</button></div>
+        <div className="selfie-section"><div className="section-kicker">03 · Сценарий</div><label className="selfie-prompt"><span>Опишите, с кем и где вы хотите оказаться</span><textarea value={prompt} onChange={(event) => {setQuote(null);setPrompt(event.target.value);}} placeholder="Например: селфи с известным актёром на красной дорожке, вечерний свет, естественная улыбка" rows={5} maxLength={2000} /></label><small className="selfie-hint">Можно написать имя знаменитости, персонажа, место, одежду и настроение. Текст и логотипы в изображение не добавляются.</small></div>
+        {activeQuote && <div role="status" className="medical-notice">Стоимость: {activeQuote.credits} кредитов. Генерация ещё не запущена.<button type="button" className="button ghost" disabled={busy} onClick={()=>setQuote(null)}>Отменить расчёт</button></div>}<div className="selfie-submit-row"><span>{activeQuote?`${activeQuote.credits} кредитов`:'Стоимость уточняется перед запуском'}</span><button className="button primary" type="submit" disabled={busy || !reference || !prompt.trim()}>{busy ? 'Обрабатываем…' : activeQuote?'Подтвердить и создать AI-селфи ✨':'Рассчитать стоимость'}</button></div>
       </form>}
 
-      {tab === 'create' && resultUrl && <section className="selfie-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>Ваш AI-кадр</h2></div><span className="selfie-status">● готово</span></div><img src={resultUrl} alt="Сгенерированное AI-селфи" /><p>Изображение создано генеративной моделью и доступно в истории задач.</p></section>}
+      {tab === 'create' && resultUrl && <section className="selfie-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>Ваш AI-кадр</h2></div><span className="selfie-status">● готово</span></div><img src={resultUrl} alt="Сгенерированное AI-селфи" /><p>Изображение создано генеративной моделью и доступно в истории задач.</p><button className="button primary" type="button" onClick={()=>void download()}>Скачать изображение ↓</button></section>}
 
       {tab === 'history' && <section className="selfie-history"><div className="section-title"><div><div className="section-kicker">Сохранённые работы</div><h2>История AI-селфи</h2></div><span className="archive-count">{history.length} работ</span></div>{history.length === 0 ? <div className="empty-card">{isAuthenticated ? 'Здесь появятся созданные AI-селфи. Начните с загрузки своего фото.' : <>Войдите через Telegram, чтобы увидеть сохранённые AI-селфи. <button className="button secondary" type="button" onClick={onRequireAuth}>Войти через Telegram</button></>}</div> : <div className="selfie-history-list">{history.map((item) => <button type="button" className="selfie-history-row" key={item.id} onClick={() => void openHistoryImage(item)} disabled={busy || item.state !== 'completed'}><span className="selfie-history-icon">⭐</span><span><strong>{item.state === 'completed' ? 'AI-селфи готово' : 'Обработка AI-селфи'}</strong><small>{item.state === 'completed' ? 'Открыть изображение' : item.state}</small></span><b>→</b></button>)}</div>}</section>}
       {project && <small className="selfie-project-note">Проект: {project.name}</small>}
