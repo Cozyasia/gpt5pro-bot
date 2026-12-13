@@ -51,23 +51,36 @@ def probe_direct():
     raw=direct_image(client,"A plain blue bottle on a cream background. Product photo. No text.")
     return {"model":MODEL,"success":bool(raw)}
 
-def probe_nano():
+def nano_image(key,base,prompt,encoded,mime,timeout=180):
     import httpx
+    if not key or base.rstrip("/")!="https://api.cometapi.com":
+        raise ValueError("Comet configuration not verified")
+    if mime not in {"image/png","image/jpeg","image/webp"}:
+        raise ValueError("Invalid reference format")
+    decode_image(encoded)
+    payload={"contents":[{"role":"user","parts":[{"text":prompt},
+        {"inlineData":{"mimeType":mime,"data":encoded}}]}],
+        "generationConfig":{"responseModalities":["TEXT","IMAGE"]}}
+    try:
+        with httpx.Client(timeout=min(600,max(20,float(timeout))),follow_redirects=False,trust_env=False) as client:
+            response=client.post(base.rstrip("/")+"/v1beta/models/"+NANO+":generateContent",json=payload,
+                headers={"Authorization":"Bearer "+key})
+            response.raise_for_status()
+            return _nano_result(response.json())
+    except Exception as exc:
+        # Never log a provider response or reference bytes; never submit again
+        # after an ambiguous failure.
+        raise RuntimeError("Nano Banana image request failed: "+type(exc).__name__) from None
+
+def probe_nano():
     key=os.getenv("COMET_API_KEY")
     base=(os.getenv("COMET_BASE_URL") or "https://api.cometapi.com").rstrip("/")
-    if not key or base!="https://api.cometapi.com":
-        raise ValueError("Comet configuration not verified")
     buf=io.BytesIO()
     Image.new("RGB",(256,256),"#345c81").save(buf,format="PNG")
-    payload={"contents":[{"role":"user","parts":[{"text":"Change the blue image to a green image."},
-        {"inlineData":{"mimeType":"image/png","data":base64.b64encode(buf.getvalue()).decode()}}]}],
-        "generationConfig":{"responseModalities":["TEXT","IMAGE"]}}
-    with httpx.Client(timeout=65,follow_redirects=False,trust_env=False) as client:
-        response=client.post(base+"/v1beta/models/"+NANO+":generateContent",json=payload,
-            headers={"Authorization":"Bearer "+key})
-        response.raise_for_status()
-        raw=_nano_result(response.json())
+    raw=nano_image(key,base,"Change the blue image to a green image.",
+        base64.b64encode(buf.getvalue()).decode(),"image/png",65)
     return {"model":NANO,"success":bool(raw)}
+
 
 def run(mount=Path("/data")):
     if not mount.is_mount():
