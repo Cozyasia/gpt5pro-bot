@@ -1,0 +1,43 @@
+name: Wallet migration and Mini App
+on:
+  push:
+    branches:
+      - work/wallet-readiness-ui-20261213
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2 Pillow==10.4.0 imageio-ffmpeg==0.6.0 "websockets>=15,<17" openai==1.51.0 fastapi==0.141.1 starlette==1.6.0 python-multipart cryptography beautifulsoup4 PyPDF2 python-docx openpyxl
+      - run: python -m compileall -q app
+      - run: python -m unittest discover -s tests -p test_wallet_migration_inventory.py -v
+      - run: python -m unittest discover -s tests -p test_web_marketplace_http_e2e.py -v
+      - run: python -m unittest discover -s tests -p test_payment_reconciliation.py -v
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          BROWSER="$(node -e "process.stdout.write(require('playwright').chromium.executablePath())")"
+          sudo ln -sf "$BROWSER" /usr/bin/chromium
+          npx playwright test miniapp-marketplace.spec.ts
