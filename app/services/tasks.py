@@ -1,11 +1,11 @@
 import hashlib
 import json
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 from sqlalchemy import select, update
 
 from app.db import Database
-from app.models import CreditReservation, GenerationTask, TaskState, utcnow
+from app.models import CreditReservation, GenerationTask, SharedWalletIntent, TaskState, utcnow
 
 
 _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
@@ -33,6 +33,10 @@ _ALLOWED_TRANSITIONS: dict[TaskState, set[TaskState]] = {
     TaskState.REFUNDED: set(),
     TaskState.CANCELLED: set(),
 }
+
+
+def as_utc(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
 
 def provider_task_recovery_stale_seconds(task: GenerationTask) -> int:
@@ -103,7 +107,7 @@ class TaskService:
             reservation = session.scalar(
                 select(CreditReservation).where(CreditReservation.task_id == task_id)
             )
-            if reservation is not None:
+            if reservation is not None or session.get(SharedWalletIntent,task_id) is not None:
                 return False
             session.delete(task)
             session.flush()
@@ -137,10 +141,12 @@ class TaskService:
             if not isinstance(progress, dict) or not str(progress.get("provider_task_id") or "").strip():
                 return None
             stale_before = utcnow() - timedelta(seconds=provider_task_recovery_stale_seconds(task))
-            if task.updated_at > stale_before:
+            if as_utc(task.updated_at) > stale_before:
                 return None
-            task.updated_at = utcnow()
-            session.flush()
+            result=session.execute(update(GenerationTask).where(GenerationTask.id==task_id, GenerationTask.state==TaskState.RUNNING, GenerationTask.updated_at==task.updated_at).values(updated_at=utcnow()))
+            if result.rowcount!=1:
+                return None
+            session.refresh(task)
             return task
 
     def transition(
