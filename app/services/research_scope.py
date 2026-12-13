@@ -37,7 +37,7 @@ def instructions(scope):
         '{"events":[{"event_date":"YYYY-MM-DD","location":"город события","category":"crime или other",'
         '"title":"краткий заголовок","description":"подтверждённое описание с оговорками",'
         '"source_ids":[1],"evidence":"дословный непрерывный фрагмент одного из указанных источников, подтверждающий событие"}]}. '
-        "В evidence используй точную цитату из предоставленного фрагмента, не перевод и не пересказ. "
+        "В evidence используй точную цитату из предоставленного фрагмента, не перевод и не пересказ. Цитата должна содержать дату события и, для Москвы, название города; при криминальной тематике — признак преступления. "
         "Не добавляй выводы о росте преступности по отдельным публикациям. "
         "Не добавляй URL и ссылки в текст полей. Объединяй дубли одного события. "
         'Если подходящих материалов нет, верни {"events":[]}.'
@@ -63,6 +63,21 @@ def source_index(sources):
 
 def normalized(text):
     return " ".join(text.casefold().split())
+
+MONTHS=("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")
+def date_anchor(evidence,source,date):
+    year,month,day=map(int,date.split("-"))
+    value=normalized(evidence)
+    publication=next((x.split(": ",1)[-1] for x in source.splitlines() if x.startswith("Дата публикации/обновления: ")), "")
+    explicit=rf"(?<!\d)(?:{year}-{month:02d}-{day:02d}|0?{day}[./]0?{month}[./]{year}|0?{day}\s+{MONTHS[month-1]}\s+{year})(?!\d)"
+    if re.search(explicit,value):
+        return True
+    # Short Russian dates are accepted only in sources published in the same year.
+    if str(year) in publication and re.search(rf"(?<!\d)0?{day}\s+{MONTHS[month-1]}\b",value):
+        return True
+    if date in publication and re.search(r"\bсегодня\b|\btoday\b",value):
+        return True
+    return False
 
 def render_daily(output,sources,scope):
     if isinstance(output,dict):
@@ -101,7 +116,7 @@ def render_daily(output,sources,scope):
         evidence=item.get("evidence")
         if not isinstance(evidence,str) or not 15<=len(evidence)<=1000:
             continue
-        if not any(normalized(evidence) in normalized(index[i]["body"]) for i in ids):
+        if not any(normalized(evidence) in normalized(index[i]["body"]) and date_anchor(evidence,index[i]["body"],scope["date"]) and (not scope["moscow_city"] or MOSCOW.search(evidence)) for i in ids):
             continue
         if scope["crime_only"] and not CRIME_EVIDENCE.search(evidence):
             continue
