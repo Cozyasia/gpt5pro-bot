@@ -8,6 +8,7 @@ on:
       - work/canonical-image-cost-20261214
       - work/welcome-transfer-receiver-20261214
       - work/shared-topup-routing-20261214
+      - work/shared-welcome-onboarding-bot-20261214
 permissions:
   contents: read
 jobs:
@@ -31,5 +32,6 @@ jobs:
       - run: python -m unittest discover -s tests -p test_web_wallet_transactions.py -v
       - run: python -m unittest discover -s tests -p test_welcome_transfer_receiver.py -v
       - run: python -m unittest discover -s tests -p test_shared_topup.py -v
+      - run: python -m unittest discover -s tests -p test_signed_onboarding.py -v
       - run: python -m unittest discover -s tests -p test_web_payment_audit.py -v
       - run: python -m unittest discover -s tests -p test_neyronix_offline_payment_e2e.py -v
