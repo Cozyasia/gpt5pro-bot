@@ -6,6 +6,7 @@ import os
 import re
 import time
 from pathlib import Path
+from app.services.durable_media import ensure_local
 from PIL import Image
 from app.models import Asset, TaskState
 from app.services.tasks import TaskService
@@ -55,7 +56,7 @@ def resolve_clip(db,user_id,p):
             if a is None or a.user_id!=user_id or a.mime_type not in mimes or not a.uploaded_at or not a.storage_path:
                 raise ValueError("Файл не найден")
             path=Path(a.storage_path).resolve()
-            if not path.is_relative_to(root/"assets"/str(user_id)) or not path.is_file() or not 0<path.stat().st_size<=limit or path.stat().st_size!=a.size_bytes:
+            if not path.is_relative_to(root/"assets"/str(user_id)) or not ensure_local(path,user_id) or not 0<path.stat().st_size<=limit or path.stat().st_size!=a.size_bytes:
                 raise ValueError("Файл недоступен или превышает лимит")
             return path
     if bool(p.get("music_task_id"))==bool(p.get("audio_asset_id")):
@@ -70,7 +71,7 @@ def resolve_clip(db,user_id,p):
         if task.kind!="audio" or task.state is not TaskState.COMPLETED or not 0<=index<len(tracks):
             raise ValueError("Сначала завершите генерацию музыки")
         audio=Path(str(tracks[index].get("path") or "")).resolve()
-        if not audio.is_relative_to(root/"generated"/str(user_id)/"audio") or not audio.is_file() or not 0<audio.stat().st_size<=60_000_000:
+        if not audio.is_relative_to(root/"generated"/str(user_id)/"audio") or not ensure_local(audio,user_id) or not 0<audio.stat().st_size<=60_000_000:
             raise ValueError("Трек больше недоступен")
     else:
         audio=asset(p["audio_asset_id"],{"audio/mpeg"},20_000_000)
