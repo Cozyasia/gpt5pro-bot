@@ -146,6 +146,18 @@ def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str
         return resolved
 
 
+def validate_image_request(payload: dict) -> None:
+    if any(key in payload for key in ("reference_path","reference_paths","mime_type","output_path","provider_progress","image_path")) or any(str(key).startswith("_") for key in payload):
+        raise HTTPException(422,"Недопустимые параметры изображения")
+    ids = payload.get("asset_ids", [])
+    if not isinstance(ids,list) or len(ids)>1 or any(not isinstance(i,str) or not 1<=len(i)<=64 for i in ids):
+        raise HTTPException(422,"Загрузите одно исходное изображение")
+    if payload.get("reference_asset_id") and payload["reference_asset_id"] not in ids:
+        raise HTTPException(422,"Исходное изображение не загружено")
+    if not isinstance(payload.get("prompt"),str) or not 1<=len(payload["prompt"].strip())<=4000:
+        raise HTTPException(422,"Опишите изображение (до 4000 символов)")
+
+
 def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
     """Resolve one owned reference image for a Web image-edit task."""
     asset_ids = payload.get("asset_ids") or []
@@ -340,6 +352,8 @@ def estimate_generation(
     user: User = Depends(get_current_user),
     db: Database = Depends(get_database),
 ):
+    if payload.kind == "image":
+        validate_image_request(payload.payload)
     if payload.kind == "video":
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
@@ -420,6 +434,8 @@ def confirm_generation(
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
+    if payload.kind == "image":
+        validate_image_request(payload.payload)
     if payload.kind == "video":
         validate_video_request(payload.payload)
     if payload.kind == "marketplace":
