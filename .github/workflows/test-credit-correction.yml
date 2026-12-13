@@ -1,0 +1,26 @@
+name: Test credit correction
+on:
+  push:
+    branches:
+      - work/test-credit-refund-20261213
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install SQLAlchemy==2.0.36
+      - run: python -m compileall -q app
+      - run: python -m unittest discover -s tests -p test_test_credit_refund.py -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci && npm run build
+        working-directory: web
