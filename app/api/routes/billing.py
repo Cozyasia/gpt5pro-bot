@@ -243,10 +243,17 @@ def pricing_audit(request: Request):
 
 
 @router.get("/payment-reconciliation-status")
-def payment_reconciliation_status(request: Request, db: Database = Depends(get_database)):
-    """Expose readiness booleans only; no receipts, balances, counts or identifiers."""
+def payment_reconciliation_status(request: Request, user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    """Owner-only readiness booleans; never returns receipts or customer data."""
     from app.services.payment_reconciliation import audit
+    token = request.app.state.config.bot_token
     try:
-        return audit(db, request.app.state.config.bot_token)
+        entitlement = account_entitlement(db, user.id, token)
+    except EntitlementUnavailable as exc:
+        raise HTTPException(503, "Entitlement check unavailable") from exc
+    if entitlement.get("owner") is not True:
+        raise HTTPException(403, "Owner access required")
+    try:
+        return audit(db, token)
     except Exception:
         return {"connected": False, "read_only": True, "payment_reconciliation_clear": False, "paid_cutover_ready": False}
