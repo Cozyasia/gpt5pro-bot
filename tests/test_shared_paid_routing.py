@@ -73,7 +73,8 @@ class SharedPaidTests(unittest.TestCase):
         with self.assertRaises(ValueError): CreditService(self.db).reserve(1,task.id,25)
     def test_local_balance_or_disabled_gate(self):
         task=self.task()
-        CreditService(self.db).ensure_welcome(1)
+        with patch.dict(os.environ,{"WEB_SHARED_WALLET_WRITE_ENABLED":"0"}):
+            CreditService(self.db).ensure_welcome(1)
         with self.assertRaises(WalletUnavailable): reserve_paid(self.db,1,"token",task.id,25,False)
         self.assertEqual(self.calls,[])
         with patch.dict(os.environ,{"WEB_SHARED_WALLET_WRITE_ENABLED":"0"}):

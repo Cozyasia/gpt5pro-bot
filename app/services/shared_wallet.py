@@ -92,6 +92,8 @@ def reserve_paid(db,user_id,token,task_id,credits,unlimited):
     if unlimited or type(credits) is not int or not 1<=credits<=100000:
         raise WalletUnavailable("Wallet terms changed")
     if existing is None:
+        from app.services.shared_welcome import ensure_onboarding
+        ensure_onboarding(db,user_id,token)
         health=call_transaction(token,{"op":"health"})
         if health.get("writes_enabled") is not True:
             raise WalletUnavailable("Единый кошелёк ещё не активирован")
