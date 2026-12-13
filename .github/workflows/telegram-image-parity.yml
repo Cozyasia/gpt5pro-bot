@@ -5,6 +5,7 @@ on:
       - work/telegram-image-parity-20261213
       - work/telegram-image-probe-trigger-20261213
       - work/telegram-image-activate-20261213
+      - work/canonical-image-cost-20261214
 permissions:
   contents: read
 jobs:
@@ -23,4 +24,6 @@ jobs:
       - run: sh -n ops/start_telegram_local.sh
       - run: python -m unittest discover -s tests -p test_telegram_image_parity.py -v
       - run: python -m unittest discover -s tests -p test_web_pricing.py -v
+      - run: python -m unittest discover -s tests -p test_neyronix_pricing_regression.py -v
+      - run: python -m unittest discover -s tests -p test_canonical_image_cost.py -v
       - run: python -m unittest discover -s tests -p test_web_wallet_transactions.py -v
