@@ -26,4 +26,10 @@ class ImageProvider:
         prompt = str(request.payload.get("prompt", "")).strip()
         if not prompt:
             raise ValueError("Image prompt is required")
-        return ProviderResult(self.client.generate(prompt), {"kind": "image"})
+        reference_path = request.payload.get("reference_path")
+        if reference_path:
+            edit = getattr(self.client, "edit", None)
+            if not callable(edit):
+                raise ValueError("Selected image model does not support editing")
+            return ProviderResult(edit(prompt, reference_path, request.payload.get("mime_type")), {"kind":"image"})
+        return ProviderResult(self.client.generate(prompt), {"kind":"image"})
