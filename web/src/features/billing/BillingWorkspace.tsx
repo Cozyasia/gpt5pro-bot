@@ -58,7 +58,7 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
       setBalance(current.credits);
       setUnlimited(current.unlimited ?? null);
       setOwner(current.owner ?? null);
-      setTelegramAccount(current.telegram_username ? '@'+current.telegram_username : current.telegram_user_id ? 'ID '+current.telegram_user_id : '');
+      setTelegramAccount([current.telegram_username ? '@'+current.telegram_username : '', current.telegram_user_id ? 'ID '+current.telegram_user_id : ''].filter(Boolean).join(' · '));
       setLedger(entries);
       setReservations(activeReservations);
     } catch (reason) {
