@@ -90,7 +90,7 @@ def render_daily(output,sources,scope):
         place=item.get("location")
         if not isinstance(place,str) or not place.strip():
             continue
-        if scope["moscow_city"] and (not MOSCOW.search(place) or REGION.search(place)):
+        if scope["moscow_city"] and normalized(place) not in {"москва","г. москва","город москва","moscow","moscow, russia","москва, россия"}:
             continue
         if scope["crime_only"] and item.get("category")!="crime":
             continue
