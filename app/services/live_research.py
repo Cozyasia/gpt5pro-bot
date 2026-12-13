@@ -6,7 +6,7 @@ import secrets
 import time
 import os
 import httpx
-from app.services.telegram_entitlements import bridge_mac, has_owner_unlimited
+from app.services.telegram_entitlements import bridge_mac, has_pilot_unlimited
 from app.services.shared_wallet import telegram_identity
 
 URL="https://neyronix-bot-staging.onrender.com/internal/web-live-search/"
@@ -51,16 +51,16 @@ def verify_search_quote(db,user_id,token,payload):
         return
     if not 1<=len(user_query(payload))<=2000:
         raise ValueError("Для поиска сформулируйте вопрос до 2000 символов.")
-    if not has_owner_unlimited(db,user_id,token):
-        raise PermissionError("Поиск актуальных данных пока доступен только подтверждённому безлимитному аккаунту владельца. Генерация не запущена.")
+    if not has_pilot_unlimited(db,user_id,token):
+        raise PermissionError("Поиск актуальных данных пока доступен только подтверждённому безлимитному тестовому аккаунту. Генерация не запущена.")
     health=relay(token,{"op":"health"})
     if health.get("ready") is not True or health.get("owner_pilot") is not True:
         raise RuntimeError("Интернет-поиск временно недоступен. Генерация не запущена.")
 
 def prepare_research(db,user_id,payload):
     token=os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN") or ""
-    if not has_owner_unlimited(db,user_id,token):
-        raise ValueError("Не подтверждён доступ владельца к интернет-поиску.")
+    if not has_pilot_unlimited(db,user_id,token):
+        raise ValueError("Не подтверждён тестовый доступ к интернет-поиску.")
     query=user_query(payload)
     if not 1<=len(query)<=2000:
         raise ValueError("Некорректный запрос поиска")
