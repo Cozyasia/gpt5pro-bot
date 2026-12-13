@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from neyrobot_prod.web_wallet_transactions import transact
+from neyrobot_prod.web_wallet_transactions import transact, debit_available
 
 class SharedWalletTests(unittest.TestCase):
     def setUp(self):
@@ -48,6 +48,14 @@ class SharedWalletTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("INSERT INTO credit_ledger VALUES('old',7,'video','kling',1,5,500,'reserved','{}',0,0)")
         self.assertEqual(self.tx("reserve"),"insufficient")
+    def test_direct_debit_respects_reservation(self):
+        self.assertEqual(self.tx("reserve"),"reserved")
+        self.assertFalse(debit_available(self.path,7,5))
+        self.assertEqual(self.balance(),10)
+        self.assertTrue(debit_available(self.path,7,4))
+        self.assertEqual(self.balance(),6)
+        self.assertEqual(self.tx("capture"),"charged")
+        self.assertEqual(self.balance(),0)
     def test_legacy_debit_during_hold(self):
         self.assertEqual(self.tx("reserve"),"reserved")
         with sqlite3.connect(self.path) as db:
