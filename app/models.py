@@ -253,3 +253,15 @@ class SharedWalletIntent(Base):
     state: Mapped[str] = mapped_column(String(32), default="pending", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class WelcomeMigration(Base):
+    """Immutable local debit and remote receipt terms for a single welcome grant."""
+    __tablename__ = "welcome_migrations"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    grant_id: Mapped[str] = mapped_column(ForeignKey("credit_ledger.id"), unique=True)
+    job: Mapped[str] = mapped_column(String(32), unique=True)
+    credits: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(32), default="pending")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
