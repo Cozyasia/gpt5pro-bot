@@ -178,6 +178,8 @@ def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
 
 
 def validate_marketplace_request(payload: dict) -> None:
+    if set(payload) - {"model_id","marketplace","output","brief","shot_roles","asset_ids","video_script","video_duration_seconds","aspect_ratio"}:
+        raise HTTPException(422,"Недопустимые параметры Marketplace")
     marketplace = str(payload.get("marketplace") or "")
     if marketplace not in {"wildberries", "ozon", "yandex", "amazon", "generic", "avito"}:
         raise HTTPException(status_code=422, detail="Выберите поддерживаемый маркетплейс")
@@ -202,7 +204,7 @@ def validate_marketplace_request(payload: dict) -> None:
         if duration != 15 or payload.get("aspect_ratio") != "9:16":
             raise HTTPException(status_code=422, detail="Видеобзор Marketplace создаётся в формате 9:16 длительностью 15 секунд")
     asset_ids = payload.get("asset_ids")
-    if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30:
+    if not isinstance(asset_ids, list) or not 1 <= len(asset_ids) <= 30 or any(not isinstance(i,str) or not 1<=len(i)<=64 for i in asset_ids):
         raise HTTPException(status_code=422, detail="Загрузите от 1 до 30 фотографий товара")
     if len({str(item) for item in asset_ids}) != len(asset_ids):
         raise HTTPException(status_code=422, detail="В списке фотографий есть дубликаты")
@@ -731,11 +733,9 @@ def retry_task(
     media_size = None
     if task.kind == "video_continue":
         from app.providers.video_continue import canvas_size
-        source_path = task.payload.get("_continue_source")
         try:
-            if not source_path or not ensure_local(source_path, user.id):
-                raise ValueError("Исходное видео недоступно")
-            media_size = "x".join(map(str, canvas_size(source_meta(source_path))))
+            source = resolve_work_input(db,user.id,task.kind,{k:v for k,v in task.payload.items() if k != "provider_progress"})
+            media_size = "x".join(map(str, canvas_size(source_meta(source["path"]))))
         except (ValueError, OSError) as exc:
             raise HTTPException(422, "Исходное видео недоступно для повторного расчёта") from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
