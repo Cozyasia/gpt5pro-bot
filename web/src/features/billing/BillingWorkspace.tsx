@@ -32,6 +32,8 @@ function ledgerLabel(kind: string) {
 export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
   const [balance, setBalance] = useState<number | null>(null);
   const [unlimited,setUnlimited] = useState<boolean|null>(null);
+  const [owner,setOwner] = useState<boolean|null>(null);
+  const [telegramAccount,setTelegramAccount] = useState('');
   const [ledger, setLedger] = useState<CreditLedgerEntry[]>([]);
   const [reservations, setReservations] = useState<CreditReservation[]>([]);
   const [loading, setLoading] = useState(false);
@@ -55,6 +57,8 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
       ]);
       setBalance(current.credits);
       setUnlimited(current.unlimited ?? null);
+      setOwner(current.owner ?? null);
+      setTelegramAccount(current.telegram_username ? '@'+current.telegram_username : current.telegram_user_id ? 'ID '+current.telegram_user_id : '');
       setLedger(entries);
       setReservations(activeReservations);
     } catch (reason) {
@@ -146,7 +150,7 @@ export function BillingWorkspace({ isAuthenticated, onRequireAuth }: Props) {
         <div>
           <div className="eyebrow">ЛИЧНЫЙ КАБИНЕТ</div>
           <h1>Баланс и кредиты</h1>
-          <p>Здесь видны кредиты WebApp, активные резервы и операции по вашему аккаунту.</p>
+          <p>Здесь видны кредиты WebApp, активные резервы и операции по вашему аккаунту.</p>{telegramAccount && <p>Telegram: <strong>{telegramAccount}</strong> · {owner===true ? 'Владелец' : owner===false ? 'Обычный аккаунт' : 'Статус владельца не подтверждён'} · {unlimited===true?'Безлимит подтверждён':unlimited===false?'Кредитный тариф':'Тариф не подтверждён'}</p>}
         </div>
         <button className="button secondary" type="button" onClick={() => void refresh()} disabled={loading}>
           {loading ? 'Обновляем…' : 'Обновить баланс'}
