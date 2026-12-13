@@ -1,0 +1,25 @@
+name: Realtime speech migration
+on:
+  push:
+    branches:
+      - work/speech-migration-20261213
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2 Pillow==10.4.0 imageio-ffmpeg==0.6.0 "websockets>=15,<17"
+      - run: python -m compileall -q app
+      - run: python -m unittest discover -s tests -p test_realtime_speech.py -v
+      - run: python -m unittest discover -s tests -p test_composite_tariff_preflight.py -v
+      - run: python -m unittest discover -s tests -p test_unified_tariffs.py -v
+      - run: python -m unittest discover -s tests -p test_pricing_audit.py -v
+      - run: python -m unittest discover -s tests -p test_payment_reconciliation.py -v

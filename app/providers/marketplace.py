@@ -130,6 +130,13 @@ def _voiceover_config() -> dict[str, str]:
             "speed": str(speed),
         }
 
+    from app.services.realtime_speech import enabled, direct_key, MODEL
+    if enabled():
+        # Check credentials without issuing a provider request or exposing them.
+        direct_key()
+        return {"provider":"openai-realtime","model":MODEL,
+                "voice":os.getenv("OPENAI_TTS_VOICE","nova").strip() or "coral"}
+
     api_key = os.getenv("OPENAI_TTS_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key or api_key.startswith("sk-or-"):
         raise RuntimeError("Для AI-озвучки Marketplace не настроен OpenAI TTS.")
@@ -143,6 +150,9 @@ def _voiceover_config() -> dict[str, str]:
 
 
 def _create_voiceover(text: str, config: dict[str, str]) -> bytes:
+    if config["provider"] == "openai-realtime":
+        from app.services.realtime_speech import realtime_speech
+        return realtime_speech(text, config["voice"], advertising=True)
     timeout = httpx.Timeout(connect=20.0, read=180.0, write=30.0, pool=20.0)
     try:
         if config["provider"] == "yandex":

@@ -189,17 +189,17 @@ class TranslationProvider:
             {"role":"user","content":transcript}],timeout=120).choices[0].message.content
         if not translation or not 1<=len(translation.strip())<=4000:
             raise ValueError("Не получен корректный перевод")
-        response=self.tts.audio.speech.create(model=os.getenv("OPENAI_TTS_MODEL","tts-1"),
-                   voice=os.getenv("OPENAI_TTS_VOICE","alloy"),input=translation.strip(),response_format="mp3",timeout=120)
-        raw.write_bytes(response.content)
+        from app.services.realtime_speech import speech_bytes
+        raw.write_bytes(speech_bytes(self.tts,model=os.getenv("OPENAI_TTS_MODEL","tts-1"),
+                   voice=os.getenv("OPENAI_TTS_VOICE","alloy"),text=translation.strip(),timeout=120))
         fit_audio(raw,dubbed,duration)
         speech.unlink(missing_ok=True)
         raw.unlink(missing_ok=True)
 
     def _script_audio(self,prompt,folder,duration):
         raw=folder/'raw.mp3'
-        response=self.tts.audio.speech.create(model=os.getenv('OPENAI_TTS_MODEL','tts-1'),voice=os.getenv('OPENAI_TTS_VOICE','alloy'),input=prompt,response_format='mp3',timeout=120)
-        raw.write_bytes(response.content)
+        from app.services.realtime_speech import speech_bytes
+        raw.write_bytes(speech_bytes(self.tts,model=os.getenv('OPENAI_TTS_MODEL','tts-1'),voice=os.getenv('OPENAI_TTS_VOICE','alloy'),text=prompt,timeout=120))
         fit_audio(raw,folder/'dub.mp3',duration)
         raw.unlink(missing_ok=True)
 

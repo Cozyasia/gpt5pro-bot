@@ -90,3 +90,26 @@ if os.getenv("WEB_PAYMENT_RECONCILE_ON_START", "").strip().lower() in {"1", "tru
         print("WEB_PAYMENT_RECONCILIATION " + json.dumps(report, separators=(",", ":")), flush=True)
     except Exception as exc:
         print("WEB_PAYMENT_RECONCILIATION unavailable:" + type(exc).__name__, flush=True)
+
+
+# Explicit, one-shot synthetic speech probe. Only the fixed sentence is sent.
+# Atomic marker on the persistent disk prevents repeats on service restarts.
+if os.getenv("WEB_REALTIME_SPEECH_SMOKE","").strip() == "20261213-v1":
+    try:
+        from pathlib import Path
+        from app.services.realtime_speech import realtime_speech, direct_key
+        mount = Path("/data")
+        if not mount.is_mount():
+            raise RuntimeError("Persistent disk required for one-shot probe")
+        direct_key()
+        marker = mount / ".realtime-speech-smoke-20261213-v1"
+        try:
+            fd = os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            print("WEB_REALTIME_SPEECH_SMOKE already_attempted", flush=True)
+        else:
+            os.close(fd)
+            data = realtime_speech("Нейроникс. Проверка русской озвучки.", "alloy", timeout=20)
+            print("WEB_REALTIME_SPEECH_SMOKE success:" + str(bool(data)), flush=True)
+    except Exception as exc:
+        print("WEB_REALTIME_SPEECH_SMOKE unavailable:" + type(exc).__name__, flush=True)
