@@ -41,7 +41,7 @@ class OwnerPilotTests(unittest.TestCase):
             self.remote[task]="released"
         return self.remote[task]
     def prepare(self):
-        with patch.object(wallet,"pilot_enabled",return_value=True),patch.object(wallet,"has_owner_unlimited",return_value=True),patch.object(wallet,"transaction_for_identity",side_effect=self.fake):
+        with patch.object(wallet,"pilot_enabled",return_value=True),patch.object(wallet,"has_pilot_unlimited",return_value=True),patch.object(wallet,"transaction_for_identity",side_effect=self.fake):
             self.assertTrue(wallet.reserve_owner_pilot(self.db,self.uid,"test",self.task.id,0,True))
             self.assertFalse(self.tasks.discard_unreserved_draft(self.task.id))
             self.assertEqual(wallet.queue_owner_task(self.db,self.task.id,self.uid).state,TaskState.QUEUED)
@@ -50,7 +50,7 @@ class OwnerPilotTests(unittest.TestCase):
         with self.db.session() as s:
             s.get(GenerationTask,self.task.id).updated_at=utcnow()-timedelta(minutes=30)
     def test_owner_only_and_paid_unchanged(self):
-        with patch.object(wallet,"pilot_enabled",return_value=True),patch.object(wallet,"has_owner_unlimited",return_value=False):
+        with patch.object(wallet,"pilot_enabled",return_value=True),patch.object(wallet,"has_pilot_unlimited",return_value=False):
             self.assertFalse(wallet.reserve_owner_pilot(self.db,self.uid,"test",self.task.id,0,True))
             self.assertFalse(wallet.reserve_owner_pilot(self.db,self.uid,"test",self.task.id,10,False))
         self.assertIsNone(wallet.get_intent(self.db,self.task.id))
