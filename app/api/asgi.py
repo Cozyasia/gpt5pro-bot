@@ -121,3 +121,11 @@ if os.getenv("WEB_IMAGE_SMOKE","").strip()=="20261213-v1":
         run(settings,app.state.providers)
     except Exception as exc:
         print("WEB_IMAGE_SMOKE unavailable:"+type(exc).__name__,flush=True)
+
+
+if os.getenv("WEB_PROVIDER_COST_PROBE","").strip()=="20261213-v1":
+    try:
+        from app.services.provider_cost_probe import run
+        run(settings,app.state.providers)
+    except Exception as exc:
+        print("WEB_PROVIDER_COST_PROBE unavailable:"+type(exc).__name__,flush=True)

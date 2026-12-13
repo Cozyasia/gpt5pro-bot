@@ -58,7 +58,7 @@ def send(ws, data):
     ws.send(json.dumps(data, ensure_ascii=False, separators=(",",":")))
 
 
-def collect(ws, text, voice, *, advertising=False, timeout=100):
+def collect(ws, text, voice, *, advertising=False, timeout=100, metrics=None):
     text = text.strip()
     if not 1 <= len(text) <= 4000 or not normalized(text):
         raise ValueError("Invalid speech input")
@@ -100,11 +100,24 @@ def collect(ws, text, voice, *, advertising=False, timeout=100):
             response = event.get("response") or {}
             if not response_id or response.get("id") != response_id or response.get("status") != "completed":
                 raise RuntimeError("Speech response incomplete")
+            if metrics is not None:
+                usage = response.get("usage") or {}
+                for key in ("input_tokens","output_tokens","total_tokens"):
+                    value = usage.get(key)
+                    if type(value) is int and 0 <= value <= 10000000:
+                        metrics[key] = value
+                for field in ("input_token_details","output_token_details"):
+                    details = usage.get(field) or {}
+                    if isinstance(details,dict):
+                        metrics[field] = {k:v for k,v in details.items() if k in {"text_tokens","audio_tokens","cached_tokens"} and type(v) is int and 0<=v<=10000000}
             break
     if not pcm or len(pcm) % 2:
         raise RuntimeError("No complete PCM audio")
     if normalized(transcript) != normalized(text):
         raise RuntimeError("Speech transcript did not match approved script")
+    if metrics is not None:
+        metrics["duration_seconds"] = round(len(pcm)/48000,3)
+        metrics["script_match"] = True
     return bytes(pcm)
 
 
@@ -118,13 +131,13 @@ def to_mp3(pcm):
     return result.stdout
 
 
-def realtime_speech(text, voice="alloy", *, advertising=False, timeout=100):
+def realtime_speech(text, voice="alloy", *, advertising=False, timeout=100, metrics=None):
     from websockets.sync.client import connect
     key = direct_key()
     # No redirect to a configured third-party host, no proxy, and no retry.
     with connect(URL, additional_headers={"Authorization":"Bearer "+key},proxy=None,
                  open_timeout=10,close_timeout=2,max_size=2_000_000) as ws:
-        pcm = collect(ws,text,voice,advertising=advertising,timeout=timeout)
+        pcm = collect(ws,text,voice,advertising=advertising,timeout=timeout,metrics=metrics)
     return to_mp3(pcm)
 
 
