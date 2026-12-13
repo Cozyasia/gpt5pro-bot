@@ -1,6 +1,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
+from app.services.durable_media import ensure_local
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -401,6 +402,8 @@ def analyze_medical_asset(
         asset_filename = asset.filename
         asset_mime = asset.mime_type
         asset_path = asset.storage_path
+        if not ensure_local(asset_path,user.id):
+            raise HTTPException(503,"Исходный файл недоступен")
         project_id = asset.project_id
     if asset_mime not in _DOCUMENT_MIMES | _IMAGE_MIMES:
         raise HTTPException(status_code=400, detail="Unsupported medical file type")
