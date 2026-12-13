@@ -6,7 +6,7 @@ import os
 import re
 import time
 from pathlib import Path
-from app.services.durable_media import ensure_local
+from app.services.durable_media import ensure_local, store, enabled as durable_enabled, StorageUnavailable
 from PIL import Image
 from app.models import Asset, TaskState
 from app.services.tasks import TaskService
@@ -118,8 +118,8 @@ def save(path,data):
     os.replace(temp,path)
 
 class MusicClipProvider:
-    def __init__(self,video,token,downloader=download_provider_video):
-        self.video,self.token,self.downloader=video,token,downloader
+    def __init__(self,video,token,downloader=download_provider_video,*,durable=True):
+        self.video,self.token,self.downloader,self.durable=video,token,downloader,durable
         self.provider_name="neyronix-music-clip-owner-pilot"
     @property
     def available(self):
@@ -144,8 +144,29 @@ class MusicClipProvider:
         manifest=folder/"manifest.json"
         def pending(state,reason):
             return CometVideoTaskPending(job,state,reason)
+        durable=self.durable and durable_enabled()
+        checkpoint=(p.get("provider_progress") or {}).get("checkpoint")
         def notify(state):
-            if request.on_provider_update: request.on_provider_update({"provider_task_id":job,"status":state})
+            if request.on_provider_update:
+                request.on_provider_update({"provider_task_id":job,"status":state,**({"checkpoint":checkpoint} if checkpoint else {})})
+        def persist(data,state):
+            nonlocal checkpoint
+            save(manifest,data)
+            if durable:
+                checkpoint=digest(manifest)
+                target=folder/f"checkpoint-{checkpoint}.json"
+                try:
+                    store(manifest,destination=target)
+                except (StorageUnavailable,OSError,ValueError) as exc:
+                    raise pending("processing","Хранилище контрольной точки недоступно; новая отправка заблокирована") from exc
+            notify(state)
+        if durable and not manifest.is_file() and checkpoint:
+            if not isinstance(checkpoint,str) or not re.fullmatch(r"[a-f0-9]{64}",checkpoint):
+                raise pending("processing","Некорректная контрольная точка")
+            target=folder/f"checkpoint-{checkpoint}.json"
+            if not ensure_local(target) or digest(target)!=checkpoint:
+                raise pending("processing","Контрольная точка недоступна; повторный запуск заблокирован")
+            save(manifest,json.loads(target.read_text()))
         if out.is_file():
             final=probe(out)
             if abs(final["seconds"]-TOTAL)<=.2 and final["audio"]:
@@ -159,14 +180,14 @@ class MusicClipProvider:
             raise pending("processing","Манифест потерян; повторный запуск заблокирован")
         else:
             data={"hashes":inputs["hashes"],"scenes":[{"state":"new"},{"state":"new"}]}
-            save(manifest,data)
+            persist(data,"preparing")
         w,h=SIZES[p["aspect"]]
         paths=[]
         for i,scene in enumerate(data["scenes"]):
             local=folder/f"scene-{i}.mp4"
             paths.append(local)
             if scene["state"]=="done":
-                if not local.is_file() or digest(local)!=scene.get("sha"):
+                if not (ensure_local(local) if durable else local.is_file()) or digest(local)!=scene.get("sha"):
                     raise pending("processing","Сохранённая сцена потеряна")
                 continue
             remote=scene.get("remote")
@@ -183,15 +204,15 @@ class MusicClipProvider:
                     ref=folder/"reference.jpg"
                     ref.write_bytes(prepare_image(inputs["image"]))
                 scene["state"]="submitting"
-                save(manifest,data)
-                notify("submitting")
+                persist(data,"submitting")
             def update(progress):
                 ident=str(progress.get("provider_task_id") or "")
                 if ident:
                     scene["remote"]=ident
                     scene["state"]="failed" if str(progress.get("status","")).lower() in {"failed","error","cancelled","canceled"} else "processing"
-                    save(manifest,data)
-                notify("processing")
+                    persist(data,"processing")
+                else:
+                    notify("processing")
             try:
                 result=self.video.client.generate(model=MODEL,prompt=("Cinematic music video, no spoken dialogue or singing to camera. Preserve continuity with reference. "+p["scenes"][i]),
                     input_reference_path=str(ref) if ref else None,mime_type="image/jpeg",seconds=8,size=f"{w}x{h}",
@@ -199,7 +220,7 @@ class MusicClipProvider:
             except CometVideoTaskPending as exc:
                 scene["remote"]=exc.provider_task_id
                 scene["state"]="processing"
-                save(manifest,data)
+                persist(data,"processing")
                 raise pending("processing","Ожидаем сцену "+str(i+1)) from exc
             except CometVideoSubmissionUnknown as exc:
                 raise pending("processing","Приём сцены не подтверждён; не запускайте повторно") from exc
@@ -215,9 +236,11 @@ class MusicClipProvider:
                 if abs(probe(part)["seconds"]-8)>.5:
                     raise ValueError("Некорректная длительность сцены")
                 os.replace(part,local)
+                if durable:
+                    store(local)
                 scene.update(state="done",sha=digest(local))
-                save(manifest,data)
-            except (OSError,ValueError,KeyError,TypeError) as exc:
+                persist(data,"scene_saved")
+            except (OSError,ValueError,KeyError,TypeError,StorageUnavailable) as exc:
                 raise pending("completed","Сцена создана; повторяем получение MP4") from exc
         notify("assembling")
         part=out.with_suffix(".partial.mp4")
