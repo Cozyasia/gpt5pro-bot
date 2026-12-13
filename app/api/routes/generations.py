@@ -390,6 +390,13 @@ def estimate_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
+        from app.services.text_context import resolve_context
+        try:
+            resolve_context(db,user.id,payload.payload)
+        except LookupError as exc:
+            raise HTTPException(404,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
     if payload.kind == "music_clip":
         try:
             clip_input=resolve_clip(db,user.id,payload.payload)
@@ -473,6 +480,13 @@ def confirm_generation(
         validate_music_request(payload.payload)
     if payload.kind == "text":
         validate_text_request(payload.payload)
+        from app.services.text_context import resolve_context
+        try:
+            resolve_context(db,user.id,payload.payload)
+        except LookupError as exc:
+            raise HTTPException(404,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
     if payload.kind == "music_clip":
         try:
             clip_input=resolve_clip(db,user.id,payload.payload)
@@ -655,6 +669,8 @@ def public_task_history(task: GenerationTask) -> dict:
         "prompt": prompt if isinstance(prompt, str) else None,
         "model_id": model_id if isinstance(model_id, str) else None,
         "work_workflow": payload.get("work_workflow") if isinstance(payload.get("work_workflow"), str) else None,
+        "assistant_mode": payload.get("assistant_mode") if task.kind=="text" else None,
+        "parent_task_id": payload.get("parent_task_id") if task.kind=="text" else None,
         "created_at": task.created_at.isoformat() if task.created_at else None,
     }
 

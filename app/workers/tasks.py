@@ -55,6 +55,11 @@ def run_generation_task(
         if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_anchor", "character_video", "music_clip"}:
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
         provider_payload = task.payload
+        if task.kind=="text":
+            from app.services.text_context import resolve_context
+            context=resolve_context(db,task.user_id,task.payload)
+            if context:
+                provider_payload={**task.payload,"_text_context":context}
         if task.kind=="music_clip":
             provider_payload=dict(task.payload)
             inputs=resolve_clip(db,task.user_id,{k:v for k,v in task.payload.items() if k not in {'provider_progress','_clip_hashes'}})

@@ -1,5 +1,5 @@
 export type Project = { id: string; name: string };
-export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null; prompt?: string | null; model_id?: string | null; work_workflow?: string | null; created_at?: string | null };
+export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null; prompt?: string | null; model_id?: string | null; work_workflow?: string | null; assistant_mode?: string | null; parent_task_id?: string | null; created_at?: string | null };
 export type CreditLedgerEntry = {
   id: string;
   kind: string;
