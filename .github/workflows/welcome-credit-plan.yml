@@ -17,9 +17,26 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2
+      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2 fastapi==0.141.1 starlette==1.6.0 Pillow==10.4.0 imageio-ffmpeg==0.6.0 "websockets>=15,<17" openai==1.51.0 python-multipart cryptography beautifulsoup4 PyPDF2 python-docx openpyxl
       - run: python -m compileall -q app
       - run: python -m unittest discover -s tests -p test_welcome_credit_plan.py -v
       - run: python -m unittest discover -s tests -p test_welcome_migration.py -v
       - run: python -m unittest discover -s tests -p test_wallet_migration_inventory.py -v
       - run: python -m unittest discover -s tests -p test_payment_reconciliation.py -v
+      - run: python -m unittest discover -s tests -p test_catalog_price_truthfulness.py -v
+      - run: python -m unittest discover -s tests -p test_image_usage.py -v
+      - run: python -m unittest discover -s tests -p test_web_marketplace_http_e2e.py -v
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm run build
