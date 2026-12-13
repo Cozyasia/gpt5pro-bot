@@ -45,6 +45,7 @@ def audit(snapshot,web_packages,providers):
     references=snapshot["retail_references"]
     if not isinstance(references,dict) or any(v is not None and (type(v) is not int or not 0<v<=1000000) for v in references.values()):
         raise ValueError("Invalid retail references")
+    from app.services.unified_tariffs import effective_price, price_for, mode
     comparisons=[]
     # These are scenario references, not claims of identical provider/model/quality.
     # Quotes are obtained locally; estimate_cost has no provider side effects.
@@ -64,12 +65,24 @@ def audit(snapshot,web_packages,providers):
                     amount=price
             except (ValueError,TypeError,KeyError,AttributeError):
                 pass
+        legacy_amount=amount
+        candidate=None
+        if provider and amount is not None:
+            try:
+                candidate=price_for(provider,kind,payload)
+            except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,RuntimeError):
+                pass
+            try:
+                amount=effective_price(provider,kind,payload,amount)
+            except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,RuntimeError):
+                amount=None
         remote=references.get(ref)
         comparisons.append({"reference":ref,"telegram_credits":remote,"web_credits":amount,
+            "legacy_web_credits":legacy_amount,"unified_candidate_credits":candidate,
             "comparison":"unavailable" if amount is None or remote is None else "same_number" if amount==remote else "different",
             "equivalent_service_verified":False})
     video_quotes=[item["web_credits"] for item in comparisons if item["reference"].startswith("seedance:")]
     video_quotes_increase_with_duration=len(video_quotes)==3 and all(type(v) is int and v>0 for v in video_quotes) and video_quotes[0]<video_quotes[1]<video_quotes[2]
     return {"connected":True,"topup_packages_match":bot_packages==web_packages,"telegram_packages":bot_packages,
             "web_packages":web_packages,"telegram_credit_scale_v1":snapshot.get("credit_scale_v1") is True,
-            "references":comparisons,"video_quotes_increase_with_duration":video_quotes_increase_with_duration,"paid_cutover_ready":False,"read_only":True}
+            "references":comparisons,"tariff_mode":mode(),"video_quotes_increase_with_duration":video_quotes_increase_with_duration,"paid_cutover_ready":False,"read_only":True}
