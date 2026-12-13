@@ -267,3 +267,12 @@ def composite_tariff_status(request: Request):
         return report(request.app.state.providers)
     except Exception:
         return {"read_only":True,"paid_cutover_ready":False,"scenarios":[]}
+
+
+@router.get("/image-tariff-status")
+def image_tariff_status(request: Request):
+    from app.services.image_tariff_audit import report
+    try:
+        return report(request.app.state.providers)
+    except Exception:
+        return {"read_only":True,"paid_cutover_ready":False,"scenarios":[]}
