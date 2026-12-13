@@ -42,10 +42,12 @@ def get_balance(request: Request, user: User = Depends(get_current_user), db: Da
         entitlement=account_entitlement(db,user.id,request.app.state.config.bot_token)
         unlimited=entitlement["unlimited"]
         owner=entitlement.get("owner") is True
+        pilot=entitlement.get("pilot") is True or owner
     except EntitlementUnavailable:
         unlimited=None
         owner=None
-    return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"owner":owner,"telegram_entitlements":bridge_enabled(),**linked}
+        pilot=None
+    return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"owner":owner,"pilot":pilot,"telegram_entitlements":bridge_enabled(),**linked}
 
 
 from functools import lru_cache
