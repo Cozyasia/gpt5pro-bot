@@ -57,4 +57,4 @@ jobs:
       - run: |
           BROWSER="$(node -e "process.stdout.write(require('playwright').chromium.executablePath())")"
           sudo ln -sf "$BROWSER" /usr/bin/chromium
-          npx playwright test native-workspace-parity.spec.ts miniapp-marketplace.spec.ts
+          npx playwright test native-workspace-parity.spec.ts miniapp-marketplace.spec.ts assistant-context.spec.ts
