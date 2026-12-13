@@ -71,3 +71,8 @@ def has_unlimited(db,user_id,token):
 def has_owner_unlimited(db,user_id,token):
     result=account_entitlement(db,user_id,token)
     return result.get("owner") is True and result.get("unlimited") is True
+
+
+def has_pilot_unlimited(db,user_id,token):
+    result=account_entitlement(db,user_id,token)
+    return result.get("unlimited") is True and (result.get("pilot") is True or result.get("owner") is True)
