@@ -367,7 +367,7 @@ def estimate_generation(
         try:
             source = resolve_work_input(db, user.id, payload.kind, payload.payload)
             if payload.kind == 'video_continue':
-                source_meta(source['path'])
+                source_metadata = source_meta(source['path'])
             elif payload.kind in {'video_dub','video_translate_lipsync','video_lipsync'}:
                 validate_source(source['path'], payload.kind != 'video_dub', require_audio=payload.kind != 'video_lipsync')
         except ValueError as exc:
@@ -384,7 +384,7 @@ def estimate_generation(
     media_size = None
     if payload.kind == "video_continue":
         from app.providers.video_continue import canvas_size
-        media_size = "x".join(map(str, canvas_size(source_meta(source["path"]))))
+        media_size = "x".join(map(str, canvas_size(source_metadata)))
     credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
                                         kind=payload.kind, payload=payload.payload, media_size=media_size)
     if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
@@ -447,7 +447,7 @@ def confirm_generation(
         try:
             source = resolve_work_input(db, user.id, payload.kind, payload.payload)
             if payload.kind == 'video_continue':
-                source_meta(source['path'])
+                source_metadata = source_meta(source['path'])
             elif payload.kind in {'video_dub','video_translate_lipsync','video_lipsync'}:
                 validate_source(source['path'], payload.kind != 'video_dub', require_audio=payload.kind != 'video_lipsync')
         except ValueError as exc:
@@ -461,7 +461,7 @@ def confirm_generation(
     media_size = None
     if payload.kind == "video_continue":
         from app.providers.video_continue import canvas_size
-        media_size = "x".join(map(str, canvas_size(source_meta(source["path"]))))
+        media_size = "x".join(map(str, canvas_size(source_metadata)))
     credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
                                         kind=payload.kind, payload=payload.payload, media_size=media_size)
     if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
