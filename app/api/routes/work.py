@@ -550,3 +550,14 @@ def storage_status(request: Request, db: Database=Depends(get_database)):
             "database_persistence":("persistent_sqlite" if mounted else "local_sqlite") if sqlite else "external",
             "database_disk_mounted":mounted,"database_integrity":integrity,
             "checks":_storage_roundtrip() if enabled() and info.get("mounted") is True else {}}
+
+
+@router.get("/research-status")
+def research_status(request: Request):
+    # Configuration/connection only; no provider call, no user information.
+    from app.services.live_research import relay
+    try:
+        result=relay(request.app.state.config.bot_token,{"op":"health"})
+        return {"connected":True,"configured":result.get("ready") is True,"owner_pilot":result.get("owner_pilot") is True}
+    except Exception:
+        return {"connected":False,"configured":False,"owner_pilot":False}
