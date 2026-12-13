@@ -697,11 +697,11 @@ def retry_task(
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
     credits, unlimited = confirmed_price(db, user, http_request, estimate)
-    if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
-        if payload.payload.get("work_workflow") in {"presentation","catalog"}:
+    if task.kind=="text" and needs_search(task.payload):
+        if task.payload.get("work_workflow") in {"presentation","catalog"}:
             raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
         try:
-            verify_search_quote(db,user.id,http_request.app.state.config.bot_token,payload.payload)
+            verify_search_quote(db,user.id,http_request.app.state.config.bot_token,task.payload)
         except PermissionError as exc:
             raise HTTPException(403,str(exc)) from exc
         except ValueError as exc:
