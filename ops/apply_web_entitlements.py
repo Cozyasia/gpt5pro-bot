@@ -47,5 +47,11 @@ source=source.replace(nano_marker,nano_marker+'''    if COMET_IMAGE_EDIT_MODEL =
         from neyrobot_prod.image_parity import nano_image
         return await asyncio.to_thread(nano_image, COMET_API_KEY, COMET_BASE_URL, prompt, img_b64, mime, COMET_IMAGE_EDIT_TIMEOUT_S)
 ''')
+# Canonical-cost mode deliberately ignores environment cost overrides.
+# Match the verified Web reserve for the exact direct Flare contract.
+cost_marker='IMG_COST_USD = _pricing_cost("IMG_COST_USD", 0.04)'
+if source.count(cost_marker)!=1:
+    raise RuntimeError("Canonical image cost insertion point changed")
+source=source.replace(cost_marker, 'IMG_COST_USD = _pricing_cost("IMG_COST_USD", 0.08 if IMAGES_MODEL == "gpt-image-2.6-flare" and IMAGES_BASE_URL.rstrip("/") == "https://api.openai.com/v1" else 0.04)')
 compile(source,str(path),"exec")
 path.write_text(source,encoding="utf-8")
