@@ -490,3 +490,15 @@ def music_clip_status(request: Request):
     except Exception:
         owner=False
     return {"ready":bool(provider and provider.available and owner) and all(checks.values()),"owner_pilot":True,"checks":checks,"seconds":16}
+
+
+@router.get("/storage-status")
+def storage_status(request: Request, db: Database=Depends(get_database)):
+    from app.services.durable_media import enabled, status
+    try:
+        info=status()
+    except Exception:
+        info={}
+    return {"enabled":enabled(),"mounted":info.get("mounted") is True,
+            "free_bytes":info.get("free_bytes"),"used_bytes":info.get("used_bytes"),"quota_bytes":info.get("quota_bytes"),
+            "reserve_bytes":info.get("reserve_bytes"),"database_backend":db.engine.dialect.name}
