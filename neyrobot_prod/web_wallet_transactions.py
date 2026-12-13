@@ -111,7 +111,7 @@ def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
                             result={"ok":True,"state":"disabled"}
                         else:
                             result=receive(db_path,op,uid,payload["job"],payload["credits"],to_usd)
-                    elif op!="status" and not enabled() and not pilot:
+                    elif op=="reserve" and not enabled() and not pilot:
                         result={"ok":True,"state":"disabled"}
                     else:
                         result=transact(db_path,op,uid,payload["job"],payload["credits"],to_usd,(is_unlimited(uid,None) or support_test(uid)) if op=="reserve" else False)
