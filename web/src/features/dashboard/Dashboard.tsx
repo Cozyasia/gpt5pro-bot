@@ -10,6 +10,7 @@ import { BillingWorkspace } from '../billing/BillingWorkspace';
 import { MusicWorkspace } from '../music/MusicWorkspace';
 import { MusicClipWorkspace } from '../music/MusicClipWorkspace';
 import { VideoWorkspace } from '../video/VideoWorkspace';
+import { StudyWorkspace } from '../study/StudyWorkspace';
 import { TextWorkspace } from '../text/TextWorkspace';
 import type { TextMode } from '../text/TextWorkspace';
 import { WorkWorkspace } from '../work/WorkWorkspace';
@@ -570,7 +571,7 @@ export function Dashboard() {
           <ReturnToModes />
           {featureTextMode === 'work'
             ? <WorkWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks.filter(task=>task.kind==="text")} mediaTasks={tasks} embeddedMedia balanceCredits={credits} unlimited={unlimited} onRefresh={loadCabinet} onOpenMarketplace={() => { window.location.assign('/app?feature=marketplace'); }} initialWorkflow={searchParams.get('workflow') || undefined} />
-            : <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks.filter(task=>task.kind==="text")} balanceCredits={credits} unlimited={unlimited} onRefresh={loadCabinet} />}
+            : featureTextMode === 'study' ? <StudyWorkspace isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} tasks={tasks} balanceCredits={credits} unlimited={unlimited} onRefresh={loadCabinet} /> : <TextWorkspace mode={featureTextMode} isAuthenticated={isAuthenticated} onRequireAuth={() => setAuthRequired(true)} initialTasks={tasks.filter(task=>task.kind==="text")} balanceCredits={credits} unlimited={unlimited} onRefresh={loadCabinet} />}
         </section>
       </div>
       <nav className="mobile-nav" aria-label="Мобильная навигация"><a href={mainHomeHref}>Главная</a><a href="/app?section=models">Модели</a><a href="/app?section=scenarios">Сценарии</a><a className="active" href={'/app?feature=' + featureTextMode}>{featureTextMode === 'study' ? '🎓 Учёба' : featureTextMode === 'work' ? '💼 Работа' : '🧠 Ассистент'}</a><a className="create" href={'/app?feature=' + featureTextMode + '#text-form'}>+</a><a href="/app?section=billing">Профиль</a></nav>
