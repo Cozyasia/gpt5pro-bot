@@ -8,7 +8,7 @@ import time
 import uuid
 import httpx
 from sqlalchemy import select
-from app.models import AccountIdentity, SharedWalletIntent, GenerationTask, TaskState, CreditReservation, ReservationState, CreditAccount
+from app.models import AccountIdentity, SharedWalletIntent, GenerationTask, TaskState, CreditReservation, ReservationState, CreditAccount, WelcomeMigration, CreditLedgerEntry
 from app.services.telegram_entitlements import has_pilot_unlimited
 from app.services.telegram_entitlements import bridge_mac
 
@@ -71,8 +71,69 @@ def get_intent(db,task_id):
     with db.session() as session:
         return session.get(SharedWalletIntent,task_id)
 
+def paid_enabled():
+    return os.getenv("WEB_SHARED_WALLET_WRITE_ENABLED","")=="1"
+
+def _assert_clean_local(session,user_id):
+    from sqlalchemy import func
+    total=session.scalar(select(func.coalesce(func.sum(CreditLedgerEntry.amount),0)).where(CreditLedgerEntry.user_id==user_id))
+    pending=session.scalar(select(CreditReservation.id).where(CreditReservation.user_id==user_id,CreditReservation.state==ReservationState.RESERVED,CreditReservation.credits>0).limit(1))
+    migration=session.get(WelcomeMigration,user_id)
+    if total!=0 or pending is not None or (migration is not None and migration.state!="imported"):
+        raise WalletUnavailable("Локальный баланс ожидает сверки. Единый кошелёк пока недоступен.")
+
+def reserve_paid(db,user_id,token,task_id,credits,unlimited):
+    """Use one durable transaction, never silently fall back to local credits."""
+    existing=get_intent(db,task_id)
+    if existing is None and (not paid_enabled() or unlimited or credits==0):
+        return False
+    if existing is not None and existing.credits==0:
+        return False
+    if unlimited or type(credits) is not int or not 1<=credits<=100000:
+        raise WalletUnavailable("Wallet terms changed")
+    if existing is None:
+        health=call_transaction(token,{"op":"health"})
+        if health.get("writes_enabled") is not True:
+            raise WalletUnavailable("Единый кошелёк ещё не активирован")
+        uid=telegram_identity(db,user_id)
+        from sqlalchemy import text
+        with db.session() as session:
+            if db.engine.dialect.name!="sqlite":
+                raise WalletUnavailable("SQLite wallet contract required")
+            session.execute(text("BEGIN IMMEDIATE"))
+            _assert_clean_local(session,user_id)
+            task=session.get(GenerationTask,task_id)
+            if task is None or task.user_id!=user_id or task.state is not TaskState.DRAFT:
+                raise WalletUnavailable("Task is not eligible")
+            prior=session.scalar(select(CreditReservation).where(CreditReservation.task_id==task_id))
+            if prior is not None:
+                raise WalletUnavailable("Existing local reservation")
+            intent=session.get(SharedWalletIntent,task_id)
+            if intent is None:
+                intent=SharedWalletIntent(task_id=task_id,user_id=user_id,telegram_user_id=uid,credits=credits,state="pending")
+                session.add(intent)
+                session.flush()
+            existing=intent
+    if existing.user_id!=user_id or existing.credits!=credits or existing.state not in {"pending","reserved"}:
+        raise WalletUnavailable("Wallet terms changed")
+    result=transaction_for_identity(existing.telegram_user_id,token,"reserve",task_id,credits)
+    if result=="insufficient":
+        from app.services.credits import InsufficientCredits
+        raise InsufficientCredits("Недостаточно кредитов в едином кошельке")
+    if result!="reserved":
+        raise WalletUnavailable("Не подтверждён резерв единого кошелька: "+result)
+    with db.session() as session:
+        intent=session.get(SharedWalletIntent,task_id)
+        if intent.state not in {"pending","reserved"}:
+            raise WalletUnavailable("Wallet already settled")
+        intent.state="reserved"
+    return True
+
+
 def reserve_owner_pilot(db,user_id,token,task_id,credits,unlimited):
     """Pilot only: zero credit, immutable owner, no paid wallet migration."""
+    if reserve_paid(db,user_id,token,task_id,credits,unlimited):
+        return True
     existing=get_intent(db,task_id)
     if existing is None:
         if not pilot_enabled() or credits!=0 or not unlimited:
@@ -135,7 +196,7 @@ def queue_owner_task(db,task_id,user_id):
             session.execute(text("BEGIN IMMEDIATE"))
         task=session.get(GenerationTask,task_id)
         intent=session.get(SharedWalletIntent,task_id)
-        if task is None or task.user_id!=user_id or intent is None or intent.user_id!=user_id or intent.credits!=0:
+        if task is None or task.user_id!=user_id or intent is None or intent.user_id!=user_id or intent.credits<0:
             raise WalletUnavailable("Invalid shared wallet intent")
         if task.state is not TaskState.DRAFT:
             return task
