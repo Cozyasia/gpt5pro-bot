@@ -19,3 +19,4 @@ jobs:
       - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2
       - run: python -m compileall -q app
       - run: python -m unittest discover -s tests -p test_payment_cutover_audit.py -v
+      - run: python -m unittest discover -s tests -p test_pricing_audit.py -v
