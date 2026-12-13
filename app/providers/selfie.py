@@ -138,6 +138,9 @@ class CometSelfieClient:
         self.available = bool(self.api_key)
 
     def generate(self, image_bytes: bytes, prompt: str, mime_type: str = "image/jpeg") -> tuple[bytes, str]:
+        image_bytes,actual_mime=verified_image(image_bytes)
+        if actual_mime!=mime_type:
+            raise ValueError("Reference MIME mismatch")
         encoded = base64.b64encode(image_bytes).decode("ascii")
         payload = {
             "contents": [{
@@ -157,11 +160,10 @@ class CometSelfieClient:
         path = os.getenv("COMET_IMAGE_EDIT_PATH", "/v1beta/models/{model}:generateContent").strip()
         path = path.replace("{model}", self.model)
         try:
-            with httpx.Client(timeout=httpx.Timeout(self.timeout, connect=40.0), follow_redirects=True) as client:
+            with httpx.Client(timeout=httpx.Timeout(self.timeout, connect=40.0), follow_redirects=False, trust_env=False) as client:
                 response = client.post(f"{self.base_url}{path}", headers=headers, json=payload)
                 if response.status_code >= 400:
-                    detail = response.text[:900].replace("\n", " ")
-                    raise RuntimeError(f"Comet image edit returned HTTP {response.status_code}: {detail}")
+                    raise RuntimeError(f"Comet image edit returned HTTP {response.status_code}")
                 response_data = response.json()
                 from app.services.image_usage import record
                 record("comet",self.model,"selfie-edit",response_data)
@@ -217,11 +219,32 @@ class SelfieProvider:
             raise ValueError("Selfie output path is required")
         output_path.parent.mkdir(parents=True, exist_ok=True)
         mime_type = str(payload.get("mime_type", "image/jpeg"))
-        result_bytes, result_mime = self.client.generate(reference_path.read_bytes(), prompt, mime_type)
+        # Input validated by route; verify again before execution.
+        if not reference_path.is_file():
+            raise ValueError("Reference unavailable")
+        raw,actual_mime=verified_image(reference_path.read_bytes())
+        if actual_mime!=mime_type:
+            raise ValueError("Reference MIME mismatch")
+        result_bytes, result_mime = self.client.generate(raw, prompt, mime_type)
         result_bytes, result_mime = verified_image(result_bytes)
+        from PIL import Image
+        with Image.open(io.BytesIO(result_bytes)) as im:
+            im.load()
+            buffer=io.BytesIO()
+            im.convert("RGB").save(buffer,format="PNG")
+        result_bytes=buffer.getvalue()
+        if len(result_bytes)>60_000_000:
+            raise ValueError("Image exceeds storage limit")
+        result_mime="image/png"
         temporary = output_path.with_suffix(".partial")
-        temporary.write_bytes(result_bytes)
-        temporary.replace(output_path)
+        try:
+            with temporary.open("wb") as file:
+                file.write(result_bytes)
+                file.flush()
+                os.fsync(file.fileno())
+            temporary.replace(output_path)
+        finally:
+            temporary.unlink(missing_ok=True)
         return ProviderResult(
             {"image_path": str(output_path), "mime_type": result_mime, "size_bytes": len(result_bytes)},
             {"kind": "selfie", "preset": payload.get("preset", "celebrity")},
