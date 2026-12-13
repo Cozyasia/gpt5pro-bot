@@ -96,14 +96,22 @@ def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
             try:
                 payload=json.loads(body)
                 if payload=={"op":"health"}:
-                    result={"ok":True,"version":1,"writes_enabled":enabled(),"owner_pilot":bool(owner_id and owner_pilot())}
+                    result={"ok":True,"version":1,"writes_enabled":enabled(),"owner_pilot":bool(owner_id and owner_pilot()),"welcome_import_supported":True,"welcome_import_enabled":enabled()}
                 elif set(payload)=={"op","telegram_user_id","job","credits"}:
                     op=payload["op"]
                     uid=payload["telegram_user_id"]
                     if type(uid) is not int or not 0<uid<2**63:
                         raise ValueError("Invalid user")
                     pilot=bool(pilot_allowed(uid,owner_id) and type(payload["credits"]) is int and payload["credits"]==0 and owner_pilot())
-                    if op!="status" and not enabled() and not pilot:
+                    if op in {"welcome-status","welcome-import"}:
+                        from .welcome_transfer import receive
+                        # Restrict the initial migration to the verified owner.
+                        # No credit can be imported while the paid gate is off.
+                        if uid!=owner_id or not owner_id or not enabled():
+                            result={"ok":True,"state":"disabled"}
+                        else:
+                            result=receive(db_path,op,uid,payload["job"],payload["credits"],to_usd)
+                    elif op!="status" and not enabled() and not pilot:
                         result={"ok":True,"state":"disabled"}
                     else:
                         result=transact(db_path,op,uid,payload["job"],payload["credits"],to_usd,(is_unlimited(uid,None) or support_test(uid)) if op=="reserve" else False)
