@@ -8,7 +8,10 @@ class PricingAuditTests(unittest.TestCase):
         remote={"packages":packages,"retail_references":{"suno":150,"seedance:default:4":120,"seedance:default:8":240},"credit_scale_v1":True}
         class Provider:
             available=True
+            model_allowlist={'seedance-2-5'}
             def estimate_cost(self,request):
+                if request.kind=="video":
+                    assert request.payload["model_id"]=="comet:seedance-2-5"
                 return SimpleNamespace(credits=55 if request.kind=="audio" else 45)
             def create(self,request):
                 raise AssertionError("Never call provider")
@@ -18,6 +21,8 @@ class PricingAuditTests(unittest.TestCase):
         refs={item["reference"]:item for item in result["references"]}
         self.assertEqual(refs["suno"]["comparison"],"different")
         self.assertEqual(refs["seedance:default:8"]["telegram_credits"],240)
+        self.assertEqual(refs["seedance:default:8"]["web_credits"],45)
+        self.assertEqual(refs["seedance:default:8"]["web_model"],"seedance-2-5")
         self.assertFalse(refs["suno"]["equivalent_service_verified"])
         self.assertFalse(audit(remote,[{**p,"amount_rub":p["amount_rub"]+1} for p in packages],{})["topup_packages_match"])
         with self.assertRaises(ValueError):
