@@ -47,7 +47,7 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 
-def download_provider_video(url,destination,max_bytes=50_000_000,allowed_hosts=None):
+def download_provider_video(url,destination,max_bytes=50_000_000,allowed_hosts=None,*,accept="video/mp4,video/*,application/octet-stream"):
     """Pin each connection to an already checked public IP; verify TLS hostname.
     No credentials, environment proxies, private IPs or unchecked redirects.
     """
@@ -61,7 +61,7 @@ def download_provider_video(url,destination,max_bytes=50_000_000,allowed_hosts=N
             raise ValueError("Непубличный адрес результата заблокирован")
         connection=PinnedHTTPS(host,addresses[0])
         try:
-            connection.request("GET",path,headers={"Accept":"video/mp4,video/*,application/octet-stream","Accept-Encoding":"identity","User-Agent":"NEYRONIX-Media/1.0"})
+            connection.request("GET",path,headers={"Accept":accept,"Accept-Encoding":"identity","User-Agent":"NEYRONIX-Media/1.0"})
             response=connection.getresponse()
             if response.status in (301,302,303,307,308):
                 location=response.getheader("Location")
