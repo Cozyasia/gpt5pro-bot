@@ -89,6 +89,10 @@ def store(path,user_id=None,*,destination=None):
 
 def ensure_local(path,user_id=None):
     path=Path(path).resolve()
+    try:
+        key_for(path,user_id)
+    except ValueError:
+        return False
     if path.is_file():
         return True
     if not enabled():
