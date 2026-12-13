@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 from pathlib import Path
+from app.services.durable_media import ensure_local
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -50,7 +51,7 @@ def download_marketplace_image(
         image_path.relative_to(data_root)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Marketplace image is unavailable") from exc
-    if not image_path.is_file():
+    if not ensure_local(image_path,user_id):
         raise HTTPException(status_code=404, detail="Marketplace image is unavailable")
 
     filename = Path(str(image.get("name") or f"marketplace-{image_index + 1}.png")).name
@@ -85,7 +86,7 @@ def _marketplace_video_path(task_id: str, user_id: int, http_request: Request, d
         video_path.relative_to(data_root)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Marketplace video is unavailable") from exc
-    if not video_path.is_file():
+    if not ensure_local(video_path,user_id):
         raise HTTPException(status_code=404, detail="Marketplace video is unavailable")
     return video_path
 
