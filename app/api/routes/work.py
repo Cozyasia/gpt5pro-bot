@@ -342,7 +342,7 @@ def translation_status(request: Request):
 
 
 @router.get("/translation-input/{task_id}/{filename}")
-def provider_translation_input(task_id:str,filename:str,expires:int,signature:str,request:Request):
+def provider_translation_input(task_id:str,filename:str,expires:int,signature:str,request:Request,db:Database=Depends(get_database)):
     import re
     from app.providers.video_translation import input_signature, ASSETS
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}",task_id) or filename not in ASSETS:
@@ -353,7 +353,19 @@ def provider_translation_input(task_id:str,filename:str,expires:int,signature:st
         raise HTTPException(403,"Ссылка недействительна")
     root=Path(request.app.state.storage_dir).resolve()/"translation_inputs"
     path=(root/task_id/filename).resolve()
-    if not path.is_relative_to(root) or not path.is_file() or path.stat().st_size>50_000_000:
+    if not path.is_relative_to(root):
+        raise HTTPException(404,"Файл не найден")
+    if not path.is_file():
+        try:
+            task=TaskService(db).get_task(task_id)
+        except KeyError as exc:
+            raise HTTPException(404,"Файл не найден") from exc
+        if task.kind not in {"video_translate_lipsync","video_lipsync"} or task.state is not TaskState.RUNNING:
+            raise HTTPException(404,"Файл не найден")
+        path=Path(request.app.state.storage_dir).resolve()/"generated"/str(task.user_id)/(task_id+"-translation")/filename
+        if not ensure_local(path,task.user_id):
+            raise HTTPException(404,"Файл не найден")
+    if path.stat().st_size>50_000_000:
         raise HTTPException(404,"Файл не найден")
     return FileResponse(path,media_type="video/mp4" if filename.endswith(".mp4") else "audio/mpeg",
                         headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})
