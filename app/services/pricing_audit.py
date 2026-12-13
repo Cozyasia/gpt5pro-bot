@@ -48,16 +48,19 @@ def audit(snapshot,web_packages,providers):
     comparisons=[]
     # These are scenario references, not claims of identical provider/model/quality.
     # Quotes are obtained locally; estimate_cost has no provider side effects.
+    video=providers.get("comet_video")
+    enabled_models=getattr(video,"model_allowlist",())
+    seedance_id=next((m for m in ("seedance-2-5-260628","seedance-2-5","seedance-2.5") if m in enabled_models),None)
     specs=[("openai_image_medium","image","image",{"prompt":"pricing audit"}),
            ("selfie","selfie","selfie",{"prompt":"pricing audit"}),
            ("suno","audio","audio",{"prompt":"pricing audit","preset":"custom"}),
-           ("seedance:default:4","comet_video","video",{"model_id":"comet:seedance-2.5","seconds":4}),
-           ("seedance:default:8","comet_video","video",{"model_id":"comet:seedance-2.5","seconds":8}),
-           ("seedance:default:15","comet_video","video",{"model_id":"comet:seedance-2.5","seconds":15})]
+           ("seedance:default:4","comet_video","video",{"model_id":"comet:"+seedance_id if seedance_id else "","seconds":4}),
+           ("seedance:default:8","comet_video","video",{"model_id":"comet:"+seedance_id if seedance_id else "","seconds":8}),
+           ("seedance:default:15","comet_video","video",{"model_id":"comet:"+seedance_id if seedance_id else "","seconds":15})]
     for ref,key,kind,payload in specs:
         provider=providers.get(key)
         amount=None
-        if provider and getattr(provider,"available",True):
+        if provider and getattr(provider,"available",True) and (key!="comet_video" or seedance_id is not None):
             try:
                 price=provider.estimate_cost(ProviderRequest(kind=kind,payload=payload)).credits
                 if type(price) is int and price>=0:
@@ -67,7 +70,7 @@ def audit(snapshot,web_packages,providers):
         remote=references.get(ref)
         comparisons.append({"reference":ref,"telegram_credits":remote,"web_credits":amount,
             "comparison":"unavailable" if amount is None or remote is None else "same_number" if amount==remote else "different",
-            "equivalent_service_verified":False})
+            "equivalent_service_verified":False,**({"web_model":seedance_id} if key=="comet_video" else {})})
     return {"connected":True,"topup_packages_match":bot_packages==web_packages,"telegram_packages":bot_packages,
             "web_packages":web_packages,"telegram_credit_scale_v1":snapshot.get("credit_scale_v1") is True,
             "references":comparisons,"paid_cutover_ready":False,"read_only":True}
