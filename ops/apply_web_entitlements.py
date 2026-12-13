@@ -11,10 +11,10 @@ if source.count(marker)!=1:
     raise RuntimeError("Checkout route insertion point missing or ambiguous")
 source=source.replace(marker,marker+'\n                (r"/internal/web-entitlement/?", EntitlementHandler),\n                (r"/internal/web-avatar/?", AvatarRelayHandler),\n                (r"/internal/web-character/?", CharacterRelayHandler),\n                (r"/internal/web-media/(?P<key>.+)", WebMediaHandler),\n                (r"/internal/web-wallet-audit/?", WebWalletAuditHandler),\n                (r"/internal/web-wallet-tx/?", WebWalletTxHandler),')
 # Web reservations remain until explicit reconciliation, not legacy timeout release.
-old="feature!='marketplace_cards' AND created_ts<?"
+old="feature NOT IN ('marketplace_cards','image_to_video_kling','revive_photo_kling','video_translation_lipsync') AND created_ts<?"
 if source.count(old)!=2:
     raise RuntimeError("Legacy reservation expiry pattern changed")
-source=source.replace(old,"feature NOT IN ('marketplace_cards','web_generation') AND created_ts<?")
+source=source.replace(old,"feature NOT IN ('marketplace_cards','image_to_video_kling','revive_photo_kling','video_translation_lipsync','web_generation') AND created_ts<?")
 # All legacy direct debits must honor Web and Telegram holds atomically.
 start=source.index("def _wallet_total_take(user_id: int, usd: float) -> bool:")
 end=source.index("\n# ───────── Лимиты/цены",start)
