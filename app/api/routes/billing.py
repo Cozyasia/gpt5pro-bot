@@ -230,3 +230,13 @@ def shared_wallet_status(request: Request):
         return {"connected":result.get("version")==1,"writes_enabled":result.get("writes_enabled") is True,"generation_integration":True,"owner_pilot":pilot_enabled() and result.get("owner_pilot") is True}
     except Exception:
         return {"connected":False,"writes_enabled":False,"generation_integration":True,"owner_pilot":False}
+
+
+@router.get("/pricing-audit")
+def pricing_audit(request: Request):
+    from app.services.pricing_audit import audit, fetch_snapshot
+    try:
+        snapshot=fetch_snapshot(request.app.state.config.bot_token)
+        return audit(snapshot,MARKETPLACE_TOPUP_PACKAGES,request.app.state.providers)
+    except Exception:
+        return {"connected":False,"paid_cutover_ready":False,"read_only":True}
