@@ -35,5 +35,17 @@ source=source.replace(image_marker,image_marker+'''    if IMAGES_MODEL == "gpt-i
             log.warning("Verified image request failed: %s", type(exc).__name__)
             return None
 ''')
+# Replace only the original default; preserve any explicit operator override.
+old_model='IMAGES_MODEL        = os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2.5-sunburst").strip() or "gpt-image-2.5-sunburst"'
+if source.count(old_model)!=1:
+    raise RuntimeError("Image model default changed")
+source=source.replace(old_model,old_model.replace("gpt-image-2.5-sunburst","gpt-image-2.6-flare"))
+nano_marker='    img_b64, mime = _prepare_reference_image_for_gemini(img_bytes, AI_SELFIE_MAX_SIDE)\n    mime = mime or "image/jpeg"\n'
+if source.count(nano_marker)!=1:
+    raise RuntimeError("Nano Banana insertion point changed")
+source=source.replace(nano_marker,nano_marker+'''    if COMET_IMAGE_EDIT_MODEL == "gemini-nano-banana-2.1":
+        from neyrobot_prod.image_parity import nano_image
+        return await asyncio.to_thread(nano_image, COMET_API_KEY, COMET_BASE_URL, prompt, img_b64, mime, COMET_IMAGE_EDIT_TIMEOUT_S)
+''')
 compile(source,str(path),"exec")
 path.write_text(source,encoding="utf-8")
