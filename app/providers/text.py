@@ -44,10 +44,18 @@ class TextProvider:
         mode = request.payload.get("assistant_mode")
         system_prompt = system_prompt_for_mode(mode)
         generate_with_system = getattr(self.client, "generate_with_system", None)
-        if system_prompt and callable(generate_with_system):
+        context=request.payload.get("_text_context")
+        if context:
+            generate_dialogue=getattr(self.client,"generate_dialogue",None)
+            if not system_prompt or not callable(generate_dialogue):
+                raise ValueError("Контекст диалога не поддерживается моделью")
+            result=generate_dialogue(prompt,system_prompt,context)
+        elif system_prompt and callable(generate_with_system):
             result = generate_with_system(prompt, system_prompt)
         elif system_prompt:
             result = self.client.generate(f"{system_prompt}\n\nЗапрос пользователя:\n{prompt}")
         else:
             result = self.client.generate(prompt)
+        if not isinstance(result,str) or not result.strip():
+            raise ValueError("Модель не вернула текстовый ответ. Кредиты не списаны.")
         return ProviderResult(result, {"kind": "text", "assistant_mode": mode})
