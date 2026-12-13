@@ -162,7 +162,10 @@ class CometSelfieClient:
                 if response.status_code >= 400:
                     detail = response.text[:900].replace("\n", " ")
                     raise RuntimeError(f"Comet image edit returned HTTP {response.status_code}: {detail}")
-                result = _extract_image_bytes(response.json())
+                response_data = response.json()
+                from app.services.image_usage import record
+                record("comet",self.model,"selfie-edit",response_data)
+                result = _extract_image_bytes(response_data)
                 if result:
                     return result
                 raise RuntimeError("Comet image edit returned no valid image")
