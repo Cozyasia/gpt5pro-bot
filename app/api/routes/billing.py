@@ -53,6 +53,8 @@ def get_balance(request: Request, user: User = Depends(get_current_user), db: Da
     if paid_enabled():
         try:
             from app.services.wallet_audit import compare
+            from app.services.shared_welcome import ensure_onboarding
+            ensure_onboarding(db,user.id,request.app.state.config.bot_token)
             with db.session() as session:
                 _assert_clean_local(session,user.id)
             snapshot=compare(db,user.id,request.app.state.config.bot_token)
