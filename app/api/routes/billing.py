@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
-from app.models import CreditReservation, User
+from app.models import CreditReservation, User, AccountIdentity
 from app.services.billing_bridge import (
     BillingAccountNotFound,
     BillingPaymentConflict,
@@ -11,7 +11,7 @@ from app.services.billing_bridge import (
     verify_bridge_signature,
 )
 from app.services.credits import CreditService
-from app.services.telegram_entitlements import bridge_enabled, call_bridge, has_unlimited, EntitlementUnavailable
+from app.services.telegram_entitlements import bridge_enabled, call_bridge, has_unlimited, account_entitlement, EntitlementUnavailable
 
 
 router = APIRouter(prefix="/api/v1/billing", tags=["billing"])
@@ -34,11 +34,18 @@ class MarketplaceTopupEvent(BaseModel):
 
 @router.get("/balance")
 def get_balance(request: Request, user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    from sqlalchemy import select
+    with db.session() as session:
+        identity=session.scalar(select(AccountIdentity).where(AccountIdentity.user_id==user.id, AccountIdentity.provider=="telegram"))
+        linked={"telegram_user_id":identity.subject,"telegram_username":identity.username} if identity else {}
     try:
-        unlimited=has_unlimited(db,user.id,request.app.state.config.bot_token)
+        entitlement=account_entitlement(db,user.id,request.app.state.config.bot_token)
+        unlimited=entitlement["unlimited"]
+        owner=entitlement.get("owner") is True
     except EntitlementUnavailable:
         unlimited=None
-    return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"telegram_entitlements":bridge_enabled()}
+        owner=None
+    return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"owner":owner,"telegram_entitlements":bridge_enabled(),**linked}
 
 
 from functools import lru_cache
