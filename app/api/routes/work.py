@@ -5,6 +5,7 @@ import json
 import time
 from functools import lru_cache
 from pathlib import Path
+from app.services.durable_media import ensure_local
 from urllib.parse import urlencode
 from typing import Literal
 
@@ -72,7 +73,7 @@ def _export_task(task_id: str, fmt: str, request: Request, user_id: int, db: Dat
                 if asset.mime_type not in {"image/jpeg", "image/png", "image/webp"}:
                     raise ValueError("Недопустимый формат фотографии")
                 path = Path(asset.storage_path).resolve()
-                if not path.is_relative_to(root) or not path.is_file():
+                if not path.is_relative_to(root) or not ensure_local(path,user_id):
                     raise HTTPException(404, "Исходная фотография недоступна")
                 photos.append(path)
         data = render_deck(slides, photos, fmt)
@@ -183,7 +184,7 @@ def _speech_file(task_id, request, user_id, db):
     result = task.result if isinstance(task.result, dict) else {}
     path = Path(str(result.get("audio_path") or "")).resolve()
     root = Path(request.app.state.storage_dir).resolve()
-    if not path.is_relative_to(root / "generated" / str(user_id)) or not path.is_file() or path.suffix != ".mp3":
+    if not path.is_relative_to(root / "generated" / str(user_id)) or not ensure_local(path,user_id) or path.suffix != ".mp3":
         raise HTTPException(404, "Аудиофайл недоступен")
     return path
 
