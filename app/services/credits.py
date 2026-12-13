@@ -35,6 +35,9 @@ class CreditService:
             return entry
 
     def ensure_welcome(self, user_id: int, credits: int = 100) -> None:
+        import os
+        if os.getenv("WEB_SHARED_WALLET_WRITE_ENABLED","")=="1":
+            return
         with self.db.session() as session:
             exists = session.scalar(
                 select(CreditLedgerEntry.id).where(CreditLedgerEntry.user_id == user_id)
