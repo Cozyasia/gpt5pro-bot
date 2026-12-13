@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - work/welcome-credit-plan-20261213
+      - work/welcome-refund-audit-20261214
 permissions:
   contents: read
 jobs:
