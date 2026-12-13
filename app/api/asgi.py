@@ -65,3 +65,15 @@ if diagnostic_task:
         print("WEB_BILLING_DIAGNOSTIC "+json.dumps(report,separators=(",",":")),flush=True)
     except Exception as exc:
         print("WEB_BILLING_DIAGNOSTIC unavailable:"+type(exc).__name__,flush=True)
+
+
+# Explicit operator-selected task only; the journal keeps retries idempotent.
+refund_task=os.getenv("WEB_REFUND_TEST_TASK","").strip()
+if refund_task:
+    try:
+        import uuid
+        from app.services.test_credit_refund import refund_test_credit
+        uuid.UUID(refund_task)
+        print("WEB_TEST_REFUND "+refund_test_credit(db,refund_task),flush=True)
+    except Exception as exc:
+        print("WEB_TEST_REFUND unavailable:"+type(exc).__name__,flush=True)
