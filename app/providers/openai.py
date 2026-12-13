@@ -125,7 +125,13 @@ class OpenAIImageClient:
         return {"url":normalize_generated_image(image), "revised_prompt":getattr(image,"revised_prompt",None)}
 
     def generate(self, prompt: str) -> dict:
-        return self._result(self.request_image(prompt))
+        response = self.request_image(prompt)
+        from app.services.image_usage import record
+        record("openai",self.model,"create",response)
+        return self._result(response)
 
     def edit(self, prompt: str, reference_path: str, mime_type: str) -> dict:
-        return self._result(self.request_image(prompt, reference_path, mime_type))
+        response = self.request_image(prompt, reference_path, mime_type)
+        from app.services.image_usage import record
+        record("openai",self.model,"edit",response)
+        return self._result(response)
