@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.db import Database
 from app.models import AccountIdentity, CreditLedgerEntry, TelegramAuthAssertion, User
@@ -59,7 +59,11 @@ def verify_telegram_init_data(
 
 
 def upsert_telegram_user(db: Database, identity: TelegramIdentity) -> User:
+    if type(identity.telegram_user_id) is not int or not 0<identity.telegram_user_id<2**63:
+        raise InvalidTelegramAuth("Invalid Telegram identity")
     with db.session() as session:
+        if db.engine.dialect.name == "sqlite":
+            session.execute(text("BEGIN IMMEDIATE"))
         account_identity = session.scalar(
             select(AccountIdentity).where(
                 AccountIdentity.provider == "telegram",
@@ -80,14 +84,13 @@ def upsert_telegram_user(db: Database, identity: TelegramIdentity) -> User:
                 username=identity.username,
             )
         )
-        session.add(
-            CreditLedgerEntry(
-                user_id=user.id,
-                kind="welcome",
-                amount=100,
-                reference_key=f"welcome:{user.id}",
-            )
-        )
+        grant=CreditLedgerEntry(user_id=user.id,kind="welcome",amount=100,reference_key=f"welcome:{user.id}")
+        session.add(grant)
+        from app.services.shared_wallet import paid_enabled
+        if paid_enabled():
+            session.flush()
+            from app.services.shared_welcome import stage_new_grant
+            stage_new_grant(session,user.id,identity.telegram_user_id,grant)
         return user
 
 
