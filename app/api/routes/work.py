@@ -531,8 +531,22 @@ def storage_status(request: Request, db: Database=Depends(get_database)):
         info=status()
     except Exception:
         info={}
+    from sqlalchemy import text
+    sqlite=db.engine.dialect.name=="sqlite"
+    mounted=False
+    integrity=False
+    if sqlite and db.engine.url.database and db.engine.url.database!=":memory:":
+        target=Path(db.engine.url.database).resolve()
+        disk=Path("/data")
+        mounted=disk.is_mount() and target.is_relative_to(disk) and target.is_file()
+        try:
+            with db.engine.connect() as conn:
+                integrity=conn.execute(text("PRAGMA quick_check")).scalar()=="ok"
+        except Exception:
+            pass
     return {"enabled":enabled(),"mounted":info.get("mounted") is True,
             "free_bytes":info.get("free_bytes"),"used_bytes":info.get("used_bytes"),"quota_bytes":info.get("quota_bytes"),
             "reserve_bytes":info.get("reserve_bytes"),"database_backend":db.engine.dialect.name,
-            "database_persistence":("external" if db.engine.dialect.name!="sqlite" else "local_sqlite"),
+            "database_persistence":("persistent_sqlite" if mounted else "local_sqlite") if sqlite else "external",
+            "database_disk_mounted":mounted,"database_integrity":integrity,
             "checks":_storage_roundtrip() if enabled() and info.get("mounted") is True else {}}
