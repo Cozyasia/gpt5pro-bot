@@ -78,3 +78,13 @@ if refund_task:
         print("WEB_TEST_REFUND "+refund_test_credit(db,refund_task),flush=True)
     except Exception as exc:
         print("WEB_TEST_REFUND unavailable:"+type(exc).__name__,flush=True)
+
+
+# Explicit operator preflight: aggregate counters only, no payment IDs or balances.
+if os.getenv("WEB_PAYMENT_CUTOVER_AUDIT","")=="1":
+    try:
+        import json
+        from app.services.payment_cutover_audit import run
+        print("WEB_PAYMENT_CUTOVER_AUDIT "+json.dumps(run(db,settings.bot_token),separators=(",",":")),flush=True)
+    except Exception as exc:
+        print("WEB_PAYMENT_CUTOVER_AUDIT unavailable:"+type(exc).__name__,flush=True)
