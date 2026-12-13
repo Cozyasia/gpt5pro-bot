@@ -69,7 +69,7 @@ def audit(snapshot,web_packages,providers):
             "comparison":"unavailable" if amount is None or remote is None else "same_number" if amount==remote else "different",
             "equivalent_service_verified":False})
     video_quotes=[item["web_credits"] for item in comparisons if item["reference"].startswith("seedance:")]
-    video_duration_pricing_verified=len(video_quotes)==3 and all(type(v) is int and v>0 for v in video_quotes) and video_quotes[0]<video_quotes[1]<video_quotes[2]
+    video_quotes_increase_with_duration=len(video_quotes)==3 and all(type(v) is int and v>0 for v in video_quotes) and video_quotes[0]<video_quotes[1]<video_quotes[2]
     return {"connected":True,"topup_packages_match":bot_packages==web_packages,"telegram_packages":bot_packages,
             "web_packages":web_packages,"telegram_credit_scale_v1":snapshot.get("credit_scale_v1") is True,
-            "references":comparisons,"video_duration_pricing_verified":video_duration_pricing_verified,"paid_cutover_ready":False,"read_only":True}
+            "references":comparisons,"video_quotes_increase_with_duration":video_quotes_increase_with_duration,"paid_cutover_ready":False,"read_only":True}
