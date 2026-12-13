@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - work/telegram-image-parity-20261213
+      - work/telegram-image-probe-trigger-20261213
 permissions:
   contents: read
 jobs:
