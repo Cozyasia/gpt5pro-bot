@@ -11,6 +11,7 @@ type Props = {
   onRequireAuth?: () => void;
   initialTasks?: Task[];
   balanceCredits?: number | null;
+  unlimited?: boolean | null;
   onRefresh?: () => Promise<void>;
   billingHref?: string;
   onOpenMarketplace?: () => void;
@@ -21,6 +22,7 @@ type Props = {
 };
 
 const workflows: Record<string, Workflow> = {
+  research: { id: 'research', title: 'Поиск в интернете / исследование', description: 'Актуальные сведения с реальными источниками. Закрытый пилот владельца.', placeholder: 'Что найти и проанализировать? Укажите период и регион.', suggestions: ['Сводка новостей за сегодня','Найди актуальные данные и источники','Сравни последние публикации'], instructions: 'Проведи фактическое исследование по запросу; не выдумывай источники.' },
   document: {
     id: 'document', title: 'Письмо или документ',
     description: 'Подготовьте деловой черновик с нужным адресатом, тоном и проверкой недостающих данных.',
@@ -101,6 +103,7 @@ const workflows: Record<string, Workflow> = {
 };
 
 const textTools = [
+  { id: 'research', icon: '🔎', name: 'Интернет-поиск', detail: 'Свежие данные, анализ и ссылки · закрытый пилот', group: 'Тексты и управление' },
   { id: 'document', icon: '📄', name: 'Письмо / документ', detail: 'Ответ клиенту, коммерческое предложение, редактура', group: 'Тексты и управление' },
   { id: 'analytics', icon: '📊', name: 'Аналитика / сводка', detail: 'Выводы по данным, ограничения и следующие шаги', group: 'Тексты и управление' },
   { id: 'plan', icon: '🗂', name: 'План / ToDo', detail: 'Этапы, приоритеты, зависимости и ближайшие действия', group: 'Тексты и управление' },
@@ -123,7 +126,7 @@ const telegramTools = [
   { icon: '🗣', title: 'Диктовка и озвучка ответов', detail: 'Запишите голос, распознайте речь или озвучьте текст с получением MP3.', slug: 'work_voice' },
 ];
 
-export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace, initialWorkflow, onWorkflowSelect, embeddedMedia = false, mediaTasks = [] }: Props) {
+export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialTasks = [], balanceCredits = null, unlimited = null, onRefresh, billingHref = '/app?section=billing', onOpenMarketplace, initialWorkflow, onWorkflowSelect, embeddedMedia = false, mediaTasks = [] }: Props) {
   const [selectedId, setSelectedId] = useState<string | null>(() => initialWorkflow && (workflows[initialWorkflow] || ['analysis_file','voice'].includes(initialWorkflow) || (embeddedMedia && initialWorkflow === 'retouch')) ? initialWorkflow : null);
   const selected = selectedId ? workflows[selectedId] : undefined;
   const selectWorkflow = (workflow: string | null) => {
@@ -143,7 +146,7 @@ export function WorkWorkspace({ isAuthenticated = false, onRequireAuth, initialT
   }
   if (selected) {
     return <>
-      <TextWorkspace key={selectedId} exportDeck={selectedId === "presentation" || selectedId === "catalog"} mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} onRefresh={onRefresh} billingHref={billingHref} />
+      <TextWorkspace key={selectedId} exportDeck={selectedId === "presentation" || selectedId === "catalog"} mode="work" workWorkflow={selected} onBackToWorkTools={() => selectWorkflow(null)} isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={initialTasks} balanceCredits={balanceCredits} unlimited={unlimited} onRefresh={onRefresh} billingHref={billingHref} />
       {embeddedMedia && selectedId === 'logo' && <section className="miniapp-extra-workflow"><h2>Создать логотип</h2><p>Перенесите утверждённую концепцию в описание изображения или напишите свой запрос. При необходимости добавьте референс. После расчёта подтвердите генерацию и получите изображение здесь.</p>
         <ModelHub key="work-logo" workspaceScope="work-logo" initialCategory="image" isAuthenticated={isAuthenticated} onRequireAuth={onRequireAuth} initialTasks={mediaTasks} />
       </section>}
