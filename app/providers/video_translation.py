@@ -198,8 +198,8 @@ class TranslationProvider:
 
     def _script_audio(self,prompt,folder,duration):
         raw=folder/'raw.mp3'
-        response=self.tts.audio.speech.create(model=os.getenv('OPENAI_TTS_MODEL','tts-1'),voice=os.getenv('OPENAI_TTS_VOICE','alloy'),input=prompt,response_format='mp3',timeout=120)
-        raw.write_bytes(response.content)
+        from app.services.realtime_speech import speech_bytes
+        raw.write_bytes(speech_bytes(self.tts,model=os.getenv('OPENAI_TTS_MODEL','tts-1'),voice=os.getenv('OPENAI_TTS_VOICE','alloy'),text=prompt,timeout=120))
         fit_audio(raw,folder/'dub.mp3',duration)
         raw.unlink(missing_ok=True)
 
