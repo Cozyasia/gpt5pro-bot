@@ -239,6 +239,12 @@ def validate_marketplace_request(payload: dict) -> None:
 
 
 def validate_music_request(payload: dict) -> None:
+    if set(payload)-{"model_id","prompt","lyrics","preset","instrumental"}:
+        raise HTTPException(422,"Недопустимые параметры музыки")
+    if type(payload.get("instrumental",False)) is not bool:
+        raise HTTPException(422,"Некорректный режим инструментала")
+    if (payload.get("instrumental") is True or payload.get("preset")=="instrumental") and payload.get("lyrics"):
+        raise HTTPException(422,"Для инструментала уберите текст песни")
     prompt = payload.get("prompt")
     lyrics = payload.get("lyrics", "")
     preset = payload.get("preset", "custom")
@@ -852,7 +858,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"image","selfie","talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
+    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"audio","image","selfie","talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
         raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):
