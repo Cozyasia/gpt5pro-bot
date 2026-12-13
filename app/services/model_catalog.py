@@ -52,6 +52,21 @@ class ModelDefinition:
             delivery = "telegram"
         else:
             delivery = "planned"
+        # Advertise the model that will actually handle this Web room, not
+        # the historical Telegram catalog name.
+        model = self.provider_model
+        credits = self.credits
+        if self.provider_kind in {"image","selfie"} and provider:
+            actual = getattr(getattr(provider,"client",None),"model",None)
+            if isinstance(actual,str) and actual:
+                model = actual
+            try:
+                from app.services.unified_tariffs import effective_price
+                from app.providers.base import ProviderRequest
+                estimate = provider.estimate_cost(ProviderRequest(self.kind,{"prompt":"catalog estimate"}))
+                credits = effective_price(provider,self.kind,{},estimate.credits)
+            except (ValueError,TypeError,AttributeError,RuntimeError,ArithmeticError):
+                credits = None
         return {
             "id": self.id,
             "name": self.name,
@@ -62,13 +77,13 @@ class ModelDefinition:
             "input_types": list(self.input_types),
             "capabilities": list(self.capabilities),
             "tags": list(self.tags),
-            "credits": self.credits,
+            "credits": credits,
             "status": status,
             "web_enabled": self.web_enabled and configured,
             "telegram_enabled": self.telegram_enabled,
             "channels": channels,
             "delivery": delivery,
-            "provider_model": self.provider_model,
+            "provider_model": model,
             "warning": self.warning,
             "source": self.source,
             "room_status": self.room_status,
