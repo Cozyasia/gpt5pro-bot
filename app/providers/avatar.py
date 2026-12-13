@@ -154,8 +154,8 @@ class AvatarProvider:
                 if p["operation"]=="text":
                     if not self.tts:
                         raise ValueError("Голосовой провайдер не настроен")
-                    result=self.tts.audio.speech.create(model=os.getenv("OPENAI_TTS_MODEL","tts-1"),voice=p["voice"],input=p["prompt"],response_format="mp3",timeout=120)
-                    audio.write_bytes(result.content)
+                    from app.services.realtime_speech import speech_bytes
+                    audio.write_bytes(speech_bytes(self.tts,model=os.getenv("OPENAI_TTS_MODEL","tts-1"),voice=p["voice"],text=p["prompt"],timeout=120))
                     if not 2<=audio_duration(audio)<=15.1:
                         raise ValueError("Речь должна длиться 2–15 секунд; измените текст")
                 else:
