@@ -34,3 +34,26 @@ class WelcomeCreditPlanTests(unittest.TestCase):
         self.wallet.reserve(1,"task-2",25)
         self.assertEqual(plan(self.db)["blocked_accounts"],1)
         self.assertEqual(self.wallet.balance(1),75)
+
+
+    def test_exact_refunded_control_task(self):
+        from app.services.tasks import TaskService
+        from app.models import TaskState, GenerationTask
+        from app.services.test_credit_refund import refund_test_credit
+        task=TaskService(self.db).create_task(1,"text",{},"test-refund")
+        hold=self.wallet.reserve(1,task.id,1)
+        self.wallet.capture(hold.id)
+        with self.db.session() as s:
+            s.get(GenerationTask,task.id).state=TaskState.COMPLETED
+        self.assertEqual(refund_test_credit(self.db,task.id),"refunded")
+        report=plan(self.db)
+        self.assertEqual(report["eligible_remaining_welcome_credits"],100)
+        self.assertEqual(report["matched_test_refunds"],1)
+        self.assertEqual(report["blocked_accounts"],0)
+        self.assertEqual(self.wallet.balance(1),100)
+
+    def test_unmatched_refund_is_blocked(self):
+        from app.models import CreditLedgerEntry
+        with self.db.session() as s:
+            s.add(CreditLedgerEntry(user_id=1,kind="refund",amount=1,reference_key="refund:test:fake"))
+        self.assertEqual(plan(self.db)["blocked_accounts"],1)
