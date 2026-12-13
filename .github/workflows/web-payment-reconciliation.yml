@@ -17,5 +17,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2
-      - run: python -m py_compile app/services/payment_reconciliation.py app/api/routes/billing.py
+      - run: python -m py_compile app/services/payment_reconciliation.py app/services/pricing_audit.py app/api/routes/billing.py app/api/asgi.py
       - run: python -m unittest discover -s tests -p test_payment_reconciliation.py -v
+
+      - run: python -m unittest discover -s tests -p test_pricing_audit.py -v
