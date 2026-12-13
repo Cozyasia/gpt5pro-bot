@@ -240,3 +240,13 @@ def pricing_audit(request: Request):
         return audit(snapshot,MARKETPLACE_TOPUP_PACKAGES,request.app.state.providers)
     except Exception:
         return {"connected":False,"paid_cutover_ready":False,"read_only":True}
+
+
+@router.get("/payment-reconciliation-status")
+def payment_reconciliation_status(request: Request, db: Database = Depends(get_database)):
+    """Expose readiness booleans only; no receipts, balances, counts or identifiers."""
+    from app.services.payment_reconciliation import audit
+    try:
+        return audit(db, request.app.state.config.bot_token)
+    except Exception:
+        return {"connected": False, "read_only": True, "payment_reconciliation_clear": False, "paid_cutover_ready": False}
