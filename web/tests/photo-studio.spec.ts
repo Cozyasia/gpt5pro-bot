@@ -14,7 +14,7 @@ test('photo studio requires quote and restores protected downloads on both surfa
     if(path.endsWith('/generations/estimate')) return route.fulfill({json:{credits:25,provider:'openai-images',estimate_token:'test'}});
     if(path.endsWith('/generations/confirm')){confirms++;return route.fulfill({json:task});}
     if(path.endsWith('/image/download-link')){links++;return route.fulfill({json:{url:'https://example.test/download.png',file_name:'test.png',expires_in:300}});}
-    if(path.endsWith('/image'))return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==','base64')});
+    if(path.endsWith('/image'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="blue"/></svg>'});
     if(path.endsWith('/tasks/'+id))return route.fulfill({json:task});
     return route.fulfill({json:[]});
   });
