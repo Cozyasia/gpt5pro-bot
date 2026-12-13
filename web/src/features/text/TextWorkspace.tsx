@@ -10,6 +10,7 @@ type Props = {
   onRequireAuth?: () => void;
   initialTasks?: Task[];
   balanceCredits?: number | null;
+  unlimited?: boolean | null;
   onRefresh?: () => Promise<void>;
   billingHref?: string;
   workWorkflow?: {
@@ -62,6 +63,13 @@ const MODES: Record<TextMode, {
   },
 };
 
+// Safe React rendering: no raw HTML or untrusted script execution.
+function formattedAnswer(value: string) {
+  return value.split(/(\*\*[^*\n]+\*\*|https:\/\/[^\s<>]+)/g).map((part,i) =>
+    part.startsWith('**') && part.endsWith('**') ? <strong key={i}>{part.slice(2,-2)}</strong>
+      : /^https:\/\/[^\s<>]+$/.test(part) ? <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part
+  );
+}
 const terminal = (task: Task) => ['completed', 'failed', 'retryable'].includes(task.state);
 
 function taskStateLabel(state: string) {
@@ -90,6 +98,7 @@ export function TextWorkspace({
   onRequireAuth,
   initialTasks = [],
   balanceCredits = null,
+  unlimited = null,
   onRefresh,
   billingHref = '/app?section=billing',
   workWorkflow,
@@ -120,7 +129,7 @@ export function TextWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [currentTask, setCurrentTask] = useState<Task | null>(null);
-  const matchesWorkflow = (task: Task) => task.kind === 'text' && (exportDeck ? task.work_workflow === workWorkflow?.id : !['presentation', 'catalog'].includes(task.work_workflow || ''));
+  const matchesWorkflow = (task: Task) => task.kind === 'text' && (workWorkflow ? task.work_workflow === workWorkflow.id || (!task.work_workflow && workWorkflow.id==='document') : !task.work_workflow);
   const [history, setHistory] = useState<Task[]>(() => initialTasks.filter(matchesWorkflow));
 
   const hasInsufficientBalance = quote !== null && balanceCredits !== null && balanceCredits < quote.credits;
@@ -171,7 +180,8 @@ export function TextWorkspace({
       let requestPrompt = workWorkflow
         ? `${workWorkflow.instructions}\n\nИсходные данные пользователя:\n${prompt.trim()}`
         : prompt.trim();
-      const payload: Record<string, unknown> = { model_id: 'gpt-chat', assistant_mode: mode };
+      const payload: Record<string, unknown> = { model_id: 'gpt-chat', assistant_mode: mode, user_prompt: prompt.trim() };
+      if (workWorkflow) payload.work_workflow = workWorkflow.id;
       if (exportDeck) {
         if (!exportReady) throw new Error('Экспорт PDF/PPTX временно недоступен. Генерация не запущена.');
         const ids: string[] = [];
@@ -213,7 +223,7 @@ export function TextWorkspace({
         estimated_credits: quote.credits,
         estimate_token: quote.estimate_token,
       });
-      const task: Task = { ...accepted, prompt: String(quote.payload.prompt || ''), model_id: 'gpt-chat', work_workflow: typeof quote.payload.work_workflow === 'string' ? quote.payload.work_workflow : null };
+      const task: Task = { ...accepted, prompt: String(quote.payload.user_prompt || quote.payload.prompt || ''), model_id: 'gpt-chat', work_workflow: typeof quote.payload.work_workflow === 'string' ? quote.payload.work_workflow : null };
       setCurrentTask(task);
       setHistory((items) => [task, ...items.filter((item) => item.id !== task.id)]);
       setQuote(null);
@@ -270,7 +280,7 @@ export function TextWorkspace({
     <section className="text-workspace" aria-label={config.title}>
       <header className="text-workspace-heading">
         <div><div className="eyebrow">{config.subtitle}</div><h1>{config.title}</h1><p>{config.description}</p></div>
-        <span className="text-workspace-badge">GPT / NEYRONIX Chat · 1 кредит за ответ</span>
+        <span className="text-workspace-badge">GPT / NEYRONIX Chat · {unlimited===true?'Безлимит':'Цена перед запуском'}</span>
       </header>
 
       <section className="text-workspace-form" id="text-form">
@@ -293,7 +303,7 @@ export function TextWorkspace({
             {photos.map((file, i) => <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 6 }}><span style={{ overflowWrap: 'anywhere' }}>№{i + 1} · {file.name}</span><button type="button" disabled={busy} onClick={() => { setPhotos((previous) => previous.filter((_, n) => n !== i)); setQuote(null); }}>Удалить</button></div>)}
             {!exportReady && <p role="status">Проверяем доступность экспорта PDF/PPTX. Если проверка не проходит, запуск заблокирован.</p>}
           </div>}
-          <div className="text-workspace-form-footer"><small>Запрос сначала оценивается. Кредиты списываются только после отдельного подтверждения запуска.</small>{balanceCredits !== null && <small>Баланс: <strong>{balanceCredits} кредитов</strong></small>}</div>
+          <div className="text-workspace-form-footer"><small>Запрос сначала оценивается. Кредиты списываются только после отдельного подтверждения запуска.</small>{unlimited===true ? <small>Тариф: <strong>Безлимит</strong></small> : balanceCredits !== null && <small>Баланс: <strong>{balanceCredits} кредитов</strong></small>}</div>
           <button className="button primary text-calculate" type="submit" disabled={busy || !prompt.trim() || (exportDeck && !exportReady)}>{busy ? (quote ? 'Запускаем…' : 'Считаем…') : 'Рассчитать стоимость'}</button>
         </form>
         {error && <div className="alert" role="alert">{error}<div className="text-error-actions"><a href={billingHref}>Баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Поддержка NEYRONIX ↗</a></div></div>}
@@ -301,7 +311,7 @@ export function TextWorkspace({
         {quote && <div className="text-quote" aria-live="polite"><div><div className="section-kicker">Расчёт готов</div><strong>{quote.credits} {quote.credits === 1 ? 'кредит' : 'кредитов'}</strong><p>Провайдер: {quote.provider}. {exportDeck ? 'Будет подготовлена структура слайдов; экспорт PDF/PPTX не требует повторной оплаты.' : 'Это отдельный текстовый ответ; генерация начнётся только после подтверждения.'}</p>{hasInsufficientBalance && <p className="text-insufficient">На балансе не хватает кредитов. Пополните баланс, затем вернитесь к задаче.</p>}</div><div className="text-quote-actions"><a className="button ghost" href={billingHref}>Баланс и операции</a><button className="button primary" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Запускаем…' : 'Запустить за ' + quote.credits + ' кр.'}</button></div></div>}
       </section>
 
-      {currentTask && <section className="text-task-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>{config.title}</h2></div><span className={`text-task-status state-${currentTask.state}`}>{taskStateLabel(currentTask.state)}</span></div>{currentTask.state === 'completed' ? <div className="text-task-answer">{exportDeck ? <>{deckPreview(currentTask) || resultText(currentTask)}<div className="text-quote-actions"><button type="button" className="button primary" disabled={downloadBusy !== null} onClick={() => void downloadDeck('pdf')}>{downloadBusy === 'pdf' ? 'Готовим PDF…' : 'Скачать PDF ↓'}</button><button type="button" className="button ghost" disabled={downloadBusy !== null} onClick={() => void downloadDeck('pptx')}>{downloadBusy === 'pptx' ? 'Готовим PPTX…' : 'Скачать PPTX ↓'}</button></div><small>PDF для просмотра, PPTX для редактирования. Скачивание без повторного списания.</small></> : resultText(currentTask) || 'Задача завершилась без текстового ответа.'}</div> : currentTask.state === 'failed' || currentTask.state === 'retryable' ? <div className="alert">{currentTask.error || 'Генерация не завершилась.'}<div className="text-error-actions"><a href={billingHref}>Проверить баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Написать в поддержку ↗</a></div><small>Номер задачи: {currentTask.id}</small></div> : <p className="text-task-progress">Запрос принят, обрабатываем ответ…</p>}{currentTask.prompt && <details className="text-task-prompt"><summary>Исходный запрос</summary><p>{currentTask.prompt}</p></details>}</section>}
+      {currentTask && <section className="text-task-result" aria-live="polite"><div className="section-title"><div><div className="section-kicker">Результат</div><h2>{config.title}</h2></div><span className={`text-task-status state-${currentTask.state}`}>{taskStateLabel(currentTask.state)}</span></div>{currentTask.state === 'completed' ? <div className="text-task-answer">{exportDeck ? <>{deckPreview(currentTask) || resultText(currentTask)}<div className="text-quote-actions"><button type="button" className="button primary" disabled={downloadBusy !== null} onClick={() => void downloadDeck('pdf')}>{downloadBusy === 'pdf' ? 'Готовим PDF…' : 'Скачать PDF ↓'}</button><button type="button" className="button ghost" disabled={downloadBusy !== null} onClick={() => void downloadDeck('pptx')}>{downloadBusy === 'pptx' ? 'Готовим PPTX…' : 'Скачать PPTX ↓'}</button></div><small>PDF для просмотра, PPTX для редактирования. Скачивание без повторного списания.</small></> : formattedAnswer(resultText(currentTask) || 'Задача завершилась без текстового ответа.')}</div> : currentTask.state === 'failed' || currentTask.state === 'retryable' ? <div className="alert">{currentTask.error || 'Генерация не завершилась.'}<div className="text-error-actions"><a href={billingHref}>Проверить баланс и операции</a><a href="https://t.me/neyronixbot" target="_blank" rel="noreferrer">Написать в поддержку ↗</a></div><small>Номер задачи: {currentTask.id}</small></div> : <p className="text-task-progress">Запрос принят, обрабатываем ответ…</p>}{currentTask.prompt && <details className="text-task-prompt"><summary>Исходный запрос</summary><p>{currentTask.prompt}</p></details>}</section>}
 
       <section className="text-workspace-history"><div className="section-title"><div><div className="section-kicker">Ваши работы</div><h2>История · {config.title}</h2></div><span className="text-history-count">{orderedHistory.length}</span></div>{orderedHistory.length === 0 ? <div className="empty-card">Здесь появятся ваши вопросы и ответы.</div> : <div className="text-history-list">{orderedHistory.slice(0, 10).map((task) => <button className={`text-history-item ${currentTask?.id === task.id ? 'active' : ''}`} key={task.id} type="button" onClick={() => { setCurrentTask(task); setError(null); setNotice(null); }}><span><strong>{task.prompt || 'Текстовый запрос'}</strong><small>{taskStateLabel(task.state)}{task.created_at ? ' · ' + new Date(task.created_at).toLocaleString('ru-RU') : ''}</small></span><b>→</b></button>)}</div>}</section>
     </section>
