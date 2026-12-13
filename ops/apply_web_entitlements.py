@@ -15,5 +15,13 @@ old="feature!='marketplace_cards' AND created_ts<?"
 if source.count(old)!=2:
     raise RuntimeError("Legacy reservation expiry pattern changed")
 source=source.replace(old,"feature NOT IN ('marketplace_cards','web_generation') AND created_ts<?")
+# All legacy direct debits must honor Web and Telegram holds atomically.
+start=source.index("def _wallet_total_take(user_id: int, usd: float) -> bool:")
+end=source.index("\n# ───────── Лимиты/цены",start)
+source=source[:start]+'''def _wallet_total_take(user_id: int, usd: float) -> bool:
+    from neyrobot_prod.web_wallet_transactions import debit_available
+    return debit_available(DB_PATH, int(user_id), usd, _credit_release_stale)
+
+'''+source[end:]
 compile(source,str(path),"exec")
 path.write_text(source,encoding="utf-8")
