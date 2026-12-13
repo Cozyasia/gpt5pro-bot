@@ -593,7 +593,7 @@ def get_task(
     )
     if (
         http_request.app.state.run_tasks
-        and task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video", "character_anchor", "music_clip"}
+        and (task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video", "character_anchor", "music_clip"} or (isinstance(task.result,dict) and "_media_pending" in task.result))
         and task.state is TaskState.RUNNING
         and has_provider_task
         and is_stale
