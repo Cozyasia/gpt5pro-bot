@@ -59,6 +59,7 @@ if diagnostic_task:
             try:
                 entitlement=account_entitlement(db,uid,settings.bot_token)
                 report["owner"]=entitlement.get("owner") is True
+                report["pilot"]=entitlement.get("pilot") is True
                 report["unlimited"]=entitlement.get("unlimited") is True
             except Exception:
                 report["entitlement_unavailable"]=True
