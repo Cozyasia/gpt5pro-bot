@@ -257,3 +257,13 @@ def payment_reconciliation_status(request: Request, user: User = Depends(get_cur
         return audit(db, token)
     except Exception:
         return {"connected": False, "read_only": True, "payment_reconciliation_clear": False, "paid_cutover_ready": False}
+
+
+@router.get("/composite-tariff-status")
+def composite_tariff_status(request: Request):
+    """Public scenario readiness and retail candidates, no provider costs or user data."""
+    from app.services.composite_tariff_audit import report
+    try:
+        return report(request.app.state.providers)
+    except Exception:
+        return {"read_only":True,"paid_cutover_ready":False,"scenarios":[]}
