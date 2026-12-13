@@ -79,6 +79,7 @@ def exercise(provider,root,*,preview=False):
                     im.load()
                     check(im.format=="PNG","format")
                     size=list(im.size)
+                    check(size==[1024,1024],"image canvas")
                     if preview:
                         import base64
                         im.thumbnail((144,144))
