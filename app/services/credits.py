@@ -58,6 +58,9 @@ class CreditService:
             return int(total - reserved)
 
     def reserve(self, user_id: int, task_id: str, credits: int, *, allow_zero: bool = False) -> CreditReservation:
+        import os
+        if credits>0 and os.getenv("WEB_SHARED_WALLET_WRITE_ENABLED","")=="1":
+            raise ValueError("Локальные платные списания отключены в режиме единого кошелька")
         if credits < 0 or (credits == 0 and not allow_zero):
             raise ValueError("Reserved credits must be positive unless a verified unlimited tariff applies")
         with self.db.session() as session:
