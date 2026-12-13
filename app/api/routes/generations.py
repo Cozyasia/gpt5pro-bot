@@ -178,7 +178,7 @@ def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
 
 
 def validate_marketplace_request(payload: dict) -> None:
-    if set(payload) - {"model_id","marketplace","output","brief","shot_roles","asset_ids","video_script","video_duration_seconds","aspect_ratio"}:
+    if set(payload) - {"model_id","project_id","marketplace","output","brief","shot_roles","asset_ids","video_script","video_duration_seconds","aspect_ratio"}:
         raise HTTPException(422,"Недопустимые параметры Marketplace")
     marketplace = str(payload.get("marketplace") or "")
     if marketplace not in {"wildberries", "ozon", "yandex", "amazon", "generic", "avito"}:
