@@ -18,6 +18,7 @@ from app.providers.video_translation import validate_source
 from app.providers.avatar import resolve_avatar_input, check_eligible
 from app.providers.character import resolve_character, KINDS
 from app.providers.music_clip import resolve_clip
+from app.services.durable_media import ensure_local
 from app.services.credits import CreditService, InsufficientCredits
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited, has_owner_unlimited
@@ -112,6 +113,8 @@ def validate_assets(db: Database, user: User, payload: dict) -> None:
                 raise HTTPException(status_code=404, detail="Asset not found")
             if not asset.uploaded_at or not asset.storage_path:
                 raise HTTPException(status_code=409, detail=f"Asset {asset_id} is not uploaded")
+            if not ensure_local(asset.storage_path,user.id):
+                raise HTTPException(503,"Исходный файл недоступен")
 
 
 def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
@@ -260,6 +263,8 @@ def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str,
 
 
 def public_task_result(task: GenerationTask) -> object:
+    if task.state is not TaskState.COMPLETED and isinstance(task.result,dict) and "_media_pending" in task.result:
+        return None
     if task.kind == "work_speech" and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
         return {"text": result.get("text"), "audio_url": f"/api/v1/work/tasks/{task.id}/speech" if result.get("audio_path") else None}
@@ -631,7 +636,7 @@ def get_task_video(
         media_path.relative_to(data_root)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Stored video result is unavailable") from exc
-    if not media_path.is_file():
+    if not ensure_local(media_path,user.id):
         raise HTTPException(status_code=404, detail="Stored video result is unavailable")
     return FileResponse(media_path, media_type="video/mp4", filename=f"neyronix-{task.id}.mp4")
 
