@@ -160,3 +160,19 @@ def mode():
     if value not in {"legacy", "audit", "strict"}:
         raise TariffUnavailable("Invalid pricing mode")
     return value
+
+
+def effective_price(provider, kind, payload, legacy_credits, *, unlimited=False, media_size=None):
+    """The same function is used at estimate, confirm and retry."""
+    if unlimited:
+        return 0
+    selected = mode()
+    if selected == "legacy":
+        return legacy_credits
+    try:
+        candidate = price_for(provider, kind, payload, media_size=media_size)
+    except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, RuntimeError) as exc:
+        if selected == "strict":
+            raise TariffUnavailable("Тариф этой операции пока не подтверждён") from exc
+        return legacy_credits
+    return candidate if selected == "strict" else legacy_credits
