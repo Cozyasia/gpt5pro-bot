@@ -66,11 +66,11 @@ def status():
     except (httpx.HTTPError,ValueError) as exc:
         raise StorageUnavailable("Хранилище недоступно") from exc
 
-def store(path,user_id=None):
+def store(path,user_id=None,*,destination=None):
     if not enabled():
         return
     path=Path(path).resolve()
-    key=key_for(path,user_id)
+    key=key_for(destination or path,user_id)
     try:
         size=path.stat().st_size
         if not 1<=size<=MAX_BYTES:
