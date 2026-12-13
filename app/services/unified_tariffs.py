@@ -206,7 +206,12 @@ def strict_scope(kind, payload):
     scopes = {v.strip() for v in raw.split(",") if v.strip()}
     if not scopes:
         raise TariffUnavailable("Invalid tariff scope")
-    specific = f"{kind}:{payload.get('output', '')}" if kind == "marketplace" else kind
+    if kind == "marketplace":
+        specific = f"{kind}:{payload.get('output', '')}"
+    elif kind == "image":
+        specific = "image:" + (str(payload.get("model_id") or "").strip() or "openai-images")
+    else:
+        specific = kind
     return kind in scopes or specific in scopes
 
 
