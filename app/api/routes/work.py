@@ -451,7 +451,7 @@ def _clip_smoke():
                 return {"video_url":"two"}
             def downloader(url,path):
                 copyfile(a if url=="one" else b,path)
-            provider=MusicClipProvider(SimpleNamespace(client=SimpleNamespace(generate=generate)),"test",downloader)
+            provider=MusicClipProvider(SimpleNamespace(client=SimpleNamespace(generate=generate)),"test",downloader,durable=False)
             payload={"_clip_inputs":{"audio":str(audio),"image":None,"hashes":[digest(audio)]},"_clip_output":str(Path(tmp)/"resume.mp4"),
                      "aspect":"9:16","start":2,"scenes":["first","second"]}
             try:
@@ -466,7 +466,7 @@ def _clip_smoke():
             def unknown(**kwargs):
                 unknown_calls.append(True)
                 raise CometVideoSubmissionUnknown()
-            unknown_provider=MusicClipProvider(SimpleNamespace(client=SimpleNamespace(generate=unknown)),"test",downloader)
+            unknown_provider=MusicClipProvider(SimpleNamespace(client=SimpleNamespace(generate=unknown)),"test",downloader,durable=False)
             unknown_payload={**payload,"_clip_output":str(Path(tmp)/"unknown.mp4")}
             unknown_payload.pop("provider_progress")
             for _ in range(2):
