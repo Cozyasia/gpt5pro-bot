@@ -16,6 +16,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2
-      - run: python -m py_compile app/services/shared_wallet.py app/api/routes/billing.py
-      - run: python -m unittest discover -s tests -p test_shared_wallet_client.py -v
+      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2 Pillow==10.4.0 cryptography==43.0.0 imageio-ffmpeg==0.6.0
+      - run: python -m compileall -q app tests/test_shared_wallet_owner_pilot.py
+      - run: python -m unittest discover -s tests -p 'test_shared_wallet_*.py' -v
