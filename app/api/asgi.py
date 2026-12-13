@@ -78,3 +78,15 @@ if refund_task:
         print("WEB_TEST_REFUND "+refund_test_credit(db,refund_task),flush=True)
     except Exception as exc:
         print("WEB_TEST_REFUND unavailable:"+type(exc).__name__,flush=True)
+
+
+# Opt-in deployment preflight. Reports only readiness booleans, never
+# payment IDs, balances, credentials or per-account data. No wallet writes.
+if os.getenv("WEB_PAYMENT_RECONCILE_ON_START", "").strip().lower() in {"1", "true", "yes", "on"}:
+    try:
+        import json
+        from app.services.payment_reconciliation import audit
+        report = audit(db, settings.bot_token)
+        print("WEB_PAYMENT_RECONCILIATION " + json.dumps(report, separators=(",", ":")), flush=True)
+    except Exception as exc:
+        print("WEB_PAYMENT_RECONCILIATION unavailable:" + type(exc).__name__, flush=True)
