@@ -8,7 +8,7 @@ import time
 import uuid
 import httpx
 from sqlalchemy import select
-from app.models import AccountIdentity, SharedWalletIntent, GenerationTask, TaskState
+from app.models import AccountIdentity, SharedWalletIntent, GenerationTask, TaskState, CreditReservation, ReservationState, CreditAccount
 from app.services.telegram_entitlements import has_owner_unlimited
 from app.services.telegram_entitlements import bridge_mac
 
@@ -125,3 +125,30 @@ def settle_intent(db,task_id,success,token=None):
             raise WalletUnavailable("Conflicting settlement")
         row.state=desired
     return True
+
+
+def queue_owner_task(db,task_id,user_id):
+    """Atomically queue a confirmed owner reservation and record a local zero audit."""
+    from sqlalchemy import text
+    with db.session() as session:
+        if db.engine.dialect.name=="sqlite":
+            session.execute(text("BEGIN IMMEDIATE"))
+        task=session.get(GenerationTask,task_id)
+        intent=session.get(SharedWalletIntent,task_id)
+        if task is None or task.user_id!=user_id or intent is None or intent.user_id!=user_id or intent.credits!=0:
+            raise WalletUnavailable("Invalid shared wallet intent")
+        if task.state is not TaskState.DRAFT:
+            return task
+        if intent.state!="reserved":
+            raise WalletUnavailable("Wallet reservation not confirmed")
+        if session.get(CreditAccount,user_id) is None:
+            session.add(CreditAccount(user_id=user_id))
+        marker=session.scalar(select(CreditReservation).where(CreditReservation.task_id==task_id, CreditReservation.user_id==user_id))
+        if marker is None:
+            session.add(CreditReservation(user_id=user_id,task_id=task_id,credits=0,state=ReservationState.RESERVED))
+        elif marker.credits!=0 or marker.state is not ReservationState.RESERVED:
+            raise WalletUnavailable("Conflicting local reservation")
+        task.state=TaskState.QUEUED
+        task.error=None
+        session.flush()
+        return task
