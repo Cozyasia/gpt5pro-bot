@@ -13,6 +13,7 @@ from app.providers.avatar import resolve_avatar_input, telegram_id
 from app.services.telegram_entitlements import has_owner_unlimited
 from app.providers.character import resolve_character, KINDS
 from app.providers.music_clip import resolve_clip
+from app.services.durable_media import enabled as durable_enabled, ensure_local, media_paths, persist_output, StorageUnavailable
 from sqlalchemy import select
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,13 @@ def run_generation_task(
     if provider is None:
         _settle_failure(db, task.id, f"No provider for task kind: {task.kind}", "unavailable")
         return
+    if isinstance(task.result,dict) and '_media_pending' in task.result:
+        _persist_and_settle(db,task,task.result['_media_pending'],task.provider or provider.capabilities().provider_name)
+        return
     try:
+        for path in ([task.payload.get('reference_path')] + list(task.payload.get('reference_paths') or []) + ([task.payload.get('image_path')] if task.kind=='medical_image' else [])):
+            if path and not ensure_local(path,task.user_id):
+                raise ValueError('Исходный файл недоступен')
         on_update = None
         if (task.kind == "marketplace" and str(task.payload.get("output") or "") == "video") or task.kind in {"audio", "video", "video_continue", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_anchor", "character_video", "music_clip"}:
             on_update = lambda progress: _persist_provider_progress(db, task.id, progress)
@@ -109,7 +116,32 @@ def run_generation_task(
         safe_error = str(exc) if task.kind not in {"work_analysis", "work_speech"} or isinstance(exc, ValueError) else "Не удалось обработать файл или выполнить запрос к модели. Кредиты не списаны."
         _settle_failure(db, task.id, safe_error, provider.capabilities().provider_name)
         return
-    _settle_success(db, task.id, result.output, provider.capabilities().provider_name)
+    _persist_and_settle(db,task,result.output,provider.capabilities().provider_name)
+
+
+def _persist_and_settle(db,task,output,provider_name):
+    if durable_enabled() and media_paths(output):
+        with db.session() as session:
+            stored=session.get(GenerationTask,task.id)
+            if stored is None or stored.state is not TaskState.RUNNING:
+                return
+            stored.result={'_media_pending':output}
+            stored.provider=provider_name
+            payload=dict(stored.payload or {})
+            previous=payload.get('provider_progress') or {}
+            payload['provider_progress']={'provider_task_id':previous.get('provider_task_id') or task.id,'status':'persisting_media'}
+            stored.payload=payload
+            stored.updated_at=utcnow()
+        try:
+            persist_output(output,task.user_id)
+        except (StorageUnavailable,ValueError,OSError) as exc:
+            with db.session() as session:
+                stored=session.get(GenerationTask,task.id)
+                if stored is not None and stored.state is TaskState.RUNNING:
+                    stored.error='Результат создан; сохранение на диск ещё не подтверждено. Повторный запуск модели заблокирован.'
+                    stored.updated_at=utcnow()
+            return
+    _settle_success(db,task.id,output,provider_name)
 
 
 def _settle_success(db: Database, task_id: str, output: object, provider_name: str) -> None:
