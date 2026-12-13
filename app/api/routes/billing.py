@@ -192,3 +192,22 @@ def get_reservations(user: User = Depends(get_current_user), db: Database = Depe
     with db.session() as session:
         reservations = list(session.query(CreditReservation).filter(CreditReservation.user_id == user.id).order_by(CreditReservation.created_at.desc()).limit(50))
     return [{"id": item.id, "task_id": item.task_id, "credits": item.credits, "state": item.state.value, "release_reason": item.release_reason} for item in reservations]
+
+
+@router.get("/wallet-audit-status")
+def wallet_audit_status(request: Request):
+    from app.services.wallet_audit import call_audit
+    try:
+        ready=call_audit(request.app.state.config.bot_token,{"op":"health"}).get("read_only") is True
+    except Exception:
+        ready=False
+    return {"connected":ready,"read_only":True,"unified":False}
+
+
+@router.get("/wallet-audit")
+def wallet_audit(request: Request,user: User=Depends(get_current_user),db: Database=Depends(get_database)):
+    from app.services.wallet_audit import compare
+    try:
+        return compare(db,user.id,request.app.state.config.bot_token)
+    except Exception as exc:
+        raise HTTPException(503,"Сравнение балансов временно недоступно") from exc
