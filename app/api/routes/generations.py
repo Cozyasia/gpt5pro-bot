@@ -13,6 +13,7 @@ from app.providers.base import ProviderRequest
 from app.providers.text import system_prompt_for_mode
 from app.services.tasks import TaskService, provider_task_recovery_stale_seconds
 from app.services.work_inputs import resolve_work_input
+from app.services.live_research import needs_search, user_query, verify_search_quote
 from app.providers.video_continue import source_meta
 from app.providers.video_translation import validate_source
 from app.providers.avatar import resolve_avatar_input, check_eligible
@@ -375,6 +376,17 @@ def estimate_generation(
     except EntitlementUnavailable as exc:
         raise HTTPException(503,str(exc)) from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
+        if payload.payload.get("work_workflow") in {"presentation","catalog"}:
+            raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
+        try:
+            verify_search_quote(db,user.id,http_request.app.state.config.bot_token,payload.payload)
+        except PermissionError as exc:
+            raise HTTPException(403,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503,str(exc)) from exc
     estimate_token, expires_at = issue_estimate_token(
         user_id=user.id,
         kind=payload.kind,
@@ -436,6 +448,17 @@ def confirm_generation(
     except EntitlementUnavailable as exc:
         raise HTTPException(503,str(exc)) from exc
     credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
+        if payload.payload.get("work_workflow") in {"presentation","catalog"}:
+            raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
+        try:
+            verify_search_quote(db,user.id,http_request.app.state.config.bot_token,payload.payload)
+        except PermissionError as exc:
+            raise HTTPException(403,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503,str(exc)) from exc
     if credits != payload.estimated_credits:
         raise HTTPException(status_code=409, detail="Credit estimate is stale")
     try:
@@ -558,7 +581,7 @@ def confirm_generation(
 
 def public_task_history(task: GenerationTask) -> dict:
     payload = task.payload if isinstance(task.payload, dict) else {}
-    prompt = payload.get("prompt")
+    prompt = user_query(payload) if task.kind=="text" else payload.get("prompt")
     model_id = payload.get("model_id")
     return {
         "id": task.id,
@@ -674,6 +697,17 @@ def retry_task(
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
     credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
+        if payload.payload.get("work_workflow") in {"presentation","catalog"}:
+            raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
+        try:
+            verify_search_quote(db,user.id,http_request.app.state.config.bot_token,payload.payload)
+        except PermissionError as exc:
+            raise HTTPException(403,str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(503,str(exc)) from exc
     previous = CreditService(db).reservation_for_task(task.id)
     if previous is None or previous.credits != credits:
         raise HTTPException(409, "Тариф изменился. Рассчитайте стоимость новой задачи.")
