@@ -1,0 +1,21 @@
+name: Web payment reconciliation
+on:
+  push:
+    branches:
+      - work/payment-reconcile-web-20261213
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install SQLAlchemy==2.0.36 httpx==0.27.2
+      - run: python -m py_compile app/services/payment_reconciliation.py app/api/routes/billing.py
+      - run: python -m unittest discover -s tests -p test_payment_reconciliation.py -v
