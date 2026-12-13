@@ -77,7 +77,7 @@ def enabled():
     return os.getenv("WEB_SHARED_WALLET_WRITE_ENABLED","")=="1"
 
 def owner_pilot():
-    return os.getenv("WEB_SHARED_WALLET_OWNER_PILOT","")=="1"
+    return os.getenv("WEB_SHARED_WALLET_OWNER_PILOT","1")=="1"
 
 def make_handler(token,db_path,to_usd,is_unlimited,owner_id):
     class Handler(tornado.web.RequestHandler):
