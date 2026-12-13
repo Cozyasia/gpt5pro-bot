@@ -11,14 +11,14 @@ class LiveResearchTests(unittest.TestCase):
         self.assertFalse(research.needs_search({"prompt":"Подготовь письмо клиенту сегодня"}))
         self.assertTrue(research.needs_search({"prompt":"Найди актуальные источники","work_workflow":"research"}))
     def test_reject_unverified_owner_before_search(self):
-        with patch.object(research,"has_owner_unlimited",return_value=False),patch.object(research,"relay") as relay:
+        with patch.object(research,"has_pilot_unlimited",return_value=False),patch.object(research,"relay") as relay:
             with self.assertRaises(PermissionError):
                 research.verify_search_quote(None,1,"token",{"prompt":"Новости за сегодня"})
             relay.assert_not_called()
     def test_actual_sources_and_no_template(self):
         sources="[1] Example news\nДата публикации/обновления: 2026-12-13\nURL: https://example.com/news\nФрагмент: Факт"
         payload={"prompt":"Ты редактор. Составь черновик","user_prompt":"Новости за сегодня"}
-        with patch.object(research,"has_owner_unlimited",return_value=True),patch.object(research,"telegram_identity",return_value=777),patch.object(research,"relay",return_value={"sources":sources}) as relay,patch.dict("os.environ",{"BOT_TOKEN":"test"}):
+        with patch.object(research,"has_pilot_unlimited",return_value=True),patch.object(research,"telegram_identity",return_value=777),patch.object(research,"relay",return_value={"sources":sources}) as relay,patch.dict("os.environ",{"BOT_TOKEN":"test"}):
             provider,context=research.prepare_research(None,1,payload)
             self.assertEqual(relay.call_args.args[1],{"telegram_user_id":777,"query":"Новости за сегодня"})
             self.assertIn(sources,provider["prompt"])
