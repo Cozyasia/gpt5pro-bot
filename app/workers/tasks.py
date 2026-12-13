@@ -127,7 +127,7 @@ def run_generation_task(
         _settle_failure(db, task.id, safe_error, provider.capabilities().provider_name)
         return
     try:
-        output=append_sources(result.output,research_sources) if research_sources else result.output
+        output=append_sources(result.output,research_sources,provider_payload.get('_research_scope')) if research_sources else result.output
     except ValueError as exc:
         _settle_failure(db,task.id,str(exc),provider.capabilities().provider_name)
         return
