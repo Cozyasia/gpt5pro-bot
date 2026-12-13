@@ -211,3 +211,13 @@ def wallet_audit(request: Request,user: User=Depends(get_current_user),db: Datab
         return compare(db,user.id,request.app.state.config.bot_token)
     except Exception as exc:
         raise HTTPException(503,"Сравнение балансов временно недоступно") from exc
+
+
+@router.get("/shared-wallet-status")
+def shared_wallet_status(request: Request):
+    from app.services.shared_wallet import call_transaction
+    try:
+        result=call_transaction(request.app.state.config.bot_token,{"op":"health"})
+        return {"connected":result.get("version")==1,"writes_enabled":result.get("writes_enabled") is True,"generation_integration":False}
+    except Exception:
+        return {"connected":False,"writes_enabled":False,"generation_integration":False}
