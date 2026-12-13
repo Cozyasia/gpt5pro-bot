@@ -90,7 +90,7 @@ class OpenAIImageClient:
         self.client = client
         self.model = model
 
-    def request_image(self, prompt):
+    def request_image(self, prompt, reference_path=None, mime_type=None):
         if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 4000:
             raise ValueError("Describe the image in up to 4000 characters")
         options = {}
@@ -101,11 +101,31 @@ class OpenAIImageClient:
         # The installed SDK predates current image models. extra_body passes
         # newer documented fields without silently dropping them.
         api = self.client.with_options(max_retries=0) if hasattr(self.client,"with_options") else self.client
+        if reference_path:
+            from pathlib import Path
+            from app.providers.selfie import verified_image
+            p = Path(reference_path)
+            if not p.is_file() or p.stat().st_size > MAX_IMAGE_BYTES:
+                raise ValueError("Invalid reference image")
+            data, actual_mime = verified_image(p.read_bytes())
+            if mime_type and actual_mime != mime_type:
+                raise ValueError("Reference MIME mismatch")
+            if not self.model.startswith("gpt-image-"):
+                raise ValueError("This model does not support reference editing")
+            ext = {"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[actual_mime]
+            return api.images.edit(model=self.model, image=("reference."+ext,data,actual_mime),
+                prompt=prompt.strip(),size=IMAGE_SIZE,n=1,**options)
         return api.images.generate(model=self.model, prompt=prompt.strip(), size=IMAGE_SIZE, n=1, **options)
 
-    def generate(self, prompt: str) -> dict:
-        response = self.request_image(prompt)
+    @staticmethod
+    def _result(response):
         if not response.data or len(response.data) != 1:
             raise ValueError("Image provider returned no single image")
         image = response.data[0]
         return {"url":normalize_generated_image(image), "revised_prompt":getattr(image,"revised_prompt",None)}
+
+    def generate(self, prompt: str) -> dict:
+        return self._result(self.request_image(prompt))
+
+    def edit(self, prompt: str, reference_path: str, mime_type: str) -> dict:
+        return self._result(self.request_image(prompt, reference_path, mime_type))
