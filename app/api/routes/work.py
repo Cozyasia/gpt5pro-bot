@@ -492,6 +492,26 @@ def music_clip_status(request: Request):
     return {"ready":bool(provider and provider.available and owner) and all(checks.values()),"owner_pilot":True,"checks":checks,"seconds":16}
 
 
+@lru_cache(maxsize=1)
+def _storage_roundtrip():
+    from app.services.durable_media import root, store, ensure_local, file_hash
+    import hashlib
+    sample=b"NEYRONIX media storage smoke test v1\n"*128
+    path=root()/"generated"/"0"/"storage-smoke-v1.bin"
+    try:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(sample)
+        store(path,0)
+        path.unlink()
+        restored=ensure_local(path,0)
+        return {"write":True,"restore":restored,"sha256":restored and file_hash(path)==hashlib.sha256(sample).hexdigest(),
+                "owner_isolation":not ensure_local(path,1)}
+    except Exception:
+        return {"self_test":False}
+    finally:
+        path.unlink(missing_ok=True)
+
+
 @router.get("/storage-status")
 def storage_status(request: Request, db: Database=Depends(get_database)):
     from app.services.durable_media import enabled, status
@@ -501,4 +521,6 @@ def storage_status(request: Request, db: Database=Depends(get_database)):
         info={}
     return {"enabled":enabled(),"mounted":info.get("mounted") is True,
             "free_bytes":info.get("free_bytes"),"used_bytes":info.get("used_bytes"),"quota_bytes":info.get("quota_bytes"),
-            "reserve_bytes":info.get("reserve_bytes"),"database_backend":db.engine.dialect.name}
+            "reserve_bytes":info.get("reserve_bytes"),"database_backend":db.engine.dialect.name,
+            "database_persistence":("external" if db.engine.dialect.name!="sqlite" else "local_sqlite"),
+            "checks":_storage_roundtrip() if enabled() and info.get("mounted") is True else {}}
