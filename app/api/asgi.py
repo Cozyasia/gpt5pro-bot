@@ -162,3 +162,14 @@ if os.getenv("WEB_TEXT_CONTEXT_PROBE","")=="20261214-v1":
         except Exception as exc:
             print("WEB_TEXT_CONTEXT_PROBE unavailable:"+type(exc).__name__,flush=True)
     Thread(target=_text_context_probe,name="text-context-probe",daemon=True).start()
+
+
+if os.getenv("WEB_STUDY_FILES_PROBE","")=="20261214-v1":
+    from threading import Thread
+    def _study_files_probe():
+        try:
+            from app.services.study_files_probe import run
+            run(app.state.providers)
+        except Exception as exc:
+            print("WEB_STUDY_FILES_PROBE unavailable:"+type(exc).__name__,flush=True)
+    Thread(target=_study_files_probe,name="study-files-probe",daemon=True).start()
