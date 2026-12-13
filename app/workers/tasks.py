@@ -10,6 +10,7 @@ from app.providers.suno import SunoTaskPending
 from app.providers.base import ProviderAdapter, ProviderRequest
 from app.services.tasks import TaskService
 from app.services.work_inputs import resolve_work_input
+from app.services.shared_wallet import get_intent, settle_intent, WalletUnavailable
 from app.providers.avatar import resolve_avatar_input, telegram_id
 from app.services.telegram_entitlements import has_owner_unlimited
 from app.providers.character import resolve_character, KINDS
@@ -32,14 +33,18 @@ def run_generation_task(
         task = service.claim_stale_running(task_id)
     if task is None:
         return
+    # Settlement recovery runs before selecting or invoking any AI provider.
+    if isinstance(task.result,dict) and "_wallet_failure" in task.result:
+        _settle_failure(db,task.id,task.result["_wallet_failure"],task.provider or "unknown")
+        return
+    if isinstance(task.result,dict) and "_media_pending" in task.result:
+        _persist_and_settle(db,task,task.result["_media_pending"],task.provider or "unknown")
+        return
     model_id = str(task.payload.get("model_id") or "")
     provider = providers.get(f"comet_{task.kind}") if model_id.startswith("comet:") else None
     provider = provider or providers.get(task.kind)
     if provider is None:
         _settle_failure(db, task.id, f"No provider for task kind: {task.kind}", "unavailable")
-        return
-    if isinstance(task.result,dict) and '_media_pending' in task.result:
-        _persist_and_settle(db,task,task.result['_media_pending'],task.provider or provider.capabilities().provider_name)
         return
     try:
         for path in ([task.payload.get('reference_path')] + list(task.payload.get('reference_paths') or []) + ([task.payload.get('image_path')] if task.kind=='medical_image' else [])):
@@ -121,7 +126,8 @@ def run_generation_task(
 
 
 def _persist_and_settle(db,task,output,provider_name):
-    if durable_enabled() and media_paths(output):
+    needs_media=durable_enabled() and bool(media_paths(output))
+    if needs_media or get_intent(db,task.id) is not None:
         with db.session() as session:
             stored=session.get(GenerationTask,task.id)
             if stored is None or stored.state is not TaskState.RUNNING:
@@ -134,7 +140,8 @@ def _persist_and_settle(db,task,output,provider_name):
             stored.payload=payload
             stored.updated_at=utcnow()
         try:
-            persist_output(output,task.user_id)
+            if needs_media:
+                persist_output(output,task.user_id)
         except (StorageUnavailable,ValueError,OSError) as exc:
             with db.session() as session:
                 stored=session.get(GenerationTask,task.id)
@@ -146,6 +153,19 @@ def _persist_and_settle(db,task,output,provider_name):
 
 
 def _settle_success(db: Database, task_id: str, output: object, provider_name: str) -> None:
+    if get_intent(db,task_id) is not None:
+        # Output must already be durably staged before crossing the wallet boundary.
+        with db.session() as session:
+            task=session.get(GenerationTask,task_id)
+            if task is None or task.state is not TaskState.RUNNING:
+                return
+            if not isinstance(task.result,dict) or "_media_pending" not in task.result:
+                raise RuntimeError("Shared wallet output must be staged before settlement")
+        try:
+            settle_intent(db,task_id,True)
+        except WalletUnavailable:
+            _wallet_wait(db,task_id)
+            return
     with db.session() as session:
         task = session.get(GenerationTask, task_id)
         if task is None or task.state is not TaskState.RUNNING:
@@ -160,12 +180,38 @@ def _settle_success(db: Database, task_id: str, output: object, provider_name: s
             reservation.state = ReservationState.CAPTURED
 
 
+def _wallet_wait(db,task_id):
+    with db.session() as session:
+        task=session.get(GenerationTask,task_id)
+        if task is not None and task.state is TaskState.RUNNING:
+            task.error="Ожидается сверка кошелька. Повторный запуск генерации заблокирован."
+            task.updated_at=utcnow()
+
+
 def _settle_failure(db: Database, task_id: str, error: str, provider_name: str) -> None:
+    if get_intent(db,task_id) is not None:
+        with db.session() as session:
+            task=session.get(GenerationTask,task_id)
+            if task is None or task.state is not TaskState.RUNNING:
+                return
+            task.result={"_wallet_failure":error[:500]}
+            task.provider=provider_name
+            payload=dict(task.payload or {})
+            previous=payload.get("provider_progress") or {}
+            payload["provider_progress"]={**previous,"provider_task_id":previous.get("provider_task_id") or task.id,"status":"settling_wallet"}
+            task.payload=payload
+            task.updated_at=utcnow()
+        try:
+            settle_intent(db,task_id,False)
+        except WalletUnavailable:
+            _wallet_wait(db,task_id)
+            return
     with db.session() as session:
         task = session.get(GenerationTask, task_id)
         if task is None or task.state is not TaskState.RUNNING:
             return
         task.state = TaskState.RETRYABLE
+        task.result = None
         task.error = error[:500]
         task.provider = provider_name
         reservation = session.scalar(select(CreditReservation).where(CreditReservation.task_id == task_id))
