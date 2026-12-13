@@ -113,3 +113,11 @@ if os.getenv("WEB_REALTIME_SPEECH_SMOKE","").strip() == "20261213-v1":
             print("WEB_REALTIME_SPEECH_SMOKE success:" + str(bool(data)), flush=True)
     except Exception as exc:
         print("WEB_REALTIME_SPEECH_SMOKE unavailable:" + type(exc).__name__, flush=True)
+
+
+if os.getenv("WEB_IMAGE_SMOKE","").strip()=="20261213-v1":
+    try:
+        from app.services.image_smoke import run
+        run(settings,app.state.providers)
+    except Exception as exc:
+        print("WEB_IMAGE_SMOKE unavailable:"+type(exc).__name__,flush=True)
