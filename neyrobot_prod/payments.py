@@ -285,6 +285,8 @@ def register_marketplace_topup(
             if (int(row[0]), int(row[1]), int(row[2]), int(row[3])) != (user_id, chat_id, credits, amount_rub):
                 raise ValueError("Marketplace payment ID reused with conflicting terms")
         else:
+            if con.execute("SELECT 1 FROM payment_events WHERE provider='yookassa' AND (payment_id=? OR provider_charge_id=?)",(payment_id,payment_id)).fetchone():
+                raise ValueError("Payment already assigned to a different route")
             con.execute(
                 """INSERT INTO marketplace_topup_outbox(
                        payment_id,provider,user_id,chat_id,credits,amount_rub,status,created_ts,updated_ts
