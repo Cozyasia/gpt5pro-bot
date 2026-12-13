@@ -113,7 +113,7 @@ export type MedicalOverview = {
 };
 
 export type ApiClient = {
-  getBalance: () => Promise<{ credits: number; unlimited?: boolean | null; telegram_entitlements?: boolean; owner?: boolean | null; telegram_user_id?: string; telegram_username?: string | null }>;
+  getBalance: () => Promise<{ credits: number; unlimited?: boolean | null; telegram_entitlements?: boolean; owner?: boolean | null; pilot?: boolean | null; telegram_user_id?: string; telegram_username?: string | null }>;
   getCreditLedger: () => Promise<CreditLedgerEntry[]>;
   getCreditReservations: () => Promise<CreditReservation[]>;
   getBillingPricing: () => Promise<BillingPricing>;
@@ -193,7 +193,7 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 };
 
 export const apiClient: ApiClient = {
-  getBalance: () => request<{ credits: number; unlimited?: boolean | null; telegram_entitlements?: boolean; owner?: boolean | null; telegram_user_id?: string; telegram_username?: string | null }>(`${API_BASE}/api/v1/billing/balance`),
+  getBalance: () => request<{ credits: number; unlimited?: boolean | null; telegram_entitlements?: boolean; owner?: boolean | null; pilot?: boolean | null; telegram_user_id?: string; telegram_username?: string | null }>(`${API_BASE}/api/v1/billing/balance`),
   getCreditLedger: () => request<CreditLedgerEntry[]>(`${API_BASE}/api/v1/billing/ledger`),
   getCreditReservations: () => request<CreditReservation[]>(`${API_BASE}/api/v1/billing/reservations`),
   getBillingPricing: () => request<BillingPricing>(`${API_BASE}/api/v1/billing/pricing`),
