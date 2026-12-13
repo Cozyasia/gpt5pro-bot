@@ -262,6 +262,8 @@ class CometOpenAIImageClient:
             raise RuntimeError(f"Comet image request failed ({exc.response.status_code}): {detail}") from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise RuntimeError(f"Comet image request failed: {exc}") from exc
+        from app.services.image_usage import record
+        record("comet",model,"create",payload)
         result = _image_result(payload, output_format=output_format)
         result["model"] = model
         result["output_format"] = output_format
@@ -315,6 +317,8 @@ class CometOpenAIImageClient:
             raise RuntimeError(f"Comet image edit failed ({exc.response.status_code}): {detail}") from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise RuntimeError(f"Comet image edit failed: {exc}") from exc
+        from app.services.image_usage import record
+        record("comet",model,"edit",payload)
         result = _image_result(payload, output_format=output_format)
         result["model"] = model
         result["output_format"] = output_format
