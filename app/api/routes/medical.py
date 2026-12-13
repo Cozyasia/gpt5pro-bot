@@ -204,7 +204,13 @@ def _run_generation(
         except EntitlementUnavailable as exc:
             service.discard_unreserved_draft(task.id)
             raise HTTPException(503,str(exc)) from exc
-        CreditService(db).reserve(user_id, task.id, 0 if unlimited else estimate.credits, allow_zero=unlimited)
+        from app.services.unified_tariffs import effective_price, TariffUnavailable
+        try:
+            price = effective_price(provider, kind, payload, estimate.credits, unlimited=unlimited)
+        except TariffUnavailable as exc:
+            service.discard_unreserved_draft(task.id)
+            raise HTTPException(503,"Тариф этой операции пока не подтверждён") from exc
+        CreditService(db).reserve(user_id, task.id, price, allow_zero=unlimited)
         service.transition(task.id, TaskState.READY_FOR_CONFIRMATION)
         service.transition(task.id, TaskState.QUEUED)
     except InsufficientCredits as exc:
