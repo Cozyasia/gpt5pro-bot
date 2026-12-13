@@ -48,12 +48,64 @@ class OpenAIVisionClient:
         return response.choices[0].message.content or ""
 
 
+# Fixed image parameters make the operation auditable and eliminate auto-quality
+# ambiguity. The replacement model is opt-in via the existing configuration.
+IMAGE_SIZE = "1024x1024"
+IMAGE_QUALITY = "medium"
+IMAGE_COMPLEXITY = "low"
+IMAGE_REPLACEMENT_MODEL = "gpt-image-2.6-flare"
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+
+
+def normalize_generated_image(image):
+    import base64
+    import io
+    from urllib.parse import urlsplit
+    from PIL import Image
+
+    encoded = getattr(image, "b64_json", None)
+    if isinstance(encoded, str) and encoded:
+        if len(encoded) > ((MAX_IMAGE_BYTES + 2) // 3) * 4:
+            raise ValueError("Image exceeds delivery limit")
+        try:
+            raw = base64.b64decode(encoded, validate=True)
+            with Image.open(io.BytesIO(raw)) as im:
+                fmt = im.format
+                if fmt not in {"PNG", "JPEG", "WEBP"} or not 1 <= im.width * im.height <= 4096 * 4096:
+                    raise ValueError("Invalid generated image")
+                im.verify()
+        except (ValueError, OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("Invalid generated image") from exc
+        return "data:image/" + {"PNG":"png","JPEG":"jpeg","WEBP":"webp"}[fmt] + ";base64," + encoded
+    url = getattr(image, "url", None)
+    if isinstance(url, str):
+        parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+            return url
+    raise ValueError("Image provider returned no deliverable image")
+
+
 class OpenAIImageClient:
     def __init__(self, client, model: str):
         self.client = client
         self.model = model
 
+    def request_image(self, prompt):
+        if not isinstance(prompt, str) or not 1 <= len(prompt.strip()) <= 4000:
+            raise ValueError("Describe the image in up to 4000 characters")
+        options = {}
+        if self.model.startswith("gpt-image-"):
+            options["extra_body"] = {"quality":IMAGE_QUALITY,"output_format":"png"}
+            if self.model.startswith("gpt-image-2.6-"):
+                options["extra_body"]["complexity"] = IMAGE_COMPLEXITY
+        # The installed SDK predates current image models. extra_body passes
+        # newer documented fields without silently dropping them.
+        api = self.client.with_options(max_retries=0) if hasattr(self.client,"with_options") else self.client
+        return api.images.generate(model=self.model, prompt=prompt.strip(), size=IMAGE_SIZE, n=1, **options)
+
     def generate(self, prompt: str) -> dict:
-        response = self.client.images.generate(model=self.model, prompt=prompt, size="1024x1024", n=1)
+        response = self.request_image(prompt)
+        if not response.data or len(response.data) != 1:
+            raise ValueError("Image provider returned no single image")
         image = response.data[0]
-        return {"url": getattr(image, "url", None), "revised_prompt": getattr(image, "revised_prompt", None)}
+        return {"url":normalize_generated_image(image), "revised_prompt":getattr(image,"revised_prompt",None)}
