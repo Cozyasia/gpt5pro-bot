@@ -164,3 +164,15 @@ class WebMarketplaceE2E(unittest.TestCase):
         r=self.confirm(q,payload=p,headers=self.other)
         self.assertEqual(r.status_code,402,r.text)
         self.assertEqual(len(self.image.calls),0)
+
+
+    def test_real_probe_contract_with_mocked_provider(self):
+        from app.services.marketplace_full_probe import full_package
+        settings=SimpleNamespace(comet_api_key="test-key",comet_base_url="https://api.cometapi.com")
+        with patch("app.services.marketplace_full_probe.CometOpenAIImageClient",return_value=self.image):
+            result=full_package(settings,self.provider)
+        self.assertTrue(result["success"])
+        self.assertEqual(result["images"],5)
+        self.assertEqual(result["sizes"],[[1200,1600]]*5)
+        self.assertFalse(result["wallet_writes"])
+        self.assertEqual(len(self.image.calls),4)
