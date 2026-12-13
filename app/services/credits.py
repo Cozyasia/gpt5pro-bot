@@ -1,4 +1,4 @@
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.db import Database
 from app.models import CreditAccount, CreditLedgerEntry, CreditReservation, ReservationState
@@ -61,6 +61,8 @@ class CreditService:
         if credits < 0 or (credits == 0 and not allow_zero):
             raise ValueError("Reserved credits must be positive unless a verified unlimited tariff applies")
         with self.db.session() as session:
+            if self.db.engine.dialect.name == "sqlite":
+                session.execute(text("BEGIN IMMEDIATE"))
             self._ensure_account(session, user_id)
             session.execute(
                 select(CreditAccount).where(CreditAccount.user_id == user_id).with_for_update()

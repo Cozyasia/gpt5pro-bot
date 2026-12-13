@@ -149,9 +149,15 @@ def get_pricing(request: Request):
         {**item, "start_parameter": f"pay_marketplace_{item['credits']}"}
         for item in MARKETPLACE_TOPUP_PACKAGES
     ]
+    from app.services.model_catalog import get_model_definition
+    prices = {}
+    for key, model_id in (("text","gpt-chat"),("image","openai-images")):
+        item = get_model_definition(model_id).public(request.app.state.providers)
+        if item["web_enabled"] and type(item["credits"]) is int:
+            prices[key] = item["credits"]
     return {
         "currency": "credits",
-        "items": {"text": 1, "image": 10},
+        "items": prices,
         "note": "Final cost is confirmed before generation.",
         "marketplace_topups_enabled": topups_enabled,
         "bot_username": bot_username,

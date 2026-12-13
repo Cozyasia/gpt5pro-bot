@@ -56,17 +56,20 @@ class ModelDefinition:
         # the historical Telegram catalog name.
         model = self.provider_model
         credits = self.credits
-        if self.provider_kind in {"image","selfie"} and provider:
+        if self.provider_kind in {"image","selfie","audio"} and provider:
             actual = getattr(getattr(provider,"client",None),"model",None)
             if isinstance(actual,str) and actual:
                 model = actual
             try:
                 from app.services.unified_tariffs import effective_price
                 from app.providers.base import ProviderRequest
-                estimate = provider.estimate_cost(ProviderRequest(self.kind,{"prompt":"catalog estimate"}))
-                credits = effective_price(provider,self.kind,{},estimate.credits)
+                payload = {"prompt":"catalog estimate","preset":"custom"} if self.kind=="audio" else {"prompt":"catalog estimate"}
+                estimate = provider.estimate_cost(ProviderRequest(self.kind,payload))
+                credits = effective_price(provider,self.kind,payload,estimate.credits)
             except (ValueError,TypeError,AttributeError,RuntimeError,ArithmeticError):
                 credits = None
+        if not web_available or self.kind == "video":
+            credits = None
         return {
             "id": self.id,
             "name": self.name,
@@ -86,7 +89,7 @@ class ModelDefinition:
             "provider_model": model,
             "warning": self.warning,
             "source": self.source,
-            "room_status": self.room_status,
+            "room_status": self.room_status if web_available else status,
         }
 
 
