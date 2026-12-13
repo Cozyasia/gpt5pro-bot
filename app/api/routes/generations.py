@@ -130,24 +130,35 @@ def validate_assets(db: Database, user: User, payload: dict) -> None:
                 raise HTTPException(503,"Исходный файл недоступен")
 
 
-def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
-    """Resolve the uploaded reference on the server; never trust a client filesystem path."""
-    asset_id = str(payload.get("reference_asset_id") or "").strip()
-    if not asset_id:
-        asset_ids = payload.get("asset_ids") or []
-        asset_id = str(asset_ids[0]).strip() if asset_ids else ""
+def prepare_selfie_payload(db: Database,user:User,payload:dict,task_id:str)->dict:
+    from app.providers.selfie import verified_image,_PRESET_PROMPTS
+    from app.services.durable_media import root
+    if set(payload)-{"model_id","project_id","asset_ids","reference_asset_id","prompt","preset"}:
+        raise HTTPException(422,"Недопустимые параметры селфи")
+    ids=payload.get("asset_ids",[])
+    if not isinstance(ids,list) or len(ids)!=1 or not isinstance(ids[0],str) or not 1<=len(ids[0])<=64 or payload.get("reference_asset_id",ids[0])!=ids[0]:
+        raise HTTPException(422,"Загрузите одно исходное фото")
+    if not isinstance(payload.get("prompt"),str) or not 1<=len(payload["prompt"].strip())<=2000 or payload.get("preset","celebrity") not in tuple(_PRESET_PROMPTS):
+        raise HTTPException(422,"Укажите корректный сценарий селфи")
     with db.session() as session:
-        asset = session.get(Asset, asset_id)
-        if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
-            raise HTTPException(status_code=409, detail="Uploaded selfie reference is required")
-        resolved = dict(payload)
-        resolved["reference_asset_id"] = asset.id
-        resolved["reference_path"] = asset.storage_path
-        resolved["mime_type"] = asset.mime_type
-        resolved["output_path"] = str(
-            Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(user.id) / f"{task_id}.png"
-        )
-        return resolved
+        asset=session.get(Asset,ids[0])
+        if asset is None or asset.user_id!=user.id or not asset.uploaded_at or not asset.storage_path:
+            raise HTTPException(409,"Исходное фото недоступно")
+        if payload.get("project_id") and payload["project_id"]!=asset.project_id:
+            raise HTTPException(422,"Фото не принадлежит проекту")
+        path=Path(asset.storage_path).resolve()
+        if not path.is_relative_to(root()/"assets"/str(user.id)) or not 0<asset.size_bytes<=12*1024*1024 or not ensure_local(path,user.id):
+            raise HTTPException(422,"Исходное фото недоступно или слишком велико")
+        try:
+            if path.stat().st_size!=asset.size_bytes:
+                raise ValueError("size")
+            _,mime=verified_image(path.read_bytes())
+            if mime!=asset.mime_type:
+                raise ValueError("mime")
+        except (ValueError,OSError) as exc:
+            raise HTTPException(422,"Некорректное исходное фото") from exc
+        return {**payload,"reference_asset_id":asset.id,"reference_path":str(path),"mime_type":mime,
+                "output_path":str(root()/"generated"/str(user.id)/(task_id+".png"))}
 
 
 def validate_image_request(payload: dict) -> None:
@@ -394,6 +405,8 @@ def estimate_generation(
     user: User = Depends(get_current_user),
     db: Database = Depends(get_database),
 ):
+    if payload.kind == "selfie":
+        prepare_selfie_payload(db,user,payload.payload,"validation-only")
     if payload.kind == "image":
         validate_image_request(payload.payload)
         prepare_image_payload(db,user,payload.payload)
@@ -485,6 +498,8 @@ def confirm_generation(
     provider = get_provider(http_request, payload.kind, payload.payload)
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
+    if payload.kind == "selfie":
+        prepare_selfie_payload(db,user,payload.payload,"validation-only")
     if payload.kind == "image":
         validate_image_request(payload.payload)
         prepare_image_payload(db,user,payload.payload)
@@ -837,7 +852,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"image","talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
+    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"image","selfie","talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
         raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):

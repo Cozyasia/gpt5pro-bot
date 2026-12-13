@@ -193,3 +193,20 @@ if os.getenv("WEB_PHOTO_STUDIO_PROBE","")=="20261214-v1":
         except Exception as exc:
             print("WEB_PHOTO_ACCEPTANCE_SUMMARY unavailable:"+type(exc).__name__,flush=True)
     Thread(target=_photo_probe,name="photo-studio-probe",daemon=True).start()
+
+
+if os.getenv("WEB_SELFIE_ACCEPTANCE_PROBE","")=="20261214-v1":
+    from pathlib import Path
+    from threading import Thread
+    def _selfie_probe():
+        import subprocess,sys
+        try:
+            mount=Path("/data")
+            if not mount.is_mount(): raise RuntimeError("Persistent disk required")
+            try: fd=os.open(mount/".selfie-acceptance-20261214-v1",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+            except FileExistsError: return
+            os.close(fd)
+            subprocess.run([sys.executable,"-u","-m","app.services.selfie_acceptance_probe"],timeout=240,check=True)
+        except Exception as exc:
+            print("WEB_SELFIE_ACCEPTANCE unavailable:"+type(exc).__name__,flush=True)
+    Thread(target=_selfie_probe,name="selfie-acceptance",daemon=True).start()

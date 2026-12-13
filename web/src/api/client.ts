@@ -128,6 +128,7 @@ export type ApiClient = {
   getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
   getTask: (taskId: string) => Promise<Task>;
   downloadSelfieImage: (taskId: string) => Promise<string>;
+  createSelfieDownload: (taskId:string) => Promise<{url:string;file_name:string;expires_in:number}>;
   downloadPhoto: (taskId:string) => Promise<string>;
   createPhotoDownload: (taskId:string) => Promise<{url:string;file_name:string;expires_in:number}>;
   downloadVideo: (taskId: string) => Promise<string>;
@@ -226,6 +227,7 @@ export const apiClient: ApiClient = {
     if(!response.ok) throw new Error('Не удалось загрузить изображение: '+response.status);
     return URL.createObjectURL(await response.blob());
   },
+  createSelfieDownload: taskId => request(`${API_BASE}/api/v1/selfie/tasks/${taskId}/download-link`,{method:'POST'}),
   downloadSelfieImage: async (taskId) => {
     const token = window.localStorage.getItem(TOKEN_KEY);
     const headers = new Headers();
