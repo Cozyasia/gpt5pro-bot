@@ -43,7 +43,7 @@ class GenerationConfirm(GenerationRequest):
     estimate_token: str = Field(min_length=1)
 
 
-def confirmed_price(db, user, request, provider_estimate):
+def confirmed_price(db, user, request, provider_estimate, *, provider=None, kind=None, payload=None, media_size=None):
     try:
         unlimited = has_unlimited(db, user.id, request.app.state.config.bot_token)
         if provider_estimate.provider_name in {'neyronix-kling-owner-pilot','neyronix-character-owner-pilot','neyronix-music-clip-owner-pilot'}:
@@ -59,7 +59,13 @@ def confirmed_price(db, user, request, provider_estimate):
         raise HTTPException(503, str(exc)) from exc
     if not unlimited and provider_estimate.credits <= 0:
         raise HTTPException(503, "Тариф не настроен")
-    return (0 if unlimited else provider_estimate.credits), unlimited
+    from app.services.unified_tariffs import effective_price, TariffUnavailable
+    try:
+        price = effective_price(provider, kind, payload or {}, provider_estimate.credits,
+                                unlimited=unlimited, media_size=media_size)
+    except TariffUnavailable as exc:
+        raise HTTPException(503, "Тариф этой операции пока не подтверждён") from exc
+    return price, unlimited
 
 
 def get_provider(http_request: Request, kind: str, payload: dict | None = None):
@@ -375,7 +381,12 @@ def estimate_generation(
         estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
     except EntitlementUnavailable as exc:
         raise HTTPException(503,str(exc)) from exc
-    credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    media_size = None
+    if payload.kind == "video_continue":
+        from app.providers.video_continue import canvas_size
+        media_size = "x".join(map(str, canvas_size(source_meta(source["path"]))))
+    credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
+                                        kind=payload.kind, payload=payload.payload, media_size=media_size)
     if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
         if payload.payload.get("work_workflow") in {"presentation","catalog"}:
             raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
@@ -447,7 +458,12 @@ def confirm_generation(
         estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
     except EntitlementUnavailable as exc:
         raise HTTPException(503,str(exc)) from exc
-    credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    media_size = None
+    if payload.kind == "video_continue":
+        from app.providers.video_continue import canvas_size
+        media_size = "x".join(map(str, canvas_size(source_meta(source["path"]))))
+    credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
+                                        kind=payload.kind, payload=payload.payload, media_size=media_size)
     if getattr(payload,"kind",None)=="text" and needs_search(payload.payload):
         if payload.payload.get("work_workflow") in {"presentation","catalog"}:
             raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
@@ -696,7 +712,8 @@ def retry_task(
     if not provider_is_available(provider):
         raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
     estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
-    credits, unlimited = confirmed_price(db, user, http_request, estimate)
+    credits, unlimited = confirmed_price(db, user, http_request, estimate, provider=provider,
+                                        kind=task.kind, payload=task.payload)
     if task.kind=="text" and needs_search(task.payload):
         if task.payload.get("work_workflow") in {"presentation","catalog"}:
             raise HTTPException(422,"Сначала получите интернет-сводку, затем используйте её как данные презентации.")
