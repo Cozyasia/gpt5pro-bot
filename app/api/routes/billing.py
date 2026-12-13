@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.dependencies import get_current_user, get_database
 from app.db import Database
-from app.models import CreditReservation, User, AccountIdentity
+from app.models import CreditReservation, User, AccountIdentity, SharedWalletIntent
 from app.services.billing_bridge import (
     BillingAccountNotFound,
     BillingPaymentConflict,
@@ -47,7 +47,22 @@ def get_balance(request: Request, user: User = Depends(get_current_user), db: Da
         unlimited=None
         owner=None
         pilot=None
-    return {"credits":CreditService(db).balance(user.id),"unlimited":unlimited,"owner":owner,"pilot":pilot,"telegram_entitlements":bridge_enabled(),**linked}
+    from app.services.shared_wallet import paid_enabled, _assert_clean_local, WalletUnavailable
+    balance=CreditService(db).balance(user.id)
+    wallet_mode="local"
+    if paid_enabled():
+        try:
+            from app.services.wallet_audit import compare
+            with db.session() as session:
+                _assert_clean_local(session,user.id)
+            snapshot=compare(db,user.id,request.app.state.config.bot_token)
+            if snapshot["web_available"]!=0:
+                raise WalletUnavailable("Local balance changed")
+            balance=snapshot["telegram_available"]
+            wallet_mode="shared"
+        except Exception as exc:
+            raise HTTPException(503,"Единый баланс ожидает сверки") from exc
+    return {"credits":balance,"unlimited":unlimited,"owner":owner,"pilot":pilot,"telegram_entitlements":bridge_enabled(),"wallet_mode":wallet_mode,**linked}
 
 
 from functools import lru_cache
@@ -126,13 +141,18 @@ def entitlement_status(request: Request):
 
 @router.get("/ledger")
 def get_ledger(user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    from sqlalchemy import select
+    with db.session() as session:
+        charged={i.task_id:i.credits for i in session.scalars(select(SharedWalletIntent).where(
+            SharedWalletIntent.user_id==user.id, SharedWalletIntent.state=="charged"))}
     return [
         {
             "id": entry.id,
-            "kind": entry.kind,
-            "amount": entry.amount,
+            "kind": "generation" if entry.kind=="generation_shared" else entry.kind,
+            "amount": -charged[entry.task_id] if entry.kind=="generation_shared" and entry.task_id in charged else entry.amount,
             "task_id": entry.task_id,
             "created_at": entry.created_at,
+            "wallet": "shared" if entry.kind=="generation_shared" else "local",
         }
         for entry in CreditService(db).ledger(user.id)
     ]
@@ -206,7 +226,9 @@ async def receive_marketplace_topup(request: Request, db: Database = Depends(get
 def get_reservations(user: User = Depends(get_current_user), db: Database = Depends(get_database)):
     with db.session() as session:
         reservations = list(session.query(CreditReservation).filter(CreditReservation.user_id == user.id).order_by(CreditReservation.created_at.desc()).limit(50))
-    return [{"id": item.id, "task_id": item.task_id, "credits": item.credits, "state": item.state.value, "release_reason": item.release_reason} for item in reservations]
+        from sqlalchemy import select
+        shared={i.task_id:i.credits for i in session.scalars(select(SharedWalletIntent).where(SharedWalletIntent.user_id==user.id))}
+    return [{"id": item.id, "task_id": item.task_id, "credits": shared.get(item.task_id,item.credits), "state": item.state.value, "release_reason": item.release_reason} for item in reservations]
 
 
 @router.get("/wallet-audit-status")

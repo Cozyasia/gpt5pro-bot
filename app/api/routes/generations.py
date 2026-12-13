@@ -21,7 +21,7 @@ from app.providers.character import resolve_character, KINDS
 from app.providers.music_clip import resolve_clip
 from app.services.durable_media import ensure_local
 from app.services.credits import CreditService, InsufficientCredits
-from app.services.shared_wallet import reserve_owner_pilot, queue_owner_task, get_intent, WalletUnavailable
+from app.services.shared_wallet import reserve_owner_pilot, queue_owner_task, get_intent, WalletUnavailable, paid_enabled
 from app.services.tasks import as_utc
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited, has_owner_unlimited
@@ -61,6 +61,10 @@ def confirmed_price(db, user, request, provider_estimate, *, provider=None, kind
         raise HTTPException(503, "Тариф не настроен")
     from app.services.unified_tariffs import effective_price, TariffUnavailable
     try:
+        if paid_enabled() and not unlimited:
+            from app.services.unified_tariffs import mode, strict_scope
+            if mode() != 'strict' or not strict_scope(kind,payload or {}):
+                raise TariffUnavailable('Paid shared tariff not verified')
         price = effective_price(provider, kind, payload or {}, provider_estimate.credits,
                                 unlimited=unlimited, media_size=media_size)
     except TariffUnavailable as exc:
@@ -599,6 +603,8 @@ def confirm_generation(
             if http_request.app.state.run_tasks and task.state is TaskState.QUEUED:
                 background_tasks.add_task(run_generation_task,task.id,db,http_request.app.state.providers)
             return {"id":task.id,"state":task.state.value,"kind":task.kind}
+    except InsufficientCredits as exc:
+        raise HTTPException(402,str(exc)) from exc
     except (WalletUnavailable, EntitlementUnavailable) as exc:
         raise HTTPException(503,str(exc)) from exc
     credit_service = CreditService(db)
@@ -747,7 +753,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if get_intent(db,task.id) is not None or task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
+    if paid_enabled() or get_intent(db,task.id) is not None or task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
         raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):

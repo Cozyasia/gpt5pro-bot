@@ -210,6 +210,10 @@ def _run_generation(
         except TariffUnavailable as exc:
             service.discard_unreserved_draft(task.id)
             raise HTTPException(503,"Тариф этой операции пока не подтверждён") from exc
+        from app.services.shared_wallet import paid_enabled
+        if paid_enabled() and not unlimited:
+            service.discard_unreserved_draft(task.id)
+            raise HTTPException(503,"Платный медицинский сценарий ожидает отдельного подтверждения тарифа.")
         CreditService(db).reserve(user_id, task.id, price, allow_zero=unlimited)
         service.transition(task.id, TaskState.READY_FOR_CONFIRMATION)
         service.transition(task.id, TaskState.QUEUED)

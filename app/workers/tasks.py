@@ -162,7 +162,8 @@ def _persist_and_settle(db,task,output,provider_name):
 
 
 def _settle_success(db: Database, task_id: str, output: object, provider_name: str) -> None:
-    if get_intent(db,task_id) is not None:
+    intent = get_intent(db,task_id)
+    if intent is not None:
         # Output must already be durably staged before crossing the wallet boundary.
         with db.session() as session:
             task=session.get(GenerationTask,task_id)
@@ -185,7 +186,7 @@ def _settle_success(db: Database, task_id: str, output: object, provider_name: s
         task.error = None
         reservation = session.scalar(select(CreditReservation).where(CreditReservation.task_id == task_id))
         if reservation is not None and reservation.state is ReservationState.RESERVED:
-            session.add(CreditLedgerEntry(user_id=reservation.user_id, task_id=task_id, kind="generation_unlimited" if reservation.credits == 0 else "generation", amount=-reservation.credits, reference_key=f"capture:{reservation.id}"))
+            session.add(CreditLedgerEntry(user_id=reservation.user_id, task_id=task_id, kind="generation_shared" if intent is not None and intent.credits>0 else "generation_unlimited" if reservation.credits == 0 else "generation", amount=-reservation.credits, reference_key=f"capture:{reservation.id}"))
             reservation.state = ReservationState.CAPTURED
 
 
