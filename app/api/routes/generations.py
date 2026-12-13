@@ -20,6 +20,8 @@ from app.providers.character import resolve_character, KINDS
 from app.providers.music_clip import resolve_clip
 from app.services.durable_media import ensure_local
 from app.services.credits import CreditService, InsufficientCredits
+from app.services.shared_wallet import reserve_owner_pilot, queue_owner_task, get_intent, WalletUnavailable
+from app.services.tasks import as_utc
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited, has_owner_unlimited
 from app.services.model_catalog import default_model_for_kind, get_model_definition
@@ -263,7 +265,7 @@ def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str,
 
 
 def public_task_result(task: GenerationTask) -> object:
-    if task.state is not TaskState.COMPLETED and isinstance(task.result,dict) and "_media_pending" in task.result:
+    if task.state is not TaskState.COMPLETED and isinstance(task.result,dict) and any(k in task.result for k in ("_media_pending","_wallet_failure")):
         return None
     if task.kind == "work_speech" and task.state is TaskState.COMPLETED:
         result = task.result if isinstance(task.result, dict) else {}
@@ -511,6 +513,14 @@ def confirm_generation(
             if stored is not None:
                 stored.payload = task_payload
         task.payload = task_payload
+    try:
+        if reserve_owner_pilot(db,user.id,http_request.app.state.config.bot_token,task.id,credits,unlimited):
+            task=queue_owner_task(db,task.id,user.id)
+            if http_request.app.state.run_tasks and task.state is TaskState.QUEUED:
+                background_tasks.add_task(run_generation_task,task.id,db,http_request.app.state.providers)
+            return {"id":task.id,"state":task.state.value,"kind":task.kind}
+    except (WalletUnavailable, EntitlementUnavailable) as exc:
+        raise HTTPException(503,str(exc)) from exc
     credit_service = CreditService(db)
     existing_reservation = credit_service.reservation_for_task(task.id)
     already_reserved = existing_reservation is not None and existing_reservation.state.value == "reserved"
@@ -588,12 +598,12 @@ def get_task(
     )
     is_stale = (
         task.updated_at is not None
-        and task.updated_at
+        and as_utc(task.updated_at)
         <= utcnow() - timedelta(seconds=provider_task_recovery_stale_seconds(task))
     )
     if (
         http_request.app.state.run_tasks
-        and (task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video", "character_anchor", "music_clip"} or (isinstance(task.result,dict) and "_media_pending" in task.result))
+        and (task.kind in {"marketplace", "audio", "video_continue", "video", "video_translate_lipsync", "video_lipsync", "talking_avatar", "character_video", "character_anchor", "music_clip"} or (isinstance(task.result,dict) and any(k in task.result for k in ("_media_pending","_wallet_failure"))))
         and task.state is TaskState.RUNNING
         and has_provider_task
         and is_stale
@@ -605,6 +615,8 @@ def get_task(
             http_request.app.state.providers,
             True,
         )
+    if http_request.app.state.run_tasks and task.state is TaskState.QUEUED and get_intent(db,task.id) is not None:
+        background_tasks.add_task(run_generation_task,task.id,db,http_request.app.state.providers)
     return {
         **public_task_history(task),
         "provider": task.provider,
@@ -655,7 +667,7 @@ def retry_task(
         raise HTTPException(status_code=404, detail="Task not found") from exc
     if task.state is not TaskState.RETRYABLE:
         raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
-    if task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
+    if get_intent(db,task.id) is not None or task.kind in {"talking_avatar","video_translate_lipsync","video_lipsync","music_clip"} | KINDS:
         raise HTTPException(409,"Создайте новую задачу с отдельным подтверждением")
     provider = get_provider(http_request, task.kind, task.payload)
     if not provider_is_available(provider):
