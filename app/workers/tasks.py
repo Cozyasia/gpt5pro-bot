@@ -8,6 +8,7 @@ from app.models import CreditLedgerEntry, CreditReservation, GenerationTask, Res
 from app.providers.comet import CometVideoTaskPending, CometVideoSubmissionUnknown
 from app.providers.suno import SunoTaskPending
 from app.providers.base import ProviderAdapter, ProviderRequest
+from app.services.model_catalog import get_model_definition
 from app.services.tasks import TaskService
 from app.services.work_inputs import resolve_work_input
 from app.services.shared_wallet import get_intent, settle_intent, WalletUnavailable
@@ -42,7 +43,10 @@ def run_generation_task(
         _persist_and_settle(db,task,task.result["_media_pending"],task.provider or "unknown")
         return
     model_id = str(task.payload.get("model_id") or "")
-    provider = providers.get(f"comet_{task.kind}") if model_id.startswith("comet:") else None
+    definition = get_model_definition(model_id)
+    provider = providers.get(definition.provider_kind) if definition is not None else None
+    if provider is None:
+        provider = providers.get(f"comet_{task.kind}") if model_id.startswith("comet:") else None
     provider = provider or providers.get(task.kind)
     if provider is None:
         _settle_failure(db, task.id, f"No provider for task kind: {task.kind}", "unavailable")

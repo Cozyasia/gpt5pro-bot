@@ -21,6 +21,16 @@ services:
         sync: false
       - key: OPENAI_IMAGE_KEY
         sync: false
+      - key: COMET_API_KEY
+        sync: false
+      - key: WEB_SINGING_VIDEO_ENABLED
+        value: "true"
+      - key: WEB_SINGING_VIDEO_CREDITS_PER_STAGE
+        value: "45"
+      - key: WEB_PUBLIC_API_URL
+        value: https://neyronix-web-api.onrender.com
+      - key: KLING_LIPSYNC_ENABLED
+        value: "1"
 
   - type: web
     name: neyronix-web
