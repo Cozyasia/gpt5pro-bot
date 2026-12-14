@@ -2893,6 +2893,40 @@ def _normalize_vocal_source_audio_sync(raw: bytes, filename: str) -> bytes:
         raise RuntimeError("normalized audio size is invalid")
     return normalized
 
+
+async def _store_custom_vocal_source(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    raw: bytes,
+    filename: str,
+) -> bool:
+    """Store a user supplied song and advance the vocal-clip wizard."""
+    try:
+        source_audio = await asyncio.to_thread(_normalize_vocal_source_audio_sync, raw, filename)
+        token = uuid.uuid4().hex[:12]
+        await asyncio.to_thread(_save_vocal_artifact, update.effective_user.id, token, "audio", source_audio)
+    except Exception:
+        log.exception("custom vocal source could not be saved")
+        await update.effective_message.reply_text("Не удалось подготовить аудиодорожку. Загрузите MP3, WAV или M4A до 50 МБ.")
+        return False
+    context.user_data["vocal_source_token"] = token
+    context.user_data["vocal_custom_source_token"] = token
+    context.user_data["vocal_audio_is_custom"] = True
+    context.user_data["vocal_source_selected_for_next"] = True
+    context.user_data.pop("awaiting_vocal_clip_audio", None)
+    if _get_cached_photo(update.effective_user.id):
+        _set_vocal_clip_video_brief_after_custom_audio(context)
+        await update.effective_message.reply_text(
+            "✅ Исходная аудиодорожка сохранена без изменений. Теперь опишите видеоряд: сцены, настроение, движения, локации. "
+            "Затем выберем и прослушаем точный фрагмент; новую песню создавать не буду."
+        )
+    else:
+        context.user_data["awaiting_vocal_clip_photo"] = True
+        await update.effective_message.reply_text(
+            "✅ Исходная аудиодорожка сохранена без изменений. Теперь пришлите фронтальный портрет одного исполнителя."
+        )
+    return True
+
 # ───────── Хендлер голосовых/аудио ─────────
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.effective_message
@@ -2935,30 +2969,9 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if context.user_data.get("awaiting_vocal_clip_audio"):
         if voice or not audio:
-            await msg.reply_text("Пришлите песню как файл *Audio* (MP3, WAV, M4A/AAC), а не голосовое сообщение.", parse_mode="Markdown")
+            await msg.reply_text("Пришлите песню как аудиофайл через *Audio* или *Файл* (MP3, WAV, M4A/AAC), не как голосовое сообщение.", parse_mode="Markdown")
             return
-        try:
-            source_audio = await asyncio.to_thread(_normalize_vocal_source_audio_sync, raw, filename)
-            token = uuid.uuid4().hex[:12]
-            await asyncio.to_thread(_save_vocal_artifact, update.effective_user.id, token, "audio", source_audio)
-        except Exception:
-            log.exception("custom vocal source could not be saved")
-            await msg.reply_text("Не удалось подготовить аудиодорожку. Загрузите MP3, WAV или M4A до 50 МБ.")
-            return
-        context.user_data["vocal_source_token"] = token
-        context.user_data["vocal_audio_is_custom"] = True
-        context.user_data.pop("awaiting_vocal_clip_audio", None)
-        if _get_cached_photo(update.effective_user.id):
-            _set_vocal_clip_video_brief_after_custom_audio(context)
-            await msg.reply_text(
-                "✅ Исходная аудиодорожка сохранена. Теперь опишите видеоряд: сцены, настроение, движения, локации. "
-                "Формат будет 9:16; выберите длительность на следующем шаге."
-            )
-        else:
-            context.user_data["awaiting_vocal_clip_photo"] = True
-            await msg.reply_text(
-                "✅ Исходная аудиодорожка сохранена. Теперь пришлите фронтальный портрет одного исполнителя."
-            )
+        await _store_custom_vocal_source(update, context, raw, filename)
         return
 
     # Если пользователь на шаге выбора голоса прислал voice/audio, используем реальный голос без TTS.
@@ -4183,10 +4196,11 @@ def _music_video_approval_kb(token: str, *, duration_locked: bool = False) -> In
     if not duration_locked:
         rows.append([
             InlineKeyboardButton("⏱ 10 сек", callback_data=f"mv:dur10:{token}"),
+            InlineKeyboardButton("15 сек", callback_data=f"mv:dur15:{token}"),
             InlineKeyboardButton("30 сек", callback_data=f"mv:dur30:{token}"),
             InlineKeyboardButton("60 сек", callback_data=f"mv:dur60:{token}"),
-            InlineKeyboardButton("90 сек", callback_data=f"mv:dur90:{token}"),
         ])
+        rows.append([InlineKeyboardButton("90 сек", callback_data=f"mv:dur90:{token}")])
     rows.extend([
         [InlineKeyboardButton("✨ Сделать промпт автоматически", callback_data=f"mv:auto:{token}")],
         [InlineKeyboardButton("🎙 По голосовому описанию", callback_data=f"mv:voice:{token}")],
@@ -4566,7 +4580,7 @@ async def _stage_music_video_draft(
     # A newly written Suno brief must not inherit an old approved song.  An uploaded
     # source track is different: it is the user's explicit audio selection and must
     # survive staging through approval so Suno is not called again.
-    if not context.user_data.get("vocal_audio_is_custom"):
+    if not context.user_data.get("vocal_audio_is_custom") and not context.user_data.get("vocal_source_selected_for_next"):
         context.user_data.pop("vocal_source_token", None)
     context.user_data.pop("music_video_pending_audio_token", None)
     pack_fn = globals().get("_music_video_identity_pack")
@@ -4645,7 +4659,7 @@ async def _on_music_video_draft_callback(update: Update, context: ContextTypes.D
         await q.answer("Сценарий устарел")
         return
     action = parts[1]
-    if action in ("dur10", "dur30", "dur60", "dur90"):
+    if action in ("dur10", "dur15", "dur30", "dur60", "dur90"):
         seconds = int(action[3:])
         if seconds == int(draft.get("duration") or 0):
             # The user confirmed the already displayed plan.  Retire only the
@@ -4802,6 +4816,31 @@ async def _on_music_video_draft_callback(update: Update, context: ContextTypes.D
     context.user_data.pop("vocal_clip_flow", None)
     with contextlib.suppress(Exception):
         _mode_track_set(q.from_user.id, "")
+    if force_vocal_lipsync or _clip_wants_vocals(prompt):
+        source_token = context.user_data.get("vocal_source_token")
+        custom_token = context.user_data.get("vocal_custom_source_token")
+        if context.user_data.get("vocal_audio_is_custom") and custom_token and _load_vocal_artifact(q.from_user.id, custom_token, "audio"):
+            source_token = custom_token
+            context.user_data["vocal_source_token"] = custom_token
+            context.user_data["vocal_audio_is_custom"] = True
+            context.user_data["vocal_source_selected_for_next"] = True
+        if source_token and _load_vocal_artifact(q.from_user.id, source_token, "audio"):
+            context.user_data["music_video_pending_prompt"] = prompt
+            context.user_data["music_video_pending_scene_plan"] = scene_plan
+            context.user_data["music_video_pending_keyframe"] = img
+            context.user_data["music_video_pending_audio_token"] = source_token
+            await q.answer("Выберите фрагмент песни")
+            await q.message.reply_text("✅ Сценарий принят. Перед генерацией клипа выберем и прослушаем точный фрагмент трека.")
+            await _request_music_video_segment_start(
+                q.message,
+                context,
+                user_id=q.from_user.id,
+                source_token=source_token,
+                prompt=prompt,
+                keyframe=img,
+                scene_plan=scene_plan,
+            )
+            return
     await q.answer("Запускаю клип")
     await q.message.reply_text("✅ Сценарий утверждён. Передаю его в режим AI-видеоклипа.")
     try:
@@ -5367,12 +5406,13 @@ async def _handle_vocalclip_audio_choice(update: Update, context: ContextTypes.D
     context.user_data["vocal_clip_flow"] = True
     context.user_data["awaiting_vocal_clip_audio"] = True
     context.user_data.pop("vocal_source_token", None)
+    context.user_data.pop("vocal_custom_source_token", None)
     context.user_data.pop("vocal_audio_is_custom", None)
     await q.answer("Загрузите трек")
     with contextlib.suppress(Exception):
         await q.message.edit_reply_markup(reply_markup=None)
     await q.message.reply_text(
-        "🎵 Пришлите аудиодорожку как *Audio* (MP3, WAV, M4A/AAC, до 50 МБ). "
+        "🎵 Пришлите аудиодорожку через *Audio* или *Файл* (MP3, WAV, M4A/AAC, до 50 МБ). "
         "Я сохраню её как исходный трек: в финальном MP4 будет именно эта дорожка, без TTS-замены.",
         parse_mode="Markdown",
     )
@@ -10699,7 +10739,9 @@ def _mux_video_audio_sync(video_bytes: bytes, audio_bytes: bytes | None, target_
 
 
 
-def _trim_audio_for_vocal_clip_sync(audio_bytes: bytes, max_seconds: int = 65) -> bytes:
+def _trim_audio_for_vocal_clip_sync(
+    audio_bytes: bytes, max_seconds: int = 65, start_seconds: float = 0.0,
+) -> bytes:
     """Telegram/Suno often returns a full 2-4 minute song, while Kling Avatar is much more reliable
     on short audio. Trim/re-encode to a safe MP3 fragment for lip-sync.
     """
@@ -10716,6 +10758,7 @@ def _trim_audio_for_vocal_clip_sync(audio_bytes: bytes, max_seconds: int = 65) -
             cmd = [
                 ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
                 "-i", src,
+                "-ss", str(max(0.0, float(start_seconds or 0))),
                 "-t", str(max_seconds),
                 "-vn", "-ac", "2", "-ar", "44100",
                 "-c:a", "libmp3lame", "-b:a", "128k",
@@ -10728,10 +10771,14 @@ def _trim_audio_for_vocal_clip_sync(audio_bytes: bytes, max_seconds: int = 65) -
             log.warning("vocal clip audio trim failed: rc=%s err=%s", res.returncode, res.stderr.decode("utf-8", "ignore")[-500:])
     except Exception as e:
         log.warning("vocal clip audio trim exception: %s", e)
-    return audio_bytes
+    # Never silently fall back to the full file when the caller requested a
+    # non-zero excerpt; that would put the wrong time range into the MP4.
+    return b"" if float(start_seconds or 0) > 0 else audio_bytes
 
-async def _trim_audio_for_vocal_clip(audio_bytes: bytes, max_seconds: int = 65) -> bytes:
-    return await asyncio.to_thread(_trim_audio_for_vocal_clip_sync, audio_bytes, max_seconds)
+async def _trim_audio_for_vocal_clip(
+    audio_bytes: bytes, max_seconds: int = 65, start_seconds: float = 0.0,
+) -> bytes:
+    return await asyncio.to_thread(_trim_audio_for_vocal_clip_sync, audio_bytes, max_seconds, start_seconds)
 
 
 def _vocal_audio_duration_seconds_sync(audio_bytes: bytes) -> float:
@@ -10911,7 +10958,7 @@ async def _extract_audio_segment_bytes(audio_bytes: bytes, start_s: float, durat
                 out = os.path.join(td, "scene.mp3")
                 with open(src, "wb") as fh:
                     fh.write(audio_bytes)
-                cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-ss", str(max(0, start_s)), "-i", src,
+                cmd = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-ss", str(max(0, start_s)),
                        "-t", str(max(2, duration_s)), "-vn", "-ac", "2", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "128k", out]
                 res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
                 if res.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 1024:
@@ -11195,9 +11242,14 @@ def _load_vocal_artifact(user_id: int, token: str, kind: str) -> bytes | None:
         return None
 
 
-def _vocal_song_kb(token: str, *, pending: bool = False, resume: bool = False) -> InlineKeyboardMarkup:
+def _vocal_song_kb(
+    token: str, *, pending: bool = False, resume: bool = False,
+    use_custom_token: str | None = None,
+) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton("🎵 Скачать полную песню", callback_data=f"mvfile:audio:{token}")]]
     if pending:
+        if use_custom_token and use_custom_token != token:
+            rows.append([InlineKeyboardButton("🎵 Использовать мой загруженный трек", callback_data=f"mvfile:usecustom:{use_custom_token}")])
         rows.extend([
             [InlineKeyboardButton("✅ Подтвердить это аудио", callback_data=f"mvfile:approveaudio:{token}")],
             [InlineKeyboardButton("🔄 Сгенерировать другое аудио", callback_data=f"mvfile:regenaudio:{token}")],
@@ -11207,6 +11259,216 @@ def _vocal_song_kb(token: str, *, pending: bool = False, resume: bool = False) -
         if resume: rows.append([InlineKeyboardButton("🔄 Повторить создание клипа", callback_data=f"mvfile:resume:{token}")])
         rows.append([InlineKeyboardButton("🔁 Использовать эту песню в следующем клипе", callback_data=f"mvfile:use:{token}")])
     return InlineKeyboardMarkup(rows)
+
+
+def _music_video_segment_kb(token: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Подтверждаю этот фрагмент", callback_data=f"mvseg:confirm:{token}")],
+        [InlineKeyboardButton("✏️ Выбрать другое начало", callback_data=f"mvseg:retry:{token}")],
+    ])
+
+
+def _parse_music_video_timecode(value: str) -> float | None:
+    match = re.fullmatch(r"\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?\s*", value or "")
+    if not match:
+        return None
+    hours, minutes, seconds = int(match.group(1) or 0), int(match.group(2)), int(match.group(3))
+    if minutes > 59 or seconds > 59:
+        return None
+    fraction = float("0." + (match.group(4) or "0"))
+    return hours * 3600 + minutes * 60 + seconds + fraction
+
+
+def _format_music_video_timecode(seconds: float) -> str:
+    total = max(0, int(seconds))
+    hours, remainder = divmod(total, 3600)
+    minutes, whole_seconds = divmod(remainder, 60)
+    return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d}" if hours else f"{minutes:02d}:{whole_seconds:02d}"
+
+
+async def _request_music_video_segment_start(
+    message,
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    user_id: int,
+    source_token: str,
+    prompt: str,
+    keyframe: bytes,
+    scene_plan: "ScenePlan",
+) -> bool:
+    source = _load_vocal_artifact(user_id, source_token, "audio")
+    if not source:
+        await message.reply_text("Исходный трек больше недоступен. Загрузите его снова; Suno и видео не запущены.")
+        return False
+    duration_probe = globals().get("_vocal_audio_duration_seconds_sync")
+    track_duration = await asyncio.to_thread(duration_probe, source) if callable(duration_probe) else 0
+    clip_duration = int(scene_plan.duration_s)
+    if track_duration < clip_duration:
+        await message.reply_text(
+            f"Трек длится {_format_music_video_timecode(track_duration)}, а клип — {clip_duration} сек. "
+            "Выберите более короткую длительность или загрузите трек подлиннее."
+        )
+        return False
+    token = uuid.uuid4().hex[:12]
+    context.user_data["music_video_segment_pending"] = {
+        "token": token,
+        "source_token": source_token,
+        "prompt": prompt,
+        "keyframe": keyframe,
+        "scene_plan": scene_plan,
+        "duration_s": clip_duration,
+        "track_duration_s": float(track_duration),
+    }
+    context.user_data["awaiting_music_video_segment_start"] = True
+    latest = max(0.0, track_duration - clip_duration)
+    await message.reply_text(
+        f"🎵 Трек: {_format_music_video_timecode(track_duration)}. Клип: {clip_duration} сек.\n\n"
+        f"Прослушайте полный трек выше, найдите начало припева и пришлите таймкод в формате ММ:СС "
+        f"(например, 01:14; начало песни — 00:00). Доступный диапазон: "
+        f"00:00–{_format_music_video_timecode(latest)}.\n"
+        "Я вырежу и пришлю именно этот фрагмент на прослушивание. Видеогенерация начнётся только после вашего подтверждения."
+    )
+    return True
+
+
+async def _preview_music_video_segment(message, context: ContextTypes.DEFAULT_TYPE, start_s: float) -> bool:
+    pending = context.user_data.get("music_video_segment_pending")
+    if not isinstance(pending, dict):
+        await message.reply_text("Выбор фрагмента устарел. Откройте клип и подтвердите сценарий заново.")
+        return False
+    user_id = message.from_user.id if getattr(message, "from_user", None) else 0
+    source_token = str(pending.get("source_token") or "")
+    source = _load_vocal_artifact(user_id, source_token, "audio")
+    duration = int(pending.get("duration_s") or 0)
+    track_duration = float(pending.get("track_duration_s") or 0)
+    if not source or duration < 2 or start_s < 0 or start_s + duration > track_duration + 0.05:
+        await message.reply_text("Этот интервал не помещается в исходный трек. Пришлите другое начало в формате ММ:СС.")
+        return False
+    excerpt = await _extract_audio_segment_bytes(source, start_s, duration)
+    if not excerpt:
+        await message.reply_text("Не удалось вырезать этот фрагмент. Пришлите другое начало или загрузите трек заново.")
+        return False
+    pending["start_s"] = float(start_s)
+    context.user_data["music_video_segment_pending"] = pending
+    preview = BytesIO(excerpt)
+    preview.name = f"excerpt_{_format_music_video_timecode(start_s).replace(':', '-')}.mp3"
+    await message.reply_audio(
+        audio=InputFile(preview),
+        title=f"Фрагмент {_format_music_video_timecode(start_s)} · {duration} сек",
+        caption=(
+            f"🎧 Прослушайте отрывок {_format_music_video_timecode(start_s)}–"
+            f"{_format_music_video_timecode(start_s + duration)}. Видео ещё не запускалось."
+        ),
+        reply_markup=_music_video_segment_kb(str(pending["token"])),
+    )
+    return True
+
+
+async def _on_music_video_segment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    pending = context.user_data.get("music_video_segment_pending")
+    if len(parts) != 3 or parts[1] not in {"confirm", "retry"} or not isinstance(pending, dict) or parts[2] != pending.get("token"):
+        await query.answer("Выбор фрагмента устарел")
+        return
+    if parts[1] == "retry":
+        pending.pop("start_s", None)
+        context.user_data["music_video_segment_pending"] = pending
+        context.user_data["awaiting_music_video_segment_start"] = True
+        await query.answer("Пришлите новое начало")
+        await query.message.reply_text("Напишите новое начало фрагмента в формате ММ:СС, например 01:14.")
+        return
+    if pending.get("start_s") is None:
+        await query.answer("Сначала выберите и прослушайте фрагмент")
+        return
+    user_id = query.from_user.id
+    source_token = str(pending.get("source_token") or "")
+    if not _load_vocal_artifact(user_id, source_token, "audio"):
+        await query.answer("Исходный трек недоступен")
+        await query.message.reply_text("Загрузите исходный трек повторно. Генерация видео не запущена.")
+        return
+    context.user_data.pop("awaiting_music_video_segment_start", None)
+    context.user_data.pop("music_video_segment_pending", None)
+    context.user_data["vocal_source_token"] = source_token
+    context.user_data["music_video_pending_audio_token"] = source_token
+    with contextlib.suppress(BadRequest):
+        await query.answer("Фрагмент подтверждён")
+    await query.message.reply_text(
+        f"✅ Подтверждён отрывок {_format_music_video_timecode(float(pending['start_s']))}–"
+        f"{_format_music_video_timecode(float(pending['start_s']) + int(pending['duration_s']))}. Запускаю клип на этом треке."
+    )
+    await _start_vocal_clip(
+        update,
+        context,
+        pending["keyframe"],
+        str(pending["prompt"]),
+        target_duration_s=int(pending["duration_s"]),
+        scene_plan=pending["scene_plan"],
+        source_start_s=float(pending["start_s"]),
+    )
+
+
+def _music_video_audio_job_kb(token: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("⛔ Отменить генерацию Suno", callback_data=f"mvjob:cancel:{token}")
+    ]])
+
+
+async def _generate_music_video_audio_in_background(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    generation_token: str,
+    brief: str,
+) -> None:
+    try:
+        plan = context.user_data.get("music_video_pending_scene_plan")
+        duration = int(plan.duration_s) if isinstance(plan, ScenePlan) else 90
+        fresh = await _run_suno_music_result_bytes(update, brief, target_duration_s=duration)
+        if context.user_data.get("music_video_audio_generation_id") != generation_token:
+            return
+        if not fresh:
+            await update.effective_message.reply_text("❌ Suno не вернул новый вариант. Исходный загруженный трек остаётся доступен.")
+            return
+        new_token = uuid.uuid4().hex[:12]
+        context.user_data["music_video_pending_audio_token"] = new_token
+        await asyncio.to_thread(_save_vocal_artifact, update.effective_user.id, new_token, "audio", fresh)
+        await _send_vocal_song_file(update.effective_message, fresh, new_token)
+        await update.effective_message.reply_text(
+            "🎧 Проверьте новый вариант.",
+            reply_markup=_vocal_song_kb(
+                new_token, pending=True,
+                use_custom_token=context.user_data.get("vocal_custom_source_token"),
+            ),
+        )
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        log.exception("background music-video Suno generation failed")
+        with contextlib.suppress(Exception):
+            await update.effective_message.reply_text("❌ Не удалось завершить генерацию Suno. Видеоклип не запускался.")
+    finally:
+        if context.user_data.get("music_video_audio_generation_id") == generation_token:
+            context.user_data.pop("music_video_audio_generation_id", None)
+        if context.user_data.get("music_video_audio_generation_task") is asyncio.current_task():
+            context.user_data.pop("music_video_audio_generation_task", None)
+
+
+async def _on_music_video_audio_job_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[1] != "cancel" or context.user_data.get("music_video_audio_generation_id") != parts[2]:
+        await query.answer("Эта генерация уже завершилась")
+        return
+    context.user_data.pop("music_video_audio_generation_id", None)
+    task = context.user_data.pop("music_video_audio_generation_task", None)
+    if isinstance(task, asyncio.Task) and not task.done():
+        task.cancel()
+    with contextlib.suppress(BadRequest):
+        await query.answer("Запрос остановлен")
+    await query.message.reply_text(
+        "⛔ Остановил обработку в боте: новый трек не будет сохранён, видеогенерация не запустится. "
+        "Если Suno уже принял задачу, провайдер может продолжить её у себя."
+    )
 
 
 async def _send_vocal_song_file(message, data: bytes, token: str) -> None:
@@ -11222,7 +11484,7 @@ async def _send_vocal_song_file(message, data: bytes, token: str) -> None:
 async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     parts = (q.data or "").split(":")
-    if len(parts) != 3 or parts[1] not in ("audio", "use", "video", "approveaudio", "regenaudio", "editaudio", "resume"):
+    if len(parts) != 3 or parts[1] not in ("audio", "use", "video", "approveaudio", "regenaudio", "editaudio", "resume", "usecustom"):
         await q.answer("Неизвестное действие")
         return
     kind, token, user_id = parts[1], parts[2], q.from_user.id
@@ -11241,6 +11503,8 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             await q.message.reply_text("⚠️ Этот вариант уже не является текущим. Подтвердите последнее сгенерированное аудио.")
             return
         context.user_data["vocal_source_token"] = token
+        context.user_data["vocal_audio_is_custom"] = token == context.user_data.get("vocal_custom_source_token")
+        context.user_data["vocal_source_selected_for_next"] = True
         with contextlib.suppress(BadRequest):
             await q.answer("Аудио подтверждено")
         prompt = (context.user_data.get("music_video_pending_prompt") or "").strip()
@@ -11265,13 +11529,43 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
         context.user_data["music_video_pending_scene_plan"] = scene_plan
         context.user_data["music_video_pending_keyframe"] = keyframe
         context.user_data.pop("music_video_pending_keyframe_url", None)
-        await q.message.reply_text("✅ Аудио подтверждено. Продолжаю этот же клип — запускаю видеогенерацию.")
-        await _start_vocal_clip(
-            update,
+        await q.message.reply_text("✅ Аудио подтверждено. Перед видео выберем точный отрывок.")
+        await _request_music_video_segment_start(
+            q.message,
             context,
-            keyframe,
-            prompt,
-            target_duration_s=scene_plan.duration_s,
+            user_id=user_id,
+            source_token=token,
+            prompt=prompt,
+            keyframe=keyframe,
+            scene_plan=scene_plan,
+        )
+        return
+    if kind == "usecustom":
+        custom_token = context.user_data.get("vocal_custom_source_token")
+        if custom_token != token:
+            await q.answer("Загруженный трек больше не выбран")
+            return
+        prompt = (context.user_data.get("music_video_pending_prompt") or "").strip()
+        keyframe = context.user_data.get("music_video_pending_keyframe")
+        scene_plan = context.user_data.get("music_video_pending_scene_plan")
+        if not prompt or not keyframe or not isinstance(scene_plan, ScenePlan):
+            await q.answer("Сценарий клипа устарел")
+            await q.message.reply_text("Загруженный трек сохранён. Начните сценарий клипа заново и выберите этот трек до генерации видео.")
+            return
+        context.user_data["vocal_source_token"] = token
+        context.user_data["vocal_audio_is_custom"] = True
+        context.user_data["vocal_source_selected_for_next"] = True
+        context.user_data["music_video_pending_audio_token"] = token
+        with contextlib.suppress(BadRequest):
+            await q.answer("Использую ваш загруженный трек")
+        await q.message.reply_text("🎵 Использую только ваш MP3. Suno не запускаю. Выберите таймкод фрагмента.")
+        await _request_music_video_segment_start(
+            q.message,
+            context,
+            user_id=user_id,
+            source_token=token,
+            prompt=prompt,
+            keyframe=keyframe,
             scene_plan=scene_plan,
         )
         return
@@ -11281,7 +11575,6 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             with contextlib.suppress(BadRequest):
                 await q.answer("Это не текущий вариант")
             return
-        context.user_data.pop("vocal_source_token", None)
         context.user_data["awaiting_music_video_audio_prompt_edit"] = True
         with contextlib.suppress(BadRequest):
             await q.answer("Жду новый промпт")
@@ -11292,30 +11585,29 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
         )
         return
     if kind == "regenaudio":
-        context.user_data.pop("vocal_source_token", None)
-        context.user_data.pop("music_video_pending_audio_token", None)
         with contextlib.suppress(BadRequest):
             await q.answer("Генерирую другой вариант")
         brief = (context.user_data.get("music_video_pending_music_brief") or "").strip()
         if not brief:
             await q.message.reply_text("Состояние музыкального задания устарело. Утвердите сценарий ещё раз.")
             return
-        await q.message.reply_text("🔄 Генерирую другой вариант по тому же музыкальному заданию. Видео пока не запускаю.")
-        fresh = await _run_suno_music_result_bytes(update, brief)
-        if not fresh:
-            await q.message.reply_text("❌ Suno не вернул новый вариант. Старое аудио остаётся доступным.")
-            return
-        new_token = uuid.uuid4().hex[:12]
-        context.user_data["music_video_pending_audio_token"] = new_token
-        await asyncio.to_thread(_save_vocal_artifact, user_id, new_token, "audio", fresh)
-        await _send_vocal_song_file(q.message, fresh, new_token)
+        generation_token = uuid.uuid4().hex[:12]
+        context.user_data["music_video_audio_generation_id"] = generation_token
         await q.message.reply_text(
-            "🎧 Проверьте новый вариант.",
-            reply_markup=_vocal_song_kb(new_token, pending=True),
+            "🔄 Запускаю другой вариант Suno. Видео пока не запускаю.",
+            reply_markup=_music_video_audio_job_kb(generation_token),
         )
+        task = context.application.create_task(
+            _generate_music_video_audio_in_background(update, context, generation_token, brief),
+            update=update,
+            name=f"music-video-audio-{generation_token}",
+        )
+        context.user_data["music_video_audio_generation_task"] = task
         return
     if kind == "use":
         context.user_data["vocal_source_token"] = token
+        context.user_data["vocal_audio_is_custom"] = token == context.user_data.get("vocal_custom_source_token")
+        context.user_data["vocal_source_selected_for_next"] = True
         await q.answer("Песня выбрана")
         await q.message.reply_text(
             "🎵 Для следующего вокального клипа выбрана именно эта песня. "
@@ -11352,6 +11644,7 @@ async def _start_vocal_clip(
     *,
     target_duration_s: int | None = None,
     scene_plan: "ScenePlan | None" = None,
+    source_start_s: float = 0.0,
 ):
     """Suno/custom song -> Seedance scenes -> audio-driven Kling lip-sync -> one MP4."""
     prompt = (user_prompt or "").strip()
@@ -11390,7 +11683,22 @@ async def _start_vocal_clip(
     role_plan = _vocal_clip_role_plan(prompt, performer_count)
     user_id = update.effective_user.id
     source_token = getattr(context, "user_data", {}).get("vocal_source_token", "")
+    if not source_token and context.user_data.get("vocal_audio_is_custom"):
+        source_token = getattr(context, "user_data", {}).get("vocal_custom_source_token", "")
     saved_source = _load_vocal_artifact(user_id, source_token, "audio") if source_token else None
+    custom_source_required = bool(context.user_data.get("vocal_audio_is_custom"))
+    try:
+        source_start_s = float(source_start_s or 0.0)
+    except (TypeError, ValueError):
+        source_start_s = -1.0
+    if not math.isfinite(source_start_s) or source_start_s < 0:
+        await update.effective_message.reply_text("❌ Таймкод фрагмента некорректен. Видео не запускаю.")
+        return False
+    if custom_source_required and not saved_source:
+        await update.effective_message.reply_text(
+            "❌ Выбран загруженный трек, но его файл не найден. Загрузите MP3/WAV/M4A снова; Suno и видео не запускаю."
+        )
+        return False
     if source_token and not saved_source:
         context.user_data.pop("vocal_source_token", None)
         await update.effective_message.reply_text(
@@ -11406,10 +11714,11 @@ async def _start_vocal_clip(
                 "❌ Не удалось определить длительность выбранной аудиодорожки. Загрузите MP3, WAV или M4A заново."
             )
             return False
-        if source_duration + 0.25 < target_duration:
+        if source_start_s + target_duration > source_duration + 0.05:
             await update.effective_message.reply_text(
-                f"❌ Аудиодорожка длится только ~{source_duration:.1f} сек, а сценарий рассчитан на {target_duration} сек. "
-                "Выберите более короткую длительность: трек не будет зациклен."
+                f"❌ Интервал {_format_music_video_timecode(source_start_s)}–"
+                f"{_format_music_video_timecode(source_start_s + target_duration)} выходит за длительность трека "
+                f"(~{source_duration:.1f} сек). Выберите другой отрывок; трек не будет зациклен."
             )
             return False
     # Comet documents image references for this Seedance endpoint, not an
@@ -11422,7 +11731,7 @@ async def _start_vocal_clip(
         )
         return False
     img_digest = hashlib.sha1((img_bytes or b"")[:256000]).hexdigest()[:16]
-    job_key = f"vocal:{user_id}:{img_digest}:{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:16]}:{target_duration}"
+    job_key = f"vocal:{user_id}:{img_digest}:{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:16]}:{target_duration}:{int(source_start_s * 1000)}"
     if job_key in _vocal_clip_background_jobs:
         await update.effective_message.reply_text("⏳ Такой AI-видеоклип уже обрабатывается. Дождитесь результата, чтобы не получить дубли.")
         return
@@ -11451,6 +11760,7 @@ async def _start_vocal_clip(
             "created_at": now_s,
             "prompt": prompt,
             "target_duration_s": target_duration,
+            "source_start_seconds": source_start_s,
             "aspect": scene_plan.aspect if scene_plan else aspect_fn(prompt),
             "scene_plan": scene_plan.as_dict() if scene_plan else None,
             "scene_plan_fingerprint": scene_plan.fingerprint if scene_plan else "",
@@ -11579,12 +11889,15 @@ async def _start_vocal_clip(
                 await update.effective_message.reply_text(
                     "🎧 Сначала проверьте получившуюся песню. Видео ещё НЕ запускаю. "
                     "Выберите: подтвердить это аудио или сгенерировать другое.",
-                    reply_markup=_vocal_song_kb(song_token, pending=True),
+                    reply_markup=_vocal_song_kb(
+                        song_token, pending=True,
+                        use_custom_token=context.user_data.get("vocal_custom_source_token"),
+                    ),
                 )
                 # The Suno stage is complete and billed exactly once.  The
                 # Seedance/Kling stage is created only after this approval.
                 return True
-            safe_audio = await _trim_audio_for_vocal_clip(audio_bytes, target_duration)
+            safe_audio = await _trim_audio_for_vocal_clip(audio_bytes, target_duration, source_start_s if saved_source else 0.0)
             if callable(duration_probe):
                 safe_duration = await asyncio.to_thread(duration_probe, safe_audio)
                 if safe_duration + 0.25 < target_duration:
@@ -11644,7 +11957,19 @@ async def _start_vocal_clip(
                             checkpoint(f"scene_{idx}_base")
                         if scene_plan is not None:
                             contract = scene_plan.scenes[idx - 1]
-                            window = verified_lipsync(contract, manifest.get("vocal_intervals") or [])
+                            vocal_intervals = manifest.get("vocal_intervals") or []
+                            if source_start_s > 0 and vocal_intervals:
+                                shifted = []
+                                for interval in vocal_intervals:
+                                    try:
+                                        left, right = float(interval[0]) - source_start_s, float(interval[1]) - source_start_s
+                                    except (TypeError, ValueError, IndexError):
+                                        continue
+                                    left, right = max(0.0, left), min(float(target_duration), right)
+                                    if right > left:
+                                        shifted.append((left, right))
+                                vocal_intervals = shifted
+                            window = verified_lipsync(contract, vocal_intervals)
                             if contract.has_lip_sync and not window and saved_source:
                                 # A user-uploaded track (and some Suno response shapes) has no
                                 # word timing metadata.  This is still genuine audio-driven
@@ -11782,6 +12107,8 @@ async def _start_vocal_clip(
                 finalize_td.cleanup()
             if source_token:
                 context.user_data.pop("vocal_source_token", None)
+            context.user_data.pop("vocal_audio_is_custom", None)
+            context.user_data.pop("vocal_source_selected_for_next", None)
             return True
         except Exception as e:
             log.exception("vocal clip failed: %s", e)
@@ -18908,6 +19235,130 @@ async def on_text(
     else:
         text = (update.message.text or "").strip()
 
+    music_job_active = bool(
+        context.user_data.get("music_video_audio_generation_id")
+        or context.user_data.get("awaiting_music_video_segment_start")
+        or context.user_data.get("music_video_segment_pending")
+        or context.user_data.get("awaiting_music_video_audio_prompt_edit")
+        or context.user_data.get("music_video_draft")
+        or context.user_data.get("vocal_clip_flow")
+    )
+    cancel_music_job = bool(
+        re.match(r"^\s*(?:стоп|отмена|отмени|отменить|stop|cancel)\b", text, re.I)
+        or re.search(r"не\s+(?:создавай|генерируй|запускай)\s+(?:нов\w*\s+)?(?:песн\w*|трек\w*|suno)", text, re.I)
+    )
+    if music_job_active and cancel_music_job:
+        use_saved_source = bool(re.search(
+            r"(?:используй|использовать|возьми|оставь|загруженн\w*|исходн\w*|source_vocal_track|таймкод|фрагмент)",
+            text,
+            re.I,
+        ))
+        source_candidates = (
+            context.user_data.get("vocal_custom_source_token"),
+            context.user_data.get("vocal_source_token") if context.user_data.get("vocal_source_selected_for_next") else None,
+            context.user_data.get("music_video_pending_audio_token"),
+        )
+        saved_source_token = next((
+            str(candidate) for candidate in source_candidates
+            if candidate and _load_vocal_artifact(update.effective_user.id, str(candidate), "audio")
+        ), "")
+        pending_prompt = (context.user_data.get("music_video_pending_prompt") or "").strip()
+        pending_keyframe = context.user_data.get("music_video_pending_keyframe")
+        pending_scene_plan = context.user_data.get("music_video_pending_scene_plan")
+        context.user_data.pop("awaiting_music_video_audio_prompt_edit", None)
+        context.user_data.pop("awaiting_music_video_segment_start", None)
+        context.user_data.pop("music_video_segment_pending", None)
+        context.user_data.pop("music_video_audio_generation_id", None)
+        for key in (
+            "awaiting_music_video_video_brief", "awaiting_photo_clip_prompt",
+            "awaiting_vocal_clip_prompt", "awaiting_vocal_clip_audio",
+            "awaiting_vocal_clip_photo", "music_video_draft", "music_video_draft_edit",
+            "vocal_clip_flow", "music_video_music_brief",
+        ):
+            context.user_data.pop(key, None)
+        with contextlib.suppress(Exception):
+            _mode_track_set(update.effective_user.id, "")
+        task = context.user_data.pop("music_video_audio_generation_task", None)
+        if isinstance(task, asyncio.Task) and not task.done():
+            task.cancel()
+        await update.effective_message.reply_text(
+            "⛔ Остановил обработку в боте. Новый трек не будет сохранён, видеогенерация не запустится. "
+            "Если Suno уже принял запрос, он может продолжить работу у себя."
+        )
+        if use_saved_source and saved_source_token and pending_prompt and pending_keyframe and isinstance(pending_scene_plan, ScenePlan):
+            context.user_data["vocal_source_token"] = saved_source_token
+            context.user_data["vocal_audio_is_custom"] = saved_source_token == context.user_data.get("vocal_custom_source_token")
+            context.user_data["vocal_source_selected_for_next"] = True
+            context.user_data["music_video_pending_audio_token"] = saved_source_token
+            await update.effective_message.reply_text(
+                "🎵 Продолжаю с уже сохранённой аудиодорожкой. Новую песню и видео до вашего подтверждения не запускаю."
+            )
+            await _request_music_video_segment_start(
+                update.effective_message,
+                context,
+                user_id=update.effective_user.id,
+                source_token=saved_source_token,
+                prompt=pending_prompt,
+                keyframe=pending_keyframe,
+                scene_plan=pending_scene_plan,
+            )
+        elif use_saved_source:
+            await update.effective_message.reply_text(
+                "Не нашёл сохранённый трек или утверждённый сценарий для выбора фрагмента. "
+                "Пришлите аудиофайл в режиме «Клип с вокалом», затем выберите таймкод."
+            )
+        return
+
+    if context.user_data.get("music_video_audio_generation_id"):
+        await update.effective_message.reply_text(
+            "Suno ещё обрабатывает запрос. Дождитесь результата или нажмите «Отменить генерацию Suno»."
+        )
+        return
+
+    if context.user_data.get("awaiting_music_video_segment_start"):
+        start_s = _parse_music_video_timecode(text)
+        if start_s is None:
+            pending = context.user_data.get("music_video_segment_pending") or {}
+            duration = int(pending.get("duration_s") or 15)
+            latest = max(0.0, float(pending.get("track_duration_s") or 0) - duration)
+            await update.effective_message.reply_text(
+                f"Введите начало в формате ММ:СС, например 01:14. Доступный диапазон: "
+                f"00:00–{_format_music_video_timecode(latest)}."
+            )
+            return
+        context.user_data.pop("awaiting_music_video_segment_start", None)
+        await _preview_music_video_segment(update.effective_message, context, start_s)
+        return
+
+    if context.user_data.get("awaiting_music_video_audio_prompt_edit") and re.search(
+        r"(?:не\s+(?:создавай|генерируй)|не\s+запускай\s+suno|мой\s+(?:загруженн\w*\s*)?(?:трек|песн\w*|mp3)|загруженн\w*\s*(?:трек|песн\w*|mp3)|используй.{0,60}(?:трек|песн\w*|mp3)|без\s+изменений)",
+        text, re.I | re.S,
+    ):
+        context.user_data.pop("awaiting_music_video_audio_prompt_edit", None)
+        source_token = (
+            context.user_data.get("vocal_custom_source_token")
+            or context.user_data.get("vocal_source_token")
+            or context.user_data.get("music_video_pending_audio_token")
+        )
+        prompt = (context.user_data.get("music_video_pending_prompt") or "").strip()
+        keyframe = context.user_data.get("music_video_pending_keyframe")
+        scene_plan = context.user_data.get("music_video_pending_scene_plan")
+        if source_token and _load_vocal_artifact(update.effective_user.id, source_token, "audio") and prompt and keyframe and isinstance(scene_plan, ScenePlan):
+            context.user_data["vocal_source_token"] = source_token
+            context.user_data["vocal_audio_is_custom"] = bool(source_token == context.user_data.get("vocal_custom_source_token"))
+            context.user_data["music_video_pending_audio_token"] = source_token
+            await update.effective_message.reply_text("🎵 Понял. Использую сохранённый трек без изменений. Suno и видео пока не запускаю.")
+            await _request_music_video_segment_start(
+                update.effective_message, context, user_id=update.effective_user.id,
+                source_token=source_token, prompt=prompt, keyframe=keyframe, scene_plan=scene_plan,
+            )
+        else:
+            await update.effective_message.reply_text(
+                "Понял: новую песню не создаю. Сейчас сохранённого загруженного трека для этого сценария нет. "
+                "Загрузите MP3/WAV/M4A в режиме «Клип с вокалом», затем выберите таймкод; Suno и видео не запускались."
+            )
+        return
+
     # Image-to-video owns the next text message completely.  Keep this guard
     # inside the canonical text router as well as the priority handler in
     # build_application(): webhook restarts, duplicate callback routes, or a
@@ -19333,8 +19784,6 @@ async def on_text(
 
     if context.user_data.get("awaiting_music_video_audio_prompt_edit"):
         context.user_data.pop("awaiting_music_video_audio_prompt_edit", None)
-        context.user_data.pop("vocal_source_token", None)
-        context.user_data.pop("music_video_pending_audio_token", None)
         new_brief = text.strip()
         if not new_brief:
             await update.effective_message.reply_text("Промпт пустой. Нажмите «✏️ Изменить промпт аудио» ещё раз.")
@@ -19344,16 +19793,19 @@ async def on_text(
         if pending_prompt:
             _, pending_video = _music_video_split_briefs(pending_prompt)
             context.user_data["music_video_pending_prompt"] = _music_video_join_briefs(new_brief, pending_video)
-        await update.effective_message.reply_text("✏️ Промпт обновлён. Генерирую новый вариант Suno; видео пока не запускаю.")
-        fresh = await _run_suno_music_result_bytes(update, new_brief)
-        if not fresh:
-            await update.effective_message.reply_text("❌ Suno не вернул новый вариант. Попробуйте изменить промпт ещё раз.")
-            return
-        new_token = uuid.uuid4().hex[:12]
-        context.user_data["music_video_pending_audio_token"] = new_token
-        await asyncio.to_thread(_save_vocal_artifact, update.effective_user.id, new_token, "audio", fresh)
-        await _send_vocal_song_file(update.effective_message, fresh, new_token)
-        await update.effective_message.reply_text("🎧 Проверьте новый вариант.", reply_markup=_vocal_song_kb(new_token, pending=True))
+        generation_token = uuid.uuid4().hex[:12]
+        context.user_data["music_video_audio_generation_id"] = generation_token
+        await update.effective_message.reply_text(
+            "✏️ Промпт обновлён. Запускаю новый вариант Suno; видео не запускаю. "
+            "Если передумали, нажмите кнопку отмены.",
+            reply_markup=_music_video_audio_job_kb(generation_token),
+        )
+        task = context.application.create_task(
+            _generate_music_video_audio_in_background(update, context, generation_token, new_brief),
+            update=update,
+            name=f"music-video-audio-{generation_token}",
+        )
+        context.user_data["music_video_audio_generation_task"] = task
         return
 
     if context.user_data.get("awaiting_suno_brief"):
@@ -19996,6 +20448,22 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
         raw = bytes(data)
 
         caption = (update.message.caption or "").strip()
+
+        # Telegram may send an MP3 as a generic document instead of an Audio
+        # message. Accept both upload routes while the vocal-clip wizard is
+        # explicitly waiting for the user's source song.
+        if context.user_data.get("awaiting_vocal_clip_audio"):
+            filename = os.path.basename(str(doc.file_name or "audio"))
+            is_audio_document = mt.startswith("audio/") or filename.lower().endswith(
+                (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".webm")
+            )
+            if not is_audio_document:
+                await update.effective_message.reply_text(
+                    "Сейчас ожидаю песню. Пришлите аудиофайл MP3, WAV, M4A или AAC до 50 МБ."
+                )
+                return
+            await _store_custom_vocal_source(update, context, raw, filename)
+            return
 
         # Presentation Studio accepts image documents and ZIP archives with many photos.
         if await _presentation_studio_get().handle_document(
@@ -21923,6 +22391,10 @@ async def on_media_workflow_text(update: Update, context: ContextTypes.DEFAULT_T
 # ───────── Приоритетный роутер AI-видеоклипа ─────────
 def _music_video_text_state(context: ContextTypes.DEFAULT_TYPE, user_id: int | None = None) -> str:
     """Активный этап PHOTO -> SONG -> VIDEO. Он всегда выше generic media/capability intents."""
+    if context.user_data.get("awaiting_music_video_segment_start"):
+        return "segment_start"
+    if context.user_data.get("awaiting_music_video_audio_prompt_edit") or context.user_data.get("music_video_audio_generation_id"):
+        return "audio_job"
     if context.user_data.get("awaiting_music_video_video_brief"):
         return "video"
     if context.user_data.get("awaiting_photo_clip_prompt") or context.user_data.get("awaiting_vocal_clip_prompt"):
@@ -21946,7 +22418,7 @@ async def on_music_video_text_priority(update: Update, context: ContextTypes.DEF
     if not stage:
         return
 
-    if uid and not _get_cached_photo(uid):
+    if uid and stage not in {"segment_start", "audio_job"} and not _get_cached_photo(uid):
         await update.effective_message.reply_text(
             "⚠️ Режим AI-видеоклипа активен, но исходное фото потеряно. Пришлите то же фото и начните клип снова."
         )
@@ -22632,8 +23104,10 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|60)$"), group=0)
 
     # Music-video draft approval: consumed once before the generic callback router.
-    app.add_handler(CallbackQueryHandler(_on_music_video_draft_callback, pattern=r"^mv:(?:approve|augment|rewrite|auto|voice|dur10|dur30|dur60|dur90):[0-9a-f]{12}$"), group=0)
-    app.add_handler(CallbackQueryHandler(_on_vocal_artifact_callback, pattern=r"^mvfile:(?:audio|use|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:confirm|retry):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_draft_callback, pattern=r"^mv:(?:approve|augment|rewrite|auto|voice|dur10|dur15|dur30|dur60|dur90):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_vocal_artifact_callback, pattern=r"^mvfile:(?:audio|use|usecustom|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"), group=0)
 
     # 2b) Старые school:/work: callbacks, если такие кнопки ещё где-то используются
     app.add_handler(CallbackQueryHandler(on_cb_mode, pattern=r"^(?:school:|work:)"), group=0)
