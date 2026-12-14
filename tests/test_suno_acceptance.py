@@ -41,3 +41,15 @@ class SunoAcceptanceTests(unittest.TestCase):
                 with self.assertRaises(SunoTaskPending):
                     CometSunoClient._download_tracks([("https://cdn.example.com/x.mp3","Test")],tmp,"task","chirp-bluejay","job-12345")
             self.assertFalse(list(Path(tmp).glob("*.mp3")))
+
+    def test_select_final_audio_not_preview_or_artwork(self):
+        from app.providers.suno import _strings,_DIRECT_URL_KEYS
+        raw={"data":[{"title":"A","stream_url":"https://cdn.example.com/live.m3u8","audio_url":"https://cdn.example.com/a.mp3","cover":{"url":"https://cdn.example.com/cover.jpg"},"download_url":"https://cdn.example.com/alternate.mp3"},{"title":"B","audioUrl":"https://cdn.example.com/b.mp3","streamUrl":"https://cdn.example.com/preview.mp3"}]}
+        self.assertEqual(_strings(raw,_DIRECT_URL_KEYS),[("https://cdn.example.com/a.mp3","A"),("https://cdn.example.com/b.mp3","B")])
+    def test_resume_known_id_without_paid_post(self):
+        client=CometSunoClient("test","https://api.cometapi.com")
+        with patch("app.providers.suno.time.sleep"),patch("app.providers.suno.httpx.post") as post,patch("app.providers.suno.httpx.get",return_value=Mock(status_code=200,json=lambda:{"status":"completed","data":[{"audio_url":"https://cdn.example.com/music.mp3"}]})) as get,patch.object(client,"_download_tracks",return_value={"tracks":[]}) as download:
+            client.generate(prompt="test",lyrics="",preset="vocal_song",instrumental=False,output_dir="/tmp",task_id="test",provider_task_id="job-12345")
+            post.assert_not_called()
+            self.assertTrue(get.call_args.args[0].endswith("/job-12345"))
+            self.assertEqual(download.call_args.args[-1],"job-12345")
