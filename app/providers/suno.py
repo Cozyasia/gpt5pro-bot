@@ -45,34 +45,46 @@ def _safe_https_url(value: str) -> bool:
         return parsed.hostname.casefold() not in {"localhost", "localhost.localdomain"}
 
 
-def _strings(value: Any, keys: set[str]) -> list[tuple[str, str]]:
-    """Find audio URLs while retaining a nearby track title."""
-    found: list[tuple[str, str]] = []
+def _strings(value: Any, keys: set[str]) -> list[tuple[str,str]]:
+    """One final audio resource per track, never a streaming preview or artwork.
 
-    def walk(item: Any, title: str = "", track_context: bool = False) -> None:
-        if isinstance(item, list):
-            for child in item:
-                walk(child, title, track_context)
+    A completed Suno clip commonly contains both audio_url and stream_url.
+    Prefer the former; a generic URL is accepted only with an audio extension.
+    """
+    found=[]
+    priority=("audio_url","audiourl","download_url","downloadurl","audio","output_url","outputurl","url")
+    def candidate(value,key):
+        if not isinstance(value,str):
+            return False
+        url=value.strip()
+        if not _safe_https_url(url):
+            return False
+        suffix=urlsplit(url).path.lower()
+        if suffix.endswith((".m3u8",".jpg",".jpeg",".png",".webp",".gif",".mp4",".webm")):
+            return False
+        return key!="url" or suffix.endswith(".mp3")
+    def walk(item,title=""):
+        if isinstance(item,list):
+            for child in item:walk(child,title)
             return
-        if not isinstance(item, dict):
+        if not isinstance(item,dict):
             return
-        item_title = str(item.get("title") or item.get("name") or item.get("prompt") or title).strip()
-        context = track_context or any(key in item for key in ("audio_url", "audioUrl", "audio", "duration", "track_id"))
-        for key, child in item.items():
-            normalized = str(key).casefold()
-            if isinstance(child, str) and child.strip().startswith(("https://", "http://")):
-                if normalized in keys or (normalized == "url" and context):
-                    found.append((child.strip(), item_title))
-            else:
-                walk(child, item_title, context or normalized in _AUDIO_URL_KEYS)
-
+        title=str(item.get("title") or item.get("name") or title).strip()
+        normalized={str(k).casefold():v for k,v in item.items()}
+        for key in priority:
+            if key in keys and candidate(normalized.get(key),key):
+                found.append((normalized[key].strip(),title))
+                break
+        for key,child in normalized.items():
+            if isinstance(child,(dict,list)) and key not in {"metadata","image","images","cover","artwork","video","stream","stream_url","streamurl"}:
+                walk(child,title)
     walk(value)
-    unique: list[tuple[str, str]] = []
-    seen: set[str] = set()
-    for url, title in found:
-        if url not in seen and _safe_https_url(url):
+    seen=set()
+    unique=[]
+    for url,title in found:
+        if url not in seen:
             seen.add(url)
-            unique.append((url, title))
+            unique.append((url,title))
     return unique[:4]
 
 
@@ -271,6 +283,7 @@ class CometSunoClient:
                 temporary.replace(destination)
             except (httpx.HTTPError, OSError, RuntimeError, ValueError, TimeoutError) as exc:
                 temporary.unlink(missing_ok=True)
+                log.warning("SUNO_DELIVERY_DIAGNOSTIC host=%s stage=%s exception=%s",urlsplit(url).hostname,"decode" if isinstance(exc,ValueError) and str(exc)=="Invalid MP3" else "download_or_validation",type(exc).__name__)
                 raise SunoTaskPending(remote_id, "completed", "Не удалось сохранить результат; повторно проверим ту же задачу") from exc
             results.append({
                 "path": str(destination),

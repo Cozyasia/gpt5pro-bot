@@ -16,7 +16,7 @@ from app.providers.music_clip import audio_seconds
 def check(ok,label):
     if not ok: raise AssertionError(label)
 
-def exercise(provider,root,*,stages=("vocal_song","instrumental")):
+def exercise(provider,root,*,stages=("vocal_song","instrumental"),resume=None):
     db=Database("sqlite:///"+str(Path(root)/"music-test.sqlite"))
     try:
         db.create_all()
@@ -47,6 +47,12 @@ def exercise(provider,root,*,stages=("vocal_song","instrumental")):
                 check(r.status_code==202,"confirm")
                 tid=r.json()["id"]
                 check(http.post("/api/v1/generations/confirm",headers=headers,json=params).json()["id"]==tid,"repeat confirm")
+                if resume and preset in resume:
+                    # Only this isolated operator harness can insert the known prior test job.
+                    from app.models import GenerationTask
+                    with db.session() as s:
+                        task=s.get(GenerationTask,tid)
+                        task.payload={**task.payload,"provider_progress":{"provider_task_id":resume[preset],"status":"completed"}}
                 run_generation_task(tid,db,{"audio":provider})
                 run_generation_task(tid,db,{"audio":provider})
                 task=http.get("/api/v1/tasks/"+tid,headers=headers).json()
@@ -82,7 +88,11 @@ def main():
         provider=suno_provider_from_env(cfg.comet_api_key,cfg.comet_base_url,300,tmp)
         if provider.client.model!="chirp-bluejay" or provider.client.base_url!="https://api.cometapi.com":raise ValueError("Exact model required")
         provider.client.timeout_s=300
-        print("WEB_SUNO_ACCEPTANCE_SUMMARY "+json.dumps(exercise(provider,tmp),separators=(",",":")),flush=True)
+        previous=os.getenv("WEB_SUNO_RECOVERY_JOB","").strip()
+        if previous:
+            import uuid
+            if str(uuid.UUID(previous))!=previous: raise ValueError("Invalid recovery job")
+        print("WEB_SUNO_ACCEPTANCE_SUMMARY "+json.dumps(exercise(provider,tmp,resume={"vocal_song":previous} if previous else None),separators=(",",":")),flush=True)
 
 if __name__=="__main__":
     try:main()

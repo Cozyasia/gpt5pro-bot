@@ -12,6 +12,7 @@ on:
       - work/photo-studio-delivery-20261214
       - work/selfie-acceptance-20261214
       - work/suno-acceptance-20261214
+      - work/suno-recover-delivery-20261214
 permissions:
   contents: read
 jobs:
