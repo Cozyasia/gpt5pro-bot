@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { ApiError, apiClient, Task } from '../../api/client';
 import './MusicWorkspace.css';
 
@@ -53,7 +53,8 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [tracks, setTracks] = useState<LoadedTrack[]>([]);
   const [downloadBusy, setDownloadBusy] = useState<number | null>(null);
-  const loadedTaskId = useRef<string | null>(null);
+  const [unlimited,setUnlimited]=useState(false);
+  const [playbackRevision,setPlaybackRevision]=useState(0);
 
   useEffect(() => {
     const items = initialTasks.filter((item) => item.kind === 'audio');
@@ -63,7 +64,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
   }, [initialTasks]);
 
   useEffect(() => {
-    if (isAuthenticated) void apiClient.getBalance().then(({ credits }) => setBalance(credits)).catch(() => undefined);
+    if (isAuthenticated) void apiClient.getBalance().then(({ credits,unlimited }) => {setBalance(credits);setUnlimited(Boolean(unlimited));}).catch(() => undefined);
   }, [isAuthenticated]);
 
   useEffect(() => {
@@ -80,7 +81,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
         setHistory((items) => [latest, ...items.filter((item) => item.id !== latest.id)]);
         if (!ACTIVE.has(latest.state)) {
           setActiveTaskId(null);
-          void apiClient.getBalance().then(({ credits }) => setBalance(credits)).catch(() => undefined);
+          void apiClient.getBalance().then(({ credits,unlimited }) => {setBalance(credits);setUnlimited(Boolean(unlimited));}).catch(() => undefined);
           if (latest.state === 'completed') setNotice('Музыка готова и сохранена в истории.');
           else setError(`Задача ${latest.id} не завершилась. Кредиты за неуспешную генерацию возвращаются автоматически.`);
           return;
@@ -105,27 +106,26 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
   const completedTracks = useMemo(() => audioResult(task).tracks || [], [task]);
 
   useEffect(() => {
-    if (!task || task.state !== 'completed' || !completedTracks.length || loadedTaskId.current === task.id) return undefined;
+    setTracks([]);
+    if (!isAuthenticated || !task || task.state !== 'completed' || !completedTracks.length) return undefined;
     let cancelled = false;
     const urls: string[] = [];
-    loadedTaskId.current = task.id;
     setTracks([]);
-    void Promise.all(completedTracks.map(async (track) => ({
-      ...track,
-      source: await apiClient.downloadMusicTrack(task.id, track.index),
-    }))).then((loaded) => {
-      urls.push(...loaded.map((item) => item.source));
-      if (cancelled) loaded.forEach((item) => URL.revokeObjectURL(item.source));
-      else setTracks(loaded);
-    }).catch((reason) => {
-      if (!cancelled) setError(reason instanceof Error ? reason.message : 'Не удалось открыть готовый трек.');
-      loadedTaskId.current = null;
+    void Promise.allSettled(completedTracks.map(async track=>{
+      const source=await apiClient.downloadMusicTrack(task.id,track.index);
+      if(cancelled)URL.revokeObjectURL(source);else urls.push(source);
+      return {...track,source};
+    })).then(results=>{
+      if(cancelled)return;
+      const loaded=results.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
+      setTracks(loaded);
+      if(loaded.length!==completedTracks.length)setError('Не все треки загрузились. Повторно откройте результат из истории.');
     });
     return () => {
       cancelled = true;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [task?.id, task?.state, completedTracks]);
+  }, [task?.id, task?.state, completedTracks,isAuthenticated,playbackRevision]);
 
   const edit = (setter: (value: string) => void, value: string) => {
     setter(value);
@@ -137,7 +137,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
   const calculate = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    if (!prompt.trim() && !lyrics.trim()) {
+    if (!prompt.trim() && (preset==='instrumental' || !lyrics.trim())) {
       setError('Опишите идею композиции или добавьте текст песни.');
       return;
     }
@@ -146,7 +146,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
       onRequireAuth?.();
       return;
     }
-    const payload = { model_id: 'suno-music', preset, prompt: prompt.trim(), lyrics: lyrics.trim(), instrumental: preset === 'instrumental' };
+    const payload = { model_id: 'suno-music', preset, prompt: prompt.trim(), lyrics: preset==='instrumental'?'':lyrics.trim(), instrumental: preset === 'instrumental' };
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -257,29 +257,29 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
         <section className="music-section">
           <div className="music-kicker">01 · ФОРМАТ</div><h2>Что создаём?</h2>
           <div className="music-preset-grid">
-            {PRESETS.map((item) => <button key={item.id} type="button" className={`music-preset ${preset === item.id ? 'selected' : ''}`} onClick={() => { setPreset(item.id); setQuote(null); setNotice(null); }}><strong>{item.title}</strong><span>{item.description}</span></button>)}
+            {PRESETS.map((item) => <button key={item.id} type="button" className={`music-preset ${preset === item.id ? 'selected' : ''}`} onClick={() => { setPreset(item.id); if(item.id==='instrumental')setLyrics(''); setQuote(null); setNotice(null); }}><strong>{item.title}</strong><span>{item.description}</span></button>)}
           </div>
         </section>
         <section className="music-section">
           <div className="music-kicker">02 · ИДЕЯ</div><h2>Опишите звучание и тему</h2>
           <label className="music-field">Описание композиции<textarea value={prompt} onChange={(event) => edit(setPrompt, event.target.value)} maxLength={4000} placeholder="Например: энергичный поп-рок, русский мужской вокал, песня о дороге и новой жизни, мощный припев…" /></label>
-          <label className="music-field">Текст песни <small>необязательно · если хотите задать свои слова</small><textarea value={lyrics} onChange={(event) => edit(setLyrics, event.target.value)} maxLength={4000} placeholder="Вставьте куплет и припев. Если оставить поле пустым, Suno создаст текст по описанию." /></label>
+          <label className="music-field">Текст песни <small>необязательно · если хотите задать свои слова</small><textarea disabled={preset==='instrumental'} value={lyrics} onChange={(event) => edit(setLyrics, event.target.value)} maxLength={4000} placeholder="Вставьте куплет и припев. Если оставить поле пустым, Suno создаст текст по описанию." /></label>
           <p className="music-hint">Не указывайте данные банковских карт и другую личную информацию. Площадка и сценарий запускаются через общий аккаунт NEYRONIX.</p>
         </section>
-        <div className="music-action-row"><span>{isAuthenticated ? `Баланс: ${balance === null ? '—' : `${balance} кредитов`}` : 'Стоимость будет показана до запуска.'}</span><button className="button primary" type="submit" disabled={busy || Boolean(activeTaskId)}>{busy && !quote ? 'Считаем…' : 'Рассчитать стоимость'}</button></div>
+        <div className="music-action-row"><span>{isAuthenticated ? `Баланс: ${unlimited?'∞':balance === null ? '—' : `${balance} кредитов`}` : 'Стоимость будет показана до запуска.'}</span><button className="button primary" type="submit" disabled={busy || Boolean(activeTaskId)}>{busy && !quote ? 'Считаем…' : 'Рассчитать стоимость'}</button></div>
       </form>
 
-      {quote && <section className="music-quote"><div><div className="music-kicker">РАСЧЁТ ГОТОВ</div><h2>{quote.credits} кредитов</h2><p>Провайдер: {quote.provider}. Баланс: {quote.balance === null ? 'не удалось проверить' : `${quote.balance} кредитов`}.</p><p>Списание происходит только после подтверждения запуска.</p></div><button className="button primary" type="button" onClick={() => void launch()} disabled={busy || Boolean(activeTaskId)}>{busy ? 'Запускаем…' : `Подтвердить и создать за ${quote.credits} кр.`}</button></section>}
+      {quote && <section className="music-quote"><div><div className="music-kicker">РАСЧЁТ ГОТОВ</div><h2>{quote.credits} кредитов</h2><p>Провайдер: {quote.provider}. Баланс: {unlimited?'∞':quote.balance === null ? 'не удалось проверить' : `${quote.balance} кредитов`}.</p><p>После подтверждения резервируется стоимость; списание — после получения готового результата.</p></div><button className="button primary" type="button" onClick={() => void launch()} disabled={busy || Boolean(activeTaskId)}>{busy ? 'Запускаем…' : `Подтвердить и создать за ${quote.credits} кр.`}</button></section>}
 
       {task && <section className="music-result"><div className="music-result-title"><div><div className="music-kicker">РЕЗУЛЬТАТ</div><h2>Музыкальная генерация</h2></div><span className="music-state">{stateLabel(task.state)}</span></div>
         {ACTIVE.has(task.state) && <div className="music-progress"><strong>Генерация выполняется</strong><p>Обычно требуется несколько минут. Задача сохранена, не отправляйте её повторно. Статус обновляется автоматически.</p><small>Номер задачи: {task.id}</small></div>}
         {task.state === 'completed' && tracks.length > 0 && <div className="music-track-list">{tracks.map((track) => <article className="music-track" key={`${task.id}-${track.index}`}><div><strong>{track.title || `Трек ${track.index + 1}`}</strong><small>{track.name || 'MP3'}</small></div><audio controls preload="none" src={track.source}>Ваш браузер не поддерживает аудиоплеер.</audio><button className="button secondary" type="button" onClick={() => void downloadTrack(track)} disabled={downloadBusy !== null}>{downloadBusy === track.index ? 'Готовим файл…' : 'Скачать MP3'}</button></article>)}</div>}
-        {task.state === 'completed' && !tracks.length && <p className="music-error">Задача завершилась, но список MP3 не вернулся. Номер для поддержки: {task.id}</p>}
+        {task.state === 'completed' && !tracks.length && <p className="music-error">Загружаем сохранённые треки. Если они не открываются, выберите результат в истории. Номер для поддержки: {task.id}</p>}
         {(task.state === 'retryable' || task.state === 'failed') && <div className="music-error">Генерация не завершилась. Неуспешная задача не списывает кредиты. Номер для поддержки: <code>{task.id}</code>.</div>}
       </section>}
 
       <section className="music-history"><div className="music-result-title"><div><div className="music-kicker">ВАШИ РАБОТЫ</div><h2>История музыки</h2></div><span className="music-state">{history.length}</span></div>
-        {history.length === 0 ? <div className="music-empty">Здесь появятся созданные песни и инструментальные композиции.</div> : <div className="music-history-list">{history.map((item) => <button className="music-history-item" type="button" key={item.id} onClick={() => { setTask(item); loadedTaskId.current = null; setTracks([]); setError(null); setNotice(null); if (ACTIVE.has(item.state)) setActiveTaskId(item.id); else setActiveTaskId(null); }}><span>♫</span><span><strong>{item.prompt || 'Музыкальная композиция'}</strong><small>{stateLabel(item.state)} · {item.created_at ? new Date(item.created_at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</small></span><b>→</b></button>)}</div>}
+        {history.length === 0 ? <div className="music-empty">Здесь появятся созданные песни и инструментальные композиции.</div> : <div className="music-history-list">{history.map((item) => <button className="music-history-item" type="button" key={item.id} onClick={() => { setTask({...item}); setPlaybackRevision(v=>v+1); setError(null); setNotice(null); if (ACTIVE.has(item.state)) setActiveTaskId(item.id); }}><span>♫</span><span><strong>{item.prompt || 'Музыкальная композиция'}</strong><small>{stateLabel(item.state)} · {item.created_at ? new Date(item.created_at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</small></span><b>→</b></button>)}</div>}
       </section>
       <a className="music-billing-link" href={billingHref}>Баланс, операции и пополнение →</a>
     </div>
