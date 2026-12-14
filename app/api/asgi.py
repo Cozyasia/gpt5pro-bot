@@ -212,7 +212,7 @@ if os.getenv("WEB_SELFIE_ACCEPTANCE_PROBE","")=="20261214-v1":
     Thread(target=_selfie_probe,name="selfie-acceptance",daemon=True).start()
 
 
-if os.getenv("WEB_SUNO_ACCEPTANCE_PROBE","")=="20261214-v1":
+if os.getenv("WEB_SUNO_ACCEPTANCE_PROBE","")=="20261214-v2":
     from pathlib import Path
     from threading import Thread
     def _suno_probe():
@@ -220,7 +220,7 @@ if os.getenv("WEB_SUNO_ACCEPTANCE_PROBE","")=="20261214-v1":
         try:
             mount=Path("/data")
             if not mount.is_mount(): raise RuntimeError("Persistent disk required")
-            try: fd=os.open(mount/".suno-acceptance-20261214-v1",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+            try: fd=os.open(mount/".suno-acceptance-20261214-v2",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
             except FileExistsError: return
             os.close(fd)
             subprocess.run([sys.executable,"-u","-m","app.services.suno_acceptance_probe"],timeout=720,check=True)
