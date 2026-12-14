@@ -1,5 +1,11 @@
+import hmac
+import math
 import os
 from datetime import timedelta
+import re
+import shutil
+import subprocess
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
@@ -26,6 +32,7 @@ from app.services.tasks import as_utc
 from app.services.estimates import issue_estimate_token, verify_estimate_token
 from app.services.telegram_entitlements import EntitlementUnavailable, has_unlimited, has_owner_unlimited
 from app.services.model_catalog import default_model_for_kind, get_model_definition
+from app.providers.singing_video import provider_input_signature
 from app.workers.tasks import run_generation_task
 
 
@@ -336,8 +343,89 @@ def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str,
             resolved["reference_asset_id"] = asset.id
             resolved["reference_path"] = asset.storage_path
             resolved["mime_type"] = asset.mime_type
+    if str(payload.get("model_id") or "") == "music-video-vocal-clip":
+        audio_id = str(payload.get("audio_asset_id") or "").strip()
+        if not audio_id:
+            raise HTTPException(status_code=409, detail="Загрузите исходную аудиодорожку")
+        with db.session() as session:
+            audio = session.get(Asset, audio_id)
+            if audio is None or audio.user_id != user.id or not audio.uploaded_at or not audio.storage_path:
+                raise HTTPException(status_code=409, detail="Загруженный аудиофайл не найден")
+            if audio.mime_type not in {
+                "audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav",
+                "audio/mp4", "audio/x-m4a", "audio/aac", "audio/x-aac",
+            }:
+                raise HTTPException(status_code=400, detail="Загрузите MP3, WAV, M4A или AAC")
+            audio_path = Path(audio.storage_path)
+            if not audio_path.is_file():
+                raise HTTPException(status_code=409, detail="Исходная аудиодорожка недоступна")
+            ffprobe = shutil.which("ffprobe")
+            if not ffprobe:
+                raise HTTPException(status_code=503, detail="На сервере не настроена проверка длительности аудио")
+            try:
+                result = subprocess.run(
+                    [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nk=1:nw=1", str(audio_path)],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                source_duration = float(result.stdout.strip())
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                raise HTTPException(status_code=400, detail="Не удалось прочитать длительность аудио") from exc
+            try:
+                clip_duration = int(payload.get("seconds") or 15)
+                start_seconds = float(payload.get("start_seconds") or 0)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail="Укажите начало и длительность фрагмента") from exc
+            if clip_duration not in {10, 15, 30, 60}:
+                raise HTTPException(status_code=422, detail="Выберите 10, 15, 30 или 60 секунд")
+            if not math.isfinite(start_seconds) or start_seconds < 0 or start_seconds + clip_duration > source_duration + 0.05:
+                raise HTTPException(status_code=422, detail="Выбранный отрывок выходит за длительность песни")
+            resolved.update({
+                "audio_asset_id": audio.id,
+                "audio_path": str(audio_path),
+                "audio_mime_type": audio.mime_type,
+                "start_seconds": start_seconds,
+                "seconds": clip_duration,
+                "provider_model": "seedance-2-5",
+                "provider_task_id": task_id,
+                "music_video": True,
+            })
     resolved["output_path"] = str(Path(data_dir) / "generated" / str(user.id) / f"{task_id}.mp4")
     return resolved
+
+
+@router.get("/music-video/provider-input/{task_id}/{filename}")
+def get_music_video_provider_input(
+    task_id: str,
+    filename: str,
+    expires: int,
+    signature: str,
+    request: Request,
+    db: Database = Depends(get_database),
+):
+    """Short-lived public audio URL fetched by Kling; access is signed per task/file."""
+    if not re.fullmatch(r"[0-9a-f-]{36}", task_id) or not re.fullmatch(r"audio_\d+\.wav", filename):
+        raise HTTPException(status_code=404, detail="Provider input not found")
+    now = int(time.time())
+    if expires < now or expires > now + 1800:
+        raise HTTPException(status_code=404, detail="Provider input link expired")
+    expected = provider_input_signature(request.app.state.token_secret, task_id, filename, expires)
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(status_code=404, detail="Provider input not found")
+    with db.session() as session:
+        task = session.get(GenerationTask, task_id)
+        if (
+            task is None
+            or task.kind != "video"
+            or task.state is not TaskState.RUNNING
+            or not isinstance(task.payload, dict)
+            or task.payload.get("model_id") != "music-video-vocal-clip"
+        ):
+            raise HTTPException(status_code=404, detail="Provider input not found")
+    root = (Path(request.app.state.config.data_dir) / "music-video-input" / task_id).resolve()
+    target = (root / filename).resolve()
+    if root not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Provider input not found")
+    return FileResponse(target, media_type="audio/wav", filename=filename, headers={"Cache-Control": "no-store"})
 
 
 def public_task_result(task: GenerationTask) -> object:
@@ -398,6 +486,7 @@ def public_task_result(task: GenerationTask) -> object:
                 "model": result.get("model"),
                 "seconds": result.get("seconds"),
                 "size": result.get("size"),
+                "audio_start_seconds": result.get("audio_start_seconds"),
             }
         if result.get("video_url"):
             return result

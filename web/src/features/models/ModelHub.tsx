@@ -9,6 +9,29 @@ const MODEL_REFERENCE_DB = 'neyronix-model-workspace';
 const MODEL_REFERENCE_STORE = 'files';
 const MODEL_REFERENCE_KEY = 'latest';
 const MODEL_COLLATOR = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+const MUSIC_VIDEO_MODEL_ID = 'music-video-vocal-clip';
+
+type MusicVideoQuote = { credits: number; estimateToken: string; payload: Record<string, unknown> };
+
+function formatTimecode(value: number) {
+  const safe = Math.max(0, Math.floor(value));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  return hours
+    ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function parseTimecode(value: string) {
+  const match = value.trim().match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hours = Number(match[1] || 0);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3]);
+  if (minutes > 59 || seconds > 59) return null;
+  return hours * 3600 + minutes * 60 + seconds;
+}
 
 type ModelWorkspaceState = { category?: string; selectedId?: string; prompt?: string };
 type PendingModelQuote = { modelId: string; kind: string; prompt: string; reference: File | null; payload: Record<string, unknown>; estimate: Awaited<ReturnType<typeof apiClient.estimate>>; idempotencyKey: string };
@@ -131,6 +154,7 @@ function taskStateLabel(state: string) {
 const fallbackModels: ModelDefinition[] = [
   { id: 'gpt-chat', name: 'GPT / NEYRONIX Chat', vendor: 'OpenAI / Comet', category: 'text', kind: 'text', description: 'Тексты, документы, анализ и рабочие материалы.', input_types: ['text', 'document', 'image'], tags: ['чат', 'документы'], credits: 1, status: 'ready', web_enabled: true, telegram_enabled: true, source: 'native', room_status: 'ready' },
   { id: 'openai-images', name: 'Images', vendor: 'OpenAI', category: 'image', kind: 'image', description: 'Генерация визуалов и рабочих материалов.', input_types: ['text', 'image'], tags: ['генерация', 'визуал'], credits: 10, status: 'ready', web_enabled: true, telegram_enabled: true, source: 'native', room_status: 'ready' },
+  { id: MUSIC_VIDEO_MODEL_ID, name: 'Вокальный клип', vendor: 'NEYRONIX · Seedance + Kling', category: 'video', kind: 'video', description: 'Загрузите портрет и свою песню, выберите точный отрывок и получите вертикальный клип с синхронизацией губ.', input_types: ['text', 'image', 'audio'], capabilities: ['Свой MP3/WAV/M4A', 'Выбор таймкода', 'Прослушивание фрагмента', 'Audio-driven lip-sync'], tags: ['вокальный клип', 'припев', 'таймкод', 'lip-sync'], credits: null, status: 'not_configured', web_enabled: false, telegram_enabled: true, source: 'native', room_status: 'planned' },
   { id: 'runway-image-video', name: 'Runway', vendor: 'Runway / Comet', category: 'video', kind: 'video', description: 'Оживление фото и image-to-video.', input_types: ['image', 'text'], tags: ['image-to-video', 'оживление'], credits: 30, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
   { id: 'kling-video', name: 'Kling', vendor: 'Kling / Comet', category: 'video', kind: 'video', description: 'Динамичные Reels и Shorts из текста или изображения.', input_types: ['text', 'image'], tags: ['text-to-video', 'Reels'], credits: 40, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
   { id: 'sora-2-video', name: 'Sora 2', vendor: 'OpenAI / Comet', category: 'video', kind: 'video', description: 'Короткие кинематографичные сцены по описанию.', input_types: ['text'], tags: ['text-to-video', 'сцены'], credits: 50, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
@@ -166,12 +190,14 @@ function resultValue(task: Task | null, mediaUrl: string | null, mediaError: str
   if (typeof task.result === 'string') return <pre className="model-result-text">{displayText(task.result)}</pre>;
   const value = task.result as Record<string, unknown>;
   const videoRawUrl = typeof value.video_url === 'string' ? value.video_url : null;
+  const audioStart = typeof value.audio_start_seconds === 'number' ? value.audio_start_seconds : null;
+  const audioDuration = typeof value.seconds === 'number' ? value.seconds : null;
   const rawUrl = typeof value.image_url === 'string' ? value.image_url : videoRawUrl || (typeof value.url === 'string' ? value.url : null);
   const isProtectedVideo = Boolean(videoRawUrl && videoRawUrl.startsWith('/api/'));
   const protectedPhoto = Boolean(!videoRawUrl && rawUrl?.startsWith('/api/'));
   if ((isProtectedVideo || protectedPhoto) && !mediaUrl) return <p>{mediaError || 'Подготавливаем результат…'}</p>;
   const url = mediaUrl || (rawUrl ? apiMediaUrl(rawUrl) : null);
-  if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><div className="model-result-actions">{onDownload && isProtectedVideo ? <button className="button primary" type="button" onClick={onDownload}>Скачать видео ↓</button> : <a className="button primary" href={url} download={"neyronix-video-" + task.id + ".mp4"}>Скачать видео ↓</a>}<small>Файл сохранится в загрузки устройства.</small></div></div>;
+  if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline />{audioStart !== null && audioDuration !== null && <small>Фрагмент исходной песни: {formatTimecode(audioStart)}–{formatTimecode(audioStart + audioDuration)}.</small>}<div className="model-result-actions">{onDownload && isProtectedVideo ? <button className="button primary" type="button" onClick={onDownload}>Скачать видео ↓</button> : <a className="button primary" href={url} download={"neyronix-video-" + task.id + ".mp4"}>Скачать видео ↓</a>}<small>Файл сохранится в загрузки устройства.</small></div></div>;
   if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" />{protectedPhoto && onDownload ? <button className="button primary" type="button" onClick={onDownload}>Скачать изображение ↓</button> : <a className="model-result-link" href={url} download={url.startsWith("data:image/")?"neyronix-image-"+task.id:undefined} target="_blank" rel="noreferrer">Открыть результат ↗</a>}</div>;
   return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
 }
@@ -190,6 +216,16 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   const [referencePreview, setReferencePreview] = useState<string | null>(null);
   const [referenceRestored, setReferenceRestored] = useState(false);
   const [referenceSaving, setReferenceSaving] = useState(false);
+  const [musicAudioFile, setMusicAudioFile] = useState<File | null>(null);
+  const [musicAudioUrl, setMusicAudioUrl] = useState<string | null>(null);
+  const [musicAudioDuration, setMusicAudioDuration] = useState(0);
+  const [musicClipDuration, setMusicClipDuration] = useState(15);
+  const [musicClipStart, setMusicClipStart] = useState(0);
+  const [musicTimecode, setMusicTimecode] = useState('00:00');
+  const [musicSegmentPlaying, setMusicSegmentPlaying] = useState(false);
+  const [musicVideoAssets, setMusicVideoAssets] = useState<{ imageId: string; audioId: string } | null>(null);
+  const [musicVideoQuote, setMusicVideoQuote] = useState<MusicVideoQuote | null>(null);
+  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingQuote, setPendingQuote] = useState<PendingModelQuote | null>(null);
   const availableModels = useMemo(() => models.filter((model) => (!workspaceScope || !initialCategory || model.category === initialCategory) && (!requireImageReference || (model.category === 'image' && model.web_enabled && model.status === 'ready' && model.image_edit_enabled === true))), [models, workspaceScope, initialCategory, requireImageReference]);
@@ -236,6 +272,11 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   const mediaResult=task?.state==='completed' && task.result && typeof task.result==='object'?task.result as Record<string,unknown>:null;
   const rawProtectedUrl=task?.kind==='image'?mediaResult?.image_url:task?.kind==='video'?mediaResult?.video_url:null;
   const protectedMediaUrl=typeof rawProtectedUrl==='string' && rawProtectedUrl.startsWith('/api/')?rawProtectedUrl:null;
+  useEffect(() => {
+    if (!musicAudioUrl) return undefined;
+    return () => URL.revokeObjectURL(musicAudioUrl);
+  }, [musicAudioUrl]);
+
   useEffect(()=>{
     setVideoMediaUrl(null);setVideoMediaError(null);
     if(!protectedMediaUrl || !task || !isAuthenticated) return;
@@ -271,6 +312,7 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   }, [initialTasks, category, workspaceScope]);
 
   const selected = availableModels.find((model) => model.id === selectedId) || availableModels[0];
+  const isMusicVideo = selected?.id === MUSIC_VIDEO_MODEL_ID;
   const filtered = useMemo(() => availableModels.filter((model) => {
     const matchesCategory = category === 'all' || model.category === category;
     const haystack = (model.name + ' ' + displayText(model.vendor) + ' ' + displayText(model.description) + ' ' + displayText(model.tags.join(' '))).toLowerCase();
@@ -307,21 +349,84 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
   };
 
   const supportsReference = Boolean(
-    selected?.web_enabled && (
+    isMusicVideo || (selected?.web_enabled && (
       (selected.category === 'image' && selected.image_edit_enabled)
       || (selected.category === 'video' && selected.video_image_to_video_enabled)
-    ),
+    )),
   );
+
+  const invalidateMusicQuote = () => setMusicVideoQuote(null);
 
   const chooseReference = (file: File | null) => {
     setPendingQuote(null);
     if(file && (!['image/png','image/jpeg','image/webp'].includes(file.type)||!file.size||file.size>12*1024*1024)){setError('Выберите PNG, JPEG или WebP до 12 МБ.');return;}
+    setMusicVideoAssets(null);
+    invalidateMusicQuote();
     setReferenceFile(file);
     setReferencePreview(file ? URL.createObjectURL(file) : null);
     setReferenceSaving(Boolean(file));
     const saved = file ? saveReferenceFile(file, workspaceScope) : clearSavedReferenceFile(workspaceScope);
     void saved.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось сохранить изображение в браузере.'))
       .finally(() => setReferenceSaving(false));
+  };
+
+  const chooseMusicAudio = (file: File | null) => {
+    if (file && file.size > 50_000_000) {
+      setError('Аудиофайл должен быть меньше 50 МБ.');
+      return;
+    }
+    if (file && !(/\.(?:mp3|wav|m4a|aac)$/i.test(file.name) || /^audio\/(?:mpeg|mp3|wav|x-wav|mp4|x-m4a|aac|x-aac)$/i.test(file.type))) {
+      setError('Поддерживаются MP3, WAV, M4A и AAC.');
+      return;
+    }
+    setError(null);
+    musicAudioRef.current?.pause();
+    setMusicSegmentPlaying(false);
+    setMusicAudioFile(file);
+    setMusicAudioUrl(file ? URL.createObjectURL(file) : null);
+    setMusicAudioDuration(0);
+    setMusicClipStart(0);
+    setMusicTimecode('00:00');
+    setMusicVideoAssets(null);
+    invalidateMusicQuote();
+  };
+
+  const setMusicStart = (value: number) => {
+    const maxStart = Math.floor(Math.max(0, musicAudioDuration - musicClipDuration));
+    const safe = Math.min(maxStart, Math.max(0, Number.isFinite(value) ? value : 0));
+    musicAudioRef.current?.pause();
+    setMusicSegmentPlaying(false);
+    setMusicClipStart(safe);
+    setMusicTimecode(formatTimecode(safe));
+    invalidateMusicQuote();
+  };
+
+  const playMusicSegment = () => {
+    const player = musicAudioRef.current;
+    if (!player || !musicAudioUrl) return;
+    const typedStart = parseTimecode(musicTimecode);
+    const maxStart = Math.floor(Math.max(0, musicAudioDuration - musicClipDuration));
+    if (typedStart === null || typedStart > maxStart) {
+      setError(typedStart === null ? 'Введите таймкод в формате ММ:СС, например 01:14.' : 'В песне не хватает времени для такого отрывка.');
+      return;
+    }
+    if (Math.abs(typedStart - musicClipStart) > 0.01) setMusicStart(typedStart);
+    player.currentTime = typedStart;
+    setError(null);
+    setMusicSegmentPlaying(true);
+    void player.play().catch(() => setMusicSegmentPlaying(false));
+  };
+
+  const chooseMusicDuration = (duration: number) => {
+    setMusicClipDuration(duration);
+    const maxStart = Math.floor(Math.max(0, musicAudioDuration - duration));
+    musicAudioRef.current?.pause();
+    setMusicSegmentPlaying(false);
+    if (musicClipStart > maxStart) {
+      setMusicClipStart(maxStart);
+      setMusicTimecode(formatTimecode(maxStart));
+    }
+    invalidateMusicQuote();
   };
 
   const poll = async (taskId: string): Promise<Task> => {
@@ -380,7 +485,64 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
     }
     setBusy(true); setError(null); setNotice(null);
     try {
-      if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-генерация для этой модели ещё не подключена.');
+      if (!isMusicVideo && (!selected.web_enabled || selected.status !== 'ready')) throw new Error(selected.warning || 'Web-генерация для этой модели ещё не подключена.');
+      if (isMusicVideo) {
+        const typedStart = parseTimecode(musicTimecode);
+        const maxStart = Math.floor(Math.max(0, musicAudioDuration - musicClipDuration));
+        if (typedStart === null) throw new Error('Введите таймкод начала в формате ММ:СС, например 01:14.');
+        if (typedStart > maxStart) throw new Error('Выбранный таймкод не оставляет места для всего отрывка. Выберите более раннее начало.');
+        if (Math.abs(typedStart - musicClipStart) > 0.01) {
+          setMusicStart(typedStart);
+          setNotice(`Таймкод установлен на ${formatTimecode(typedStart)}. Прослушайте обновлённый отрывок и нажмите ещё раз.`);
+          return;
+        }
+        if (!referenceFile) throw new Error('Загрузите портрет исполнителя.');
+        if (!musicAudioFile || !musicAudioDuration) throw new Error('Загрузите и прослушайте исходную песню.');
+        if (musicAudioDuration < musicClipDuration || musicClipStart + musicClipDuration > musicAudioDuration + 0.05) {
+          throw new Error('Выбранный отрывок выходит за длительность песни. Уменьшите длительность или выберите другое начало.');
+        }
+        if (!musicVideoQuote) {
+          const projects = await apiClient.getProjects();
+          const project = projects.find((item) => item.name === 'Вокальные клипы') || await apiClient.createProject('Вокальные клипы');
+          let assets = musicVideoAssets;
+          if (!assets) {
+            const imageAsset = await apiClient.createAsset(project.id, referenceFile);
+            await apiClient.uploadAsset(imageAsset.id, referenceFile);
+            const extensionMime = /\.wav$/i.test(musicAudioFile.name) ? 'audio/wav'
+              : /\.(?:m4a|mp4)$/i.test(musicAudioFile.name) ? 'audio/mp4'
+                : /\.aac$/i.test(musicAudioFile.name) ? 'audio/aac' : 'audio/mpeg';
+            const acceptedAudioTypes = ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/x-aac'];
+            const audioType = acceptedAudioTypes.includes(musicAudioFile.type) ? musicAudioFile.type : extensionMime;
+            const normalizedAudio = new File([musicAudioFile], musicAudioFile.name, { type: audioType });
+            const audioAsset = await apiClient.createAsset(project.id, normalizedAudio);
+            await apiClient.uploadAsset(audioAsset.id, normalizedAudio);
+            assets = { imageId: imageAsset.id, audioId: audioAsset.id };
+            setMusicVideoAssets(assets);
+          }
+          const payload: Record<string, unknown> = {
+            prompt: prompt.trim(), model_id: MUSIC_VIDEO_MODEL_ID,
+            asset_ids: [assets.imageId, assets.audioId],
+            reference_asset_id: assets.imageId, audio_asset_id: assets.audioId,
+            start_seconds: Number(musicClipStart.toFixed(2)), seconds: musicClipDuration,
+          };
+          const estimate = await apiClient.estimate('video', payload);
+          setMusicVideoQuote({ credits: estimate.credits, estimateToken: estimate.estimate_token, payload });
+          setNotice(`Отрывок ${formatTimecode(musicClipStart)}–${formatTimecode(musicClipStart + musicClipDuration)} · ${musicClipDuration} сек. Стоимость: ${estimate.credits} кредитов. Нажмите ещё раз, чтобы подтвердить запуск.`);
+          return;
+        }
+        const confirmed = await apiClient.confirm({
+          kind: 'video', payload: musicVideoQuote.payload,
+          idempotency_key: 'web-vocal-video-' + crypto.randomUUID(),
+          estimated_credits: musicVideoQuote.credits,
+          estimate_token: musicVideoQuote.estimateToken,
+        });
+        updateTask(confirmed);
+        const completed = await poll(confirmed.id);
+        if (completed.state !== 'completed') throw new Error(completed.error || 'Вокальный клип не завершён.');
+        setMusicVideoQuote(null);
+        setNotice(`Клип готов. Использован отрывок ${formatTimecode(musicClipStart)}–${formatTimecode(musicClipStart + musicClipDuration)} исходной песни.`);
+        return;
+      }
       let quote = requireConfirmation ? activeQuote : null;
       if (!quote) {
       const payload: Record<string, unknown> = { prompt: prompt.trim(), model_id: selected.id };
@@ -451,13 +613,49 @@ export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks 
         {selected.warning && <div className="model-warning">⚠️ {displayText(selected.warning)}</div>}
         {error && <div className="alert" role="alert">{displayText(error)}</div>}
         {notice && <div className="medical-notice" role="status">{displayText(notice)}</div>}
-        {!selected.web_enabled ? <div className="model-room-pending"><strong>Web-генерация пока не подключена</strong><p>Модель отображается в каталоге, но запуск генерации для неё ещё недоступен.</p></div> : <form onSubmit={submit}>
-          <label className="model-prompt"><span>{referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => { setPrompt(event.target.value); setPendingQuote(null); }} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
-          {supportsReference && <label className="model-reference-upload"><span>{selected.category === 'video' ? 'Исходное изображение для image-to-video' : 'Референс для редактирования'}</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={!referenceRestored || referenceSaving} onChange={(event) => chooseReference(event.target.files?.[0] || null)} /><small>{selected.category === 'video' ? 'Seedance сохранит исходный кадр как основу и добавит описанное движение.' : 'GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.'}</small></label>}
+        {!selected.web_enabled && !isMusicVideo ? <div className="model-room-pending"><strong>Web-генерация пока не подключена</strong><p>Модель отображается в каталоге, но запуск генерации для неё ещё недоступен.</p></div> : <form onSubmit={submit}>
+          {isMusicVideo && !selected.web_enabled && <div className="model-room-pending"><strong>Генерация клипа пока не подключена</strong><p>Загрузку песни, выбор таймкода и прослушивание можно подготовить здесь. Кнопка запуска станет доступна после подключения Seedance и Kling.</p></div>}
+          <label className="model-prompt"><span>{isMusicVideo ? 'Что происходит в клипе' : referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => { setPrompt(event.target.value); if (isMusicVideo) invalidateMusicQuote(); }} placeholder={`Например: ${isMusicVideo ? 'один исполнитель поёт припев, мягкий сценический свет, плавный наезд камеры, вертикально 9:16' : selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
+          {supportsReference && <label className="model-reference-upload"><span>{isMusicVideo ? 'Портрет исполнителя' : selected.category === 'video' ? 'Исходное изображение для image-to-video' : 'Референс для редактирования'}</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={!referenceRestored || referenceSaving} onChange={(event) => chooseReference(event.target.files?.[0] || null)} /><small>{isMusicVideo ? 'Один человек, лицо хорошо видно и направлено к камере.' : selected.category === 'video' ? 'Seedance сохранит исходный кадр как основу и добавит описанное движение.' : 'GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.'}</small></label>}
           {referencePreview && <div className="model-reference-preview-wrap"><img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" /><div className="model-reference-preview-actions"><small>{referenceSaving ? 'Сохраняем изображение…' : 'Изображение сохранено в браузере'}</small><button className="model-reference-remove" type="button" onClick={() => chooseReference(null)}>Убрать изображение</button></div></div>}{!supportsReference && referenceFile && <small>Для выбранной модели загрузка изображения недоступна; файл сохранён и не будет отправлен.</small>}
+          {isMusicVideo && <div className="music-video-audio-panel">
+            <label className="model-reference-upload"><span>Своя песня или вокальный MP3</span><input type="file" accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,audio/x-aac,.mp3,.wav,.m4a,.aac" onChange={(event) => { chooseMusicAudio(event.target.files?.[0] || null); event.target.value = ''; }} /><small>Загрузите песню целиком и перемотайте её к припеву. Затем задайте начало таймкодом или ползунком и прослушайте выбранный отрывок. Песня не заменяется генерацией Suno.</small></label>
+            {musicAudioFile && <div className="music-video-audio-controls">
+              <strong>{musicAudioFile.name}</strong>
+              {musicAudioUrl && <audio ref={musicAudioRef} className="music-video-audio-player" src={musicAudioUrl} controls preload="metadata"
+                onLoadedMetadata={(event) => {
+                  const duration = Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0;
+                  setMusicAudioDuration(duration);
+                  const maxStart = Math.floor(Math.max(0, duration - musicClipDuration));
+                  if (musicClipStart > maxStart) setMusicStart(maxStart);
+                }}
+                onTimeUpdate={(event) => {
+                  const player = event.currentTarget;
+                  if (musicSegmentPlaying && player.currentTime >= musicClipStart + musicClipDuration) {
+                    player.pause();
+                    player.currentTime = musicClipStart + musicClipDuration;
+                    setMusicSegmentPlaying(false);
+                  }
+                }}
+                onPlay={() => setMusicSegmentPlaying(true)}
+                onPause={() => setMusicSegmentPlaying(false)} />}
+              <div className="music-video-duration-options" aria-label="Длительность фрагмента">
+                {[10, 15, 30, 60].map((duration) => <button key={duration} type="button" className={musicClipDuration === duration ? 'active' : ''} disabled={musicAudioDuration > 0 && duration > musicAudioDuration} onClick={() => chooseMusicDuration(duration)}>{duration} сек</button>)}
+              </div>
+              <label className="music-video-timecode"><span>Начало выбранного отрывка</span><input value={musicTimecode} inputMode="numeric" placeholder="01:14" onChange={(event) => { setMusicTimecode(event.target.value); invalidateMusicQuote(); }} onBlur={() => {
+                const parsed = parseTimecode(musicTimecode);
+                if (parsed === null) setError('Введите таймкод в формате ММ:СС, например 01:14.');
+                else if (parsed > Math.floor(Math.max(0, musicAudioDuration - musicClipDuration))) setError('В песне не хватает времени для такого отрывка.');
+                else { setError(null); setMusicStart(parsed); }
+              }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); const parsed = parseTimecode(musicTimecode); if (parsed !== null) setMusicStart(parsed); } }} /><small>Формат ММ:СС, например 01:14. Длительность трека: {musicAudioDuration ? formatTimecode(musicAudioDuration) : 'считываем…'}.</small></label>
+              <input className="music-video-timeline" type="range" min={0} max={Math.floor(Math.max(0, musicAudioDuration - musicClipDuration))} step={1} value={Math.min(musicClipStart, Math.floor(Math.max(0, musicAudioDuration - musicClipDuration)))} disabled={!musicAudioDuration || musicAudioDuration < musicClipDuration} onChange={(event) => setMusicStart(Number(event.target.value))} aria-label="Начало музыкального фрагмента" />
+              <div className="music-video-segment-summary"><span>{formatTimecode(musicClipStart)}–{formatTimecode(musicClipStart + musicClipDuration)} · {musicClipDuration} сек</span><button type="button" className="button ghost" disabled={!musicAudioDuration || musicAudioDuration < musicClipDuration} onClick={playMusicSegment}>{musicSegmentPlaying ? 'Отрывок играет…' : '▶ Прослушать отрывок'}</button></div>
+              <button type="button" className="model-reference-remove" onClick={() => chooseMusicAudio(null)}>Убрать песню</button>
+            </div>}
+          </div>}
           {requireImageReference && !referenceFile && <p>Загрузите изображение, которое вы вправе редактировать.</p>}
           {activeQuote && <div className="medical-notice" role="status">Стоимость: {activeQuote.estimate.credits} кредитов. Генерация ещё не запущена.<button type="button" className="button ghost" disabled={busy} onClick={() => setPendingQuote(null)}>Отменить расчёт</button></div>}
-          <div className="model-submit-row"><span>{activeQuote ? `${activeQuote.estimate.credits} кредитов` : selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim() || (requireImageReference && (!referenceFile || !supportsReference))}>{busy ? 'Обрабатываем…' : !isAuthenticated ? 'Войти и запустить' : requireConfirmation ? (activeQuote ? 'Подтвердить и запустить ✨' : 'Рассчитать стоимость') : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
+          <div className="model-submit-row"><span>{isMusicVideo && musicVideoQuote ? `Цена подтверждена: ${musicVideoQuote.credits} кредитов` : activeQuote ? `${activeQuote.estimate.credits} кредитов` : selected.credits ? `Ориентировочно ${selected.credits} кредитов` : isMusicVideo ? 'Сначала увидите стоимость; запуск — только после второго нажатия.' : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim() || (requireImageReference && (!referenceFile || !supportsReference)) || (isMusicVideo && (!referenceFile || !musicAudioFile || !musicAudioDuration || musicAudioDuration < musicClipDuration))}>{busy ? 'Обрабатываем…' : !isAuthenticated ? 'Войти и запустить' : isMusicVideo ? (musicVideoQuote ? `Подтвердить запуск · ${musicVideoQuote.credits} кр.` : 'Проверить цену и отрывок') : requireConfirmation ? (activeQuote ? 'Подтвердить и запустить ✨' : 'Рассчитать стоимость') : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
         </form>}
 
       </section>}

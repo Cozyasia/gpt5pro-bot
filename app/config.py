@@ -145,6 +145,9 @@ class RuntimeConfig:
     comet_web_image_edit_models: tuple[str, ...]
     comet_web_video_models: tuple[str, ...]
     comet_web_video_credits: int
+    web_singing_video_enabled: bool
+    web_singing_video_credits_per_stage: int
+    web_public_api_url: str
     comet_catalog_enabled: bool
     comet_catalog_url: str
     comet_catalog_ttl_s: float
@@ -203,6 +206,9 @@ class RuntimeConfig:
                 DEFAULT_COMET_WEB_VIDEO_MODELS,
             ),
             comet_web_video_credits=max(1, env_int("COMET_WEB_VIDEO_CREDITS", 45)),
+            web_singing_video_enabled=env_bool("WEB_SINGING_VIDEO_ENABLED", False),
+            web_singing_video_credits_per_stage=max(1, env_int("WEB_SINGING_VIDEO_CREDITS_PER_STAGE", 45)),
+            web_public_api_url=_env("WEB_PUBLIC_API_URL", "https://neyronix-web-api.onrender.com").rstrip("/"),
             comet_catalog_enabled=env_bool("COMET_CATALOG_ENABLED", False),
             comet_catalog_url=_env("COMET_CATALOG_URL", "https://api.cometapi.com/api/models"),
             comet_catalog_ttl_s=env_float("COMET_CATALOG_TTL_S", 900.0),

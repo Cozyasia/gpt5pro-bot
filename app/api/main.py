@@ -34,6 +34,7 @@ from app.providers.comet import (
 from app.providers.selfie import SelfieProvider
 from app.providers.marketplace import MarketplaceProvider
 from app.providers.suno import suno_provider_from_env
+from app.providers.singing_video import SingingVideoProvider
 from app.providers.text import TextProvider
 from app.providers.vision import VisionProvider
 from app.providers.work_tools import WorkAnalysisProvider, WorkSpeechProvider
@@ -152,11 +153,13 @@ def create_app(
         comet_image_provider = app.state.providers.get("comet_image")
         comet_video_provider = app.state.providers.get("comet_video")
         suno_music_provider = app.state.providers.get("audio")
+        singing_video_provider = app.state.providers.get("singing_video")
         selfie_status = "ready" if selfie_provider and selfie_provider.available else "not_configured"
         comet_text_status = "ready" if comet_text_provider and comet_text_provider.available else "not_configured"
         comet_image_status = "ready" if comet_image_provider and comet_image_provider.available else "not_configured"
         comet_video_status = "ready" if comet_video_provider and comet_video_provider.available else "not_configured"
         suno_music_status = "ready" if suno_music_provider and suno_music_provider.available else "not_configured"
+        singing_video_status = "ready" if singing_video_provider and singing_video_provider.available else "not_configured"
         return {
             "status": "ok",
             "version": version,
@@ -166,6 +169,7 @@ def create_app(
             "comet_image_status": comet_image_status,
             "comet_video_status": comet_video_status,
             "suno_music_status": suno_music_status,
+            "singing_video_status": singing_video_status,
         }
 
     @app.post("/api/v1/auth/telegram")
@@ -374,6 +378,18 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         settings.comet_timeout_s,
         settings.data_dir,
     )
+    singing_video_provider = SingingVideoProvider(
+        CometOpenAIVideoClient(
+            settings.comet_api_key,
+            settings.comet_base_url,
+            settings.comet_timeout_s,
+        ),
+        model_allowlist=settings.comet_web_video_models,
+        enabled=settings.web_singing_video_enabled,
+        media_secret=settings.session_secret,
+        public_api_url=settings.web_public_api_url,
+        credits_per_stage=settings.web_singing_video_credits_per_stage,
+    )
     if not api_key:
         return {
             "text": TextProvider(_UnavailableTextClient()),
@@ -385,9 +401,10 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
             "comet_text": comet_text_provider,
             "comet_image": comet_image_provider,
             "comet_video": comet_video_provider,
-        "video_continue": ContinuationProvider(comet_video_provider),
+            "video_continue": ContinuationProvider(comet_video_provider),
             "marketplace": marketplace_provider,
             "audio": suno_music_provider,
+            "singing_video": singing_video_provider,
         }
     from openai import OpenAI
     from app.providers.openai import OpenAIImageClient, OpenAITextClient, OpenAIVisionClient
@@ -406,6 +423,7 @@ def _build_providers(settings: RuntimeConfig | None = None) -> dict:
         "video_continue": ContinuationProvider(comet_video_provider),
         "marketplace": marketplace_provider,
         "audio": suno_music_provider,
+        "singing_video": singing_video_provider,
     }
 
 
