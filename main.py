@@ -4583,6 +4583,14 @@ async def _stage_music_video_draft(
     if not context.user_data.get("vocal_audio_is_custom") and not context.user_data.get("vocal_source_selected_for_next"):
         context.user_data.pop("vocal_source_token", None)
     context.user_data.pop("music_video_pending_audio_token", None)
+    # A new draft must not inherit another draft’s selected excerpt or
+    # a stale identity keyframe. Preserve only the explicitly selected
+    # source track above.
+    for key in (
+        "music_video_segment_pending", "awaiting_music_video_segment_start",
+        "music_video_pending_keyframe", "music_video_pending_keyframe_url",
+    ):
+        context.user_data.pop(key, None)
     pack_fn = globals().get("_music_video_identity_pack")
     complete_fn = globals().get("_music_video_identity_complete")
     if callable(pack_fn) and callable(complete_fn):
@@ -4827,7 +4835,10 @@ async def _on_music_video_draft_callback(update: Update, context: ContextTypes.D
         if source_token and _load_vocal_artifact(q.from_user.id, source_token, "audio"):
             context.user_data["music_video_pending_prompt"] = prompt
             context.user_data["music_video_pending_scene_plan"] = scene_plan
-            context.user_data["music_video_pending_keyframe"] = img
+            # `img` is the uploaded scene reference, not the synthesized
+            # identity-preserving keyframe that _start_vocal_clip reuses.
+            context.user_data.pop("music_video_pending_keyframe", None)
+            context.user_data.pop("music_video_pending_keyframe_url", None)
             context.user_data["music_video_pending_audio_token"] = source_token
             await q.answer("Выберите фрагмент песни")
             await q.message.reply_text("✅ Сценарий принят. Перед генерацией клипа выберем и прослушаем точный фрагмент трека.")
@@ -12088,7 +12099,9 @@ async def _start_vocal_clip(
                 try:
                     await _reply_video_file(
                         update, persistent_path,
-                        f"AI-видеоклип с вокалом ✅ Один MP4 · ~{target_duration} сек · {scene_count} сцен"
+                        f"AI-видеоклип с вокалом ✅ Один MP4 · отрывок "
+                        f"{_format_music_video_timecode(source_start_s)}–"
+                        f"{_format_music_video_timecode(source_start_s + target_duration)} · {scene_count} сцен"
                     )
                 except Exception:
                     log.exception("completed vocal MP4 delivery failed; saved for retry")
