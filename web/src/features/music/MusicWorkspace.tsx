@@ -54,6 +54,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
   const [tracks, setTracks] = useState<LoadedTrack[]>([]);
   const [downloadBusy, setDownloadBusy] = useState<number | null>(null);
   const [unlimited,setUnlimited]=useState(false);
+  const [playbackRevision,setPlaybackRevision]=useState(0);
 
   useEffect(() => {
     const items = initialTasks.filter((item) => item.kind === 'audio');
@@ -124,7 +125,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
       cancelled = true;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [task?.id, task?.state, completedTracks,isAuthenticated]);
+  }, [task?.id, task?.state, completedTracks,isAuthenticated,playbackRevision]);
 
   const edit = (setter: (value: string) => void, value: string) => {
     setter(value);
@@ -136,7 +137,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
   const calculate = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    if (!prompt.trim() && !lyrics.trim()) {
+    if (!prompt.trim() && (preset==='instrumental' || !lyrics.trim())) {
       setError('Опишите идею композиции или добавьте текст песни.');
       return;
     }
@@ -262,10 +263,10 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
         <section className="music-section">
           <div className="music-kicker">02 · ИДЕЯ</div><h2>Опишите звучание и тему</h2>
           <label className="music-field">Описание композиции<textarea value={prompt} onChange={(event) => edit(setPrompt, event.target.value)} maxLength={4000} placeholder="Например: энергичный поп-рок, русский мужской вокал, песня о дороге и новой жизни, мощный припев…" /></label>
-          <label className="music-field">Текст песни <small>необязательно · если хотите задать свои слова</small><textarea value={lyrics} onChange={(event) => edit(setLyrics, event.target.value)} maxLength={4000} placeholder="Вставьте куплет и припев. Если оставить поле пустым, Suno создаст текст по описанию." /></label>
+          <label className="music-field">Текст песни <small>необязательно · если хотите задать свои слова</small><textarea disabled={preset==='instrumental'} value={lyrics} onChange={(event) => edit(setLyrics, event.target.value)} maxLength={4000} placeholder="Вставьте куплет и припев. Если оставить поле пустым, Suno создаст текст по описанию." /></label>
           <p className="music-hint">Не указывайте данные банковских карт и другую личную информацию. Площадка и сценарий запускаются через общий аккаунт NEYRONIX.</p>
         </section>
-        <div className="music-action-row"><span>{isAuthenticated ? `Баланс: ${balance === null ? '—' : `${balance} кредитов`}` : 'Стоимость будет показана до запуска.'}</span><button className="button primary" type="submit" disabled={busy || Boolean(activeTaskId)}>{busy && !quote ? 'Считаем…' : 'Рассчитать стоимость'}</button></div>
+        <div className="music-action-row"><span>{isAuthenticated ? `Баланс: ${unlimited?'∞':balance === null ? '—' : `${balance} кредитов`}` : 'Стоимость будет показана до запуска.'}</span><button className="button primary" type="submit" disabled={busy || Boolean(activeTaskId)}>{busy && !quote ? 'Считаем…' : 'Рассчитать стоимость'}</button></div>
       </form>
 
       {quote && <section className="music-quote"><div><div className="music-kicker">РАСЧЁТ ГОТОВ</div><h2>{quote.credits} кредитов</h2><p>Провайдер: {quote.provider}. Баланс: {unlimited?'∞':quote.balance === null ? 'не удалось проверить' : `${quote.balance} кредитов`}.</p><p>После подтверждения резервируется стоимость; списание — после получения готового результата.</p></div><button className="button primary" type="button" onClick={() => void launch()} disabled={busy || Boolean(activeTaskId)}>{busy ? 'Запускаем…' : `Подтвердить и создать за ${quote.credits} кр.`}</button></section>}
@@ -278,7 +279,7 @@ export function MusicWorkspace({ isAuthenticated = false, onRequireAuth, initial
       </section>}
 
       <section className="music-history"><div className="music-result-title"><div><div className="music-kicker">ВАШИ РАБОТЫ</div><h2>История музыки</h2></div><span className="music-state">{history.length}</span></div>
-        {history.length === 0 ? <div className="music-empty">Здесь появятся созданные песни и инструментальные композиции.</div> : <div className="music-history-list">{history.map((item) => <button className="music-history-item" type="button" key={item.id} onClick={() => { setTask({...item}); setError(null); setNotice(null); if (ACTIVE.has(item.state)) setActiveTaskId(item.id); else setActiveTaskId(null); }}><span>♫</span><span><strong>{item.prompt || 'Музыкальная композиция'}</strong><small>{stateLabel(item.state)} · {item.created_at ? new Date(item.created_at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</small></span><b>→</b></button>)}</div>}
+        {history.length === 0 ? <div className="music-empty">Здесь появятся созданные песни и инструментальные композиции.</div> : <div className="music-history-list">{history.map((item) => <button className="music-history-item" type="button" key={item.id} onClick={() => { setTask({...item}); setPlaybackRevision(v=>v+1); setError(null); setNotice(null); if (ACTIVE.has(item.state)) setActiveTaskId(item.id); }}><span>♫</span><span><strong>{item.prompt || 'Музыкальная композиция'}</strong><small>{stateLabel(item.state)} · {item.created_at ? new Date(item.created_at).toLocaleString('ru-RU', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</small></span><b>→</b></button>)}</div>}
       </section>
       <a className="music-billing-link" href={billingHref}>Баланс, операции и пополнение →</a>
     </div>
