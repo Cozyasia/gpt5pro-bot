@@ -1,4 +1,5 @@
 import hashlib
+import difflib
 import hmac
 # -*- coding: utf-8 -*-
 import os
@@ -2974,6 +2975,12 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _store_custom_vocal_source(update, context, raw, filename)
         return
 
+    # A full song sent at the song-choice step is an uploaded source track,
+    # not speech to transcribe as lyrics or a video brief.
+    if context.user_data.get("awaiting_vocal_clip_prompt") and audio and not voice:
+        await _store_custom_vocal_source(update, context, raw, filename)
+        return
+
     # Если пользователь на шаге выбора голоса прислал voice/audio, используем реальный голос без TTS.
     if context.user_data.get("awaiting_avatar_voice_choice"):
         context.user_data.pop("awaiting_avatar_voice_choice", None)
@@ -4152,7 +4159,7 @@ def _photoclip_action_kb(prefix: str = "act") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("📸 Загрузить фото", callback_data=f"{base}:photoclip_upload")],
         [InlineKeyboardButton("✅ Использовать последнее фото", callback_data=f"{base}:photoclip_last")],
-        [InlineKeyboardButton("🎤 Клип с вокалом / lip-sync", callback_data=f"{base}:vocalclip_prompt")],
+        [InlineKeyboardButton("🎤 Клип с вокалом / lip-sync", callback_data=f"{base}:vocalclip")],
         [InlineKeyboardButton("🎬 Кинематографичный клип", callback_data=f"{base}:pc_preset_cinematic")],
         [InlineKeyboardButton("📱 Reels / Shorts 9:16", callback_data=f"{base}:pc_preset_reels")],
         [InlineKeyboardButton("🏝 Travel / luxury клип", callback_data=f"{base}:pc_preset_luxury")],
@@ -4899,9 +4906,10 @@ def _vocal_clip_menu_text() -> str:
         "Для стабильного результата работает только с *одним человеком в кадре*.\n\n"
         "Последовательность:\n"
         "1) загрузите фронтальный портрет одного человека;\n"
-        "2) опишите песню для Suno *или загрузите свой вокальный трек*;\n"
+        "2) выберите: *создать новую песню в Suno* или *загрузить свой трек*;\n"
         "3) выберите сценарий и длительность вертикального клипа;\n"
-        "4) Seedance создаст видеоряд, а Kling синхронизирует губы по исходному аудио.\n\n"
+        "4) выберите фрагмент песни по таймкоду, прослушайте и подтвердите его;\n"
+        "5) только после подтверждения запустится видеоряд, а Kling синхронизирует губы по аудио.\n\n"
         "Важно: если на фото два человека, качество lip-sync резко падает. Для дуэта лучше делать две отдельные сцены по одному человеку."
     )
 
@@ -4912,7 +4920,7 @@ def _vocal_clip_action_kb(prefix: str = "act") -> InlineKeyboardMarkup:
         [InlineKeyboardButton("📸 Загрузить портрет 1 человека", callback_data=f"{base}:vocalclip_upload")],
         [InlineKeyboardButton("✅ Использовать последнее фото", callback_data=f"{base}:vocalclip_last")],
         [InlineKeyboardButton("🎵 Загрузить свою аудиодорожку", callback_data=f"{base}:vocalclip_audio")],
-        [InlineKeyboardButton("📝 Описать песню/клип", callback_data=f"{base}:vocalclip_prompt")],
+        [InlineKeyboardButton("🎼 Создать новую песню (Suno)", callback_data=f"{base}:vocalclip_prompt")],
         [InlineKeyboardButton("⬅️ Назад в Развлечения", callback_data="mode:fun" if prefix == "act" else "fun:back")],
     ])
 
@@ -11279,6 +11287,20 @@ def _music_video_segment_kb(token: str) -> InlineKeyboardMarkup:
     ])
 
 
+def _music_video_segment_options_kb(token: str, starts: list[int], kind: str, duration_s: int) -> InlineKeyboardMarkup:
+    rows = []
+    for start_s in starts[:3]:
+        start = _format_music_video_timecode(start_s)
+        end = _format_music_video_timecode(start_s + duration_s)
+        label = "🎤 Возможно припев" if kind == "repeat" else "🎧 Фрагмент с вокалом"
+        rows.append([InlineKeyboardButton(
+            f"{label} {start}–{end}",
+            callback_data=f"mvseg:pick:{token}:{int(start_s)}",
+        )])
+    rows.append([InlineKeyboardButton("⌨️ Ввести таймкод вручную", callback_data=f"mvseg:manual:{token}")])
+    return InlineKeyboardMarkup(rows)
+
+
 def _parse_music_video_timecode(value: str) -> float | None:
     match = re.fullmatch(r"\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?\s*", value or "")
     if not match:
@@ -11295,6 +11317,81 @@ def _format_music_video_timecode(seconds: float) -> str:
     hours, remainder = divmod(total, 3600)
     minutes, whole_seconds = divmod(remainder, 60)
     return f"{hours:02d}:{minutes:02d}:{whole_seconds:02d}" if hours else f"{minutes:02d}:{whole_seconds:02d}"
+
+
+def _music_video_excerpt_candidates_sync(source_audio: bytes, clip_duration_s: int, track_duration_s: float) -> tuple[list[int], str]:
+    """Suggest transcript-based repeated or vocal-heavy windows; never chooses or confirms one."""
+    bio = BytesIO(source_audio)
+    bio.name = "source_track.mp3"
+    response = _oai_stt_client().audio.transcriptions.create(
+        model=OPENAI_STT_MODEL,
+        file=bio,
+        response_format="verbose_json",
+        timestamp_granularities=["segment"],
+    )
+    segments = getattr(response, "segments", None)
+    if segments is None and isinstance(response, dict):
+        segments = response.get("segments")
+    parsed = []
+    for segment in segments or []:
+        get = segment.get if isinstance(segment, dict) else lambda key, default=None: getattr(segment, key, default)
+        try:
+            start_s, end_s = float(get("start", 0)), float(get("end", 0))
+            words = re.findall(r"[a-zа-яё0-9]+", str(get("text", "")).lower().replace("ё", "е"))
+        except (TypeError, ValueError):
+            continue
+        if end_s > start_s and words:
+            parsed.append((start_s, end_s, words))
+    if not parsed:
+        return [], "manual"
+
+    latest = max(0, int(track_duration_s - clip_duration_s))
+    stride = max(5, math.ceil(latest / 179))
+    starts = list(range(0, latest + 1, stride))
+    if not starts or starts[-1] != latest:
+        starts.append(latest)
+    windows = []
+    for start_s in starts:
+        tokens = [word for seg_start, seg_end, words in parsed
+                  if seg_end > start_s and seg_start < start_s + clip_duration_s
+                  for word in words]
+        windows.append((start_s, tokens))
+
+    repeated = []
+    for start_s, words in windows:
+        if len(words) < 5:
+            continue
+        best = 0.0
+        for other_start, other_words in windows:
+            if abs(other_start - start_s) < clip_duration_s or len(other_words) < 5:
+                continue
+            sequence_score = difflib.SequenceMatcher(None, words, other_words, autojunk=False).ratio()
+            left, right = set(words), set(other_words)
+            overlap_score = len(left & right) / max(1, len(left | right))
+            best = max(best, sequence_score, overlap_score)
+        if best >= 0.56:
+            repeated.append((best, start_s, len(words)))
+    if repeated:
+        ranked = sorted(repeated, key=lambda item: (-item[0], -item[2], item[1]))
+        selected = []
+        for _, start_s, _ in ranked:
+            if all(abs(start_s - prior) >= clip_duration_s for prior in selected):
+                selected.append(start_s)
+            if len(selected) == 3:
+                break
+        return selected, "repeat"
+
+    vocal = sorted(
+        ((len(words), start_s) for start_s, words in windows if len(words) >= 4),
+        key=lambda item: (-item[0], item[1]),
+    )
+    selected = []
+    for _, start_s in vocal:
+        if all(abs(start_s - prior) >= clip_duration_s for prior in selected):
+            selected.append(start_s)
+        if len(selected) == 3:
+            break
+    return selected, "vocal" if selected else "manual"
 
 
 async def _request_music_video_segment_start(
@@ -11332,22 +11429,36 @@ async def _request_music_video_segment_start(
     }
     context.user_data["awaiting_music_video_segment_start"] = True
     latest = max(0.0, track_duration - clip_duration)
+    try:
+        candidate_starts, candidate_kind = await asyncio.to_thread(
+            _music_video_excerpt_candidates_sync, source, clip_duration, track_duration
+        )
+    except Exception:
+        log.info("Transcript excerpt suggestions unavailable; keeping manual timecode entry", exc_info=True)
+        candidate_starts, candidate_kind = [], "manual"
+    context.user_data["music_video_segment_pending"]["candidate_starts"] = candidate_starts
+    context.user_data["music_video_segment_pending"]["candidate_kind"] = candidate_kind
+    choices = (
+        "Ни одна кнопка не запускает видео: сначала пришлю выбранный отрывок на прослушивание."
+        if candidate_starts else
+        "Можно выбрать начало вручную; если расшифровка недоступна, это не мешает продолжить."
+    )
     await message.reply_text(
-        f"🎵 Трек: {_format_music_video_timecode(track_duration)}. Клип: {clip_duration} сек.\n\n"
-        f"Прослушайте полный трек выше, найдите начало припева и пришлите таймкод в формате ММ:СС "
-        f"(например, 01:14; начало песни — 00:00). Доступный диапазон: "
-        f"00:00–{_format_music_video_timecode(latest)}.\n"
-        "Я вырежу и пришлю именно этот фрагмент на прослушивание. Видеогенерация начнётся только после вашего подтверждения."
+        f"🎵 Трек: {_format_music_video_timecode(track_duration)}. Длина фрагмента: {clip_duration} сек.\n\n"
+        f"Выберите подсказку ниже или введите начало сами в формате ММ:СС. Доступный диапазон: "
+        f"00:00–{_format_music_video_timecode(latest)}. {choices}",
+        reply_markup=_music_video_segment_options_kb(token, candidate_starts, candidate_kind, clip_duration),
     )
     return True
 
 
-async def _preview_music_video_segment(message, context: ContextTypes.DEFAULT_TYPE, start_s: float) -> bool:
+async def _preview_music_video_segment(message, context: ContextTypes.DEFAULT_TYPE, start_s: float, *, user_id: int | None = None) -> bool:
     pending = context.user_data.get("music_video_segment_pending")
     if not isinstance(pending, dict):
         await message.reply_text("Выбор фрагмента устарел. Откройте клип и подтвердите сценарий заново.")
         return False
-    user_id = message.from_user.id if getattr(message, "from_user", None) else 0
+    context.user_data.pop("awaiting_music_video_segment_start", None)
+    user_id = user_id or (message.from_user.id if getattr(message, "from_user", None) else 0)
     source_token = str(pending.get("source_token") or "")
     source = _load_vocal_artifact(user_id, source_token, "audio")
     duration = int(pending.get("duration_s") or 0)
@@ -11378,16 +11489,34 @@ async def _preview_music_video_segment(message, context: ContextTypes.DEFAULT_TY
 async def _on_music_video_segment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     parts = (query.data or "").split(":")
+    action = parts[1] if len(parts) > 1 else ""
     pending = context.user_data.get("music_video_segment_pending")
-    if len(parts) != 3 or parts[1] not in {"confirm", "retry"} or not isinstance(pending, dict) or parts[2] != pending.get("token"):
+    expected_shape = (len(parts) == 4 and action == "pick") or (len(parts) == 3 and action in {"confirm", "retry", "manual"})
+    token = parts[2] if len(parts) >= 3 else ""
+    if not expected_shape or not isinstance(pending, dict) or token != pending.get("token"):
         await query.answer("Выбор фрагмента устарел")
         return
-    if parts[1] == "retry":
-        pending.pop("start_s", None)
-        context.user_data["music_video_segment_pending"] = pending
+    if action in {"retry", "manual"}:
+        if action == "retry":
+            pending.pop("start_s", None)
+            context.user_data["music_video_segment_pending"] = pending
         context.user_data["awaiting_music_video_segment_start"] = True
-        await query.answer("Пришлите новое начало")
-        await query.message.reply_text("Напишите новое начало фрагмента в формате ММ:СС, например 01:14.")
+        with contextlib.suppress(BadRequest):
+            await query.answer("Введите таймкод")
+        await query.message.reply_text(
+            "Напишите начало фрагмента в формате ММ:СС, например 01:14. "
+            "Видео не начнётся, пока вы не прослушаете и не подтвердите отрывок."
+        )
+        return
+    if action == "pick":
+        try:
+            start_s = float(int(parts[3]))
+        except (TypeError, ValueError):
+            await query.answer("Некорректный таймкод")
+            return
+        with contextlib.suppress(BadRequest):
+            await query.answer("Готовлю фрагмент для прослушивания")
+        await _preview_music_video_segment(query.message, context, start_s, user_id=query.from_user.id)
         return
     if pending.get("start_s") is None:
         await query.answer("Сначала выберите и прослушайте фрагмент")
@@ -11417,7 +11546,6 @@ async def _on_music_video_segment_callback(update: Update, context: ContextTypes
         scene_plan=pending["scene_plan"],
         source_start_s=float(pending["start_s"]),
     )
-
 
 def _music_video_audio_job_kb(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
@@ -20478,6 +20606,17 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await _store_custom_vocal_source(update, context, raw, filename)
             return
 
+        # If a song brief is active, accept an uploaded audio document as the
+        # source track instead of trying to extract text from it.
+        if context.user_data.get("awaiting_vocal_clip_prompt"):
+            filename = os.path.basename(str(doc.file_name or "audio"))
+            is_audio_document = mt.startswith("audio/") or filename.lower().endswith(
+                (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".webm")
+            )
+            if is_audio_document:
+                await _store_custom_vocal_source(update, context, raw, filename)
+                return
+
         # Presentation Studio accepts image documents and ZIP archives with many photos.
         if await _presentation_studio_get().handle_document(
             update, context, raw, doc.file_name or "file", mt, caption=caption
@@ -23117,7 +23256,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|60)$"), group=0)
 
     # Music-video draft approval: consumed once before the generic callback router.
-    app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:confirm|retry):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_draft_callback, pattern=r"^mv:(?:approve|augment|rewrite|auto|voice|dur10|dur15|dur30|dur60|dur90):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_artifact_callback, pattern=r"^mvfile:(?:audio|use|usecustom|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"), group=0)
