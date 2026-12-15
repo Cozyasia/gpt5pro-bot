@@ -20,6 +20,10 @@ class SeedanceError(RuntimeError):
     """A provider or response-shape error that can be shown to the user."""
 
 
+class SeedancePolicyRejection(SeedanceError):
+    """Seedance explicitly rejected a scene during its content review."""
+
+
 def _first_value(value: Any, keys: Iterable[str]) -> Any:
     if isinstance(value, dict):
         for key in keys:
@@ -263,13 +267,9 @@ async def seedance_generate(
                 detail = _first_value(payload, ("error", "message", "detail"))
                 code = str(_first_value(detail, ("code",)) or _first_value(payload, ("code",)) or "")
                 if "PolicyViolation" in code or "SensitiveContentDetected" in code:
-                    raise SeedanceError(
-                        "Seedance отклонил готовящееся видео при проверке контента "
-                        "(возможное ограничение авторских прав). Генерация остановлена; "
-                        "автоматический повтор отключён. Измените спорные элементы "
-                        "сценария и попробуйте ещё раз. Например, опишите вымышленный "
-                        "продукт без бренда, логотипов и отсылок к известной рекламе. "
-                        "Если отказ повторится, обратитесь в поддержку с ID задачи."
+                    raise SeedancePolicyRejection(
+                        "Seedance rejected a scene during content review "
+                        f"({code or 'provider policy'}); the provider did not return a more specific reason."
                     )
                 raise SeedanceError(f"Seedance завершился с ошибкой: {detail or status}.")
 
