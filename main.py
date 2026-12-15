@@ -2919,10 +2919,10 @@ async def _store_custom_vocal_source(
     if _get_cached_photo(update.effective_user.id):
         _set_vocal_clip_video_brief_after_custom_audio(context, update.effective_user.id)
         await update.effective_message.reply_text(
-            "✅ Исходная аудиодорожка сохранена без изменений. Выберите, как подготовить видеоряд: "
-            "бот может предложить сценарий по смыслу песни или вы можете описать его вручную. "
-            "Черновик покажу на утверждение; затем выберем и прослушаем отрывок. Песню менять не буду.",
-            reply_markup=_vocal_clip_video_choice_kb(token),
+            "✅ Исходная аудиодорожка сохранена без изменений. Сначала выберите длительность клипа; "
+            "затем бот предложит сценарий по смыслу песни или позволит описать видеоряд вручную. "
+            "Сценарий и разбивка сцен будут рассчитаны под выбранное время. Песню менять не буду.",
+            reply_markup=_vocal_clip_duration_kb(token),
         )
     else:
         context.user_data["awaiting_vocal_clip_photo"] = True
@@ -4636,7 +4636,8 @@ async def _stage_music_video_draft(
         return False
     token = uuid.uuid4().hex[:12]
     for key in ("awaiting_photo_clip_prompt", "awaiting_vocal_clip_prompt", "awaiting_music_video_video_brief",
-                "music_video_music_brief", "music_video_draft_edit"):
+                "awaiting_music_video_duration", "awaiting_music_video_video_choice",
+                "music_video_selected_duration_s", "music_video_music_brief", "music_video_draft_edit"):
         context.user_data.pop(key, None)
     context.user_data["music_video_draft"] = {
         "prompt": combined, "music_brief": music_brief, "video_brief": video_brief,
@@ -4654,6 +4655,7 @@ async def _stage_music_video_draft(
             "vocalclip:approval" if force_vocal_lipsync else "",
         )
         kv_set(f"music_video_music_brief:{update.effective_user.id}", "")
+        kv_set(f"music_video_selected_duration_s:{update.effective_user.id}", "")
     source_token = context.user_data.get("vocal_source_token")
     has_saved_source = bool(
         (force_vocal_lipsync or _clip_wants_vocals(music_brief)) and source_token
@@ -5033,6 +5035,10 @@ def _clear_vocal_clip_wait(context: ContextTypes.DEFAULT_TYPE):
     context.user_data.pop("awaiting_vocal_clip_photo", None)
     context.user_data.pop("awaiting_vocal_clip_prompt", None)
     context.user_data.pop("awaiting_vocal_clip_audio", None)
+    context.user_data.pop("awaiting_music_video_duration", None)
+    context.user_data.pop("awaiting_music_video_video_choice", None)
+    context.user_data.pop("awaiting_music_video_video_brief", None)
+    context.user_data.pop("music_video_selected_duration_s", None)
     context.user_data.pop("vocal_audio_is_custom", None)
     context.user_data.pop("vocal_clip_preset_prompt", None)
     context.user_data.pop("vocal_clip_flow", None)
@@ -5042,35 +5048,96 @@ def _set_vocal_clip_wait(context: ContextTypes.DEFAULT_TYPE):
     # First question is only about the song. Video direction is collected separately.
     context.user_data["vocal_clip_flow"] = True
     context.user_data["awaiting_vocal_clip_prompt"] = True
-    context.user_data.pop("awaiting_music_video_video_brief", None)
+    for key in (
+        "awaiting_music_video_duration", "awaiting_music_video_video_choice",
+        "awaiting_music_video_video_brief", "music_video_selected_duration_s",
+    ):
+        context.user_data.pop(key, None)
     context.user_data.pop("music_video_music_brief", None)
+
+
+def _vocal_clip_duration_kb(token: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("10 сек", callback_data=f"mvlen:{token}:10"),
+            InlineKeyboardButton("15 сек", callback_data=f"mvlen:{token}:15"),
+            InlineKeyboardButton("30 сек", callback_data=f"mvlen:{token}:30"),
+        ],
+        [
+            InlineKeyboardButton("60 сек", callback_data=f"mvlen:{token}:60"),
+            InlineKeyboardButton("90 сек", callback_data=f"mvlen:{token}:90"),
+        ],
+    ])
 
 
 def _vocal_clip_video_choice_kb(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("✨ Сделать видеоряд по песне", callback_data=f"mvsrc:auto:{token}")],
         [InlineKeyboardButton("✍️ Описать видеоряд вручную", callback_data=f"mvsrc:manual:{token}")],
+        [InlineKeyboardButton("⏱ Изменить длительность", callback_data=f"mvsrc:duration:{token}")],
     ])
 
 
 def _set_vocal_clip_video_brief_after_custom_audio(
     context: ContextTypes.DEFAULT_TYPE, user_id: int | None = None
 ) -> None:
-    """Advance an uploaded source track directly to the video-direction step."""
+    """Ask for clip length before preparing any storyboard for an uploaded track."""
     context.user_data.pop("awaiting_vocal_clip_audio", None)
     context.user_data.pop("awaiting_vocal_clip_prompt", None)
     context.user_data["vocal_clip_flow"] = True
     context.user_data["vocal_audio_is_custom"] = True
+    context.user_data["awaiting_music_video_duration"] = True
+    context.user_data["awaiting_music_video_video_choice"] = False
+    context.user_data["awaiting_music_video_video_brief"] = False
+    context.user_data.pop("music_video_selected_duration_s", None)
     music_brief = (
         "Пользовательская исходная аудиодорожка с русским вокалом. "
         "Не генерируй и не заменяй музыку: для lip-sync использовать именно этот трек."
     )
     context.user_data["music_video_music_brief"] = music_brief
-    context.user_data["awaiting_music_video_video_brief"] = True
     if user_id:
         with contextlib.suppress(Exception):
             kv_set(f"music_video_music_brief:{user_id}", music_brief)
-            _mode_track_set(user_id, "vocalclip:video")
+            kv_set(f"music_video_selected_duration_s:{user_id}", "")
+            _mode_track_set(user_id, "vocalclip:duration")
+
+
+async def _on_vocal_clip_duration_callback(
+    update: Update, context: ContextTypes.DEFAULT_TYPE
+) -> None:
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    if len(parts) != 3 or parts[0] != "mvlen":
+        await query.answer("Эта кнопка устарела")
+        return
+    _, token, raw_seconds = parts
+    if (
+        not re.fullmatch(r"[0-9a-f]{12}", token)
+        or token != context.user_data.get("vocal_custom_source_token")
+        or not context.user_data.get("vocal_audio_is_custom")
+        or raw_seconds not in {"10", "15", "30", "60", "90"}
+    ):
+        await query.answer("Трек для этого шага не найден")
+        return
+    if not _get_cached_photo(query.from_user.id):
+        await query.answer("Сначала нужен портрет", show_alert=True)
+        await query.message.reply_text("Сначала загрузите фронтальный портрет исполнителя.")
+        return
+
+    seconds = int(raw_seconds)
+    context.user_data["music_video_selected_duration_s"] = seconds
+    context.user_data["awaiting_music_video_duration"] = False
+    context.user_data["awaiting_music_video_video_choice"] = True
+    context.user_data["awaiting_music_video_video_brief"] = False
+    with contextlib.suppress(Exception):
+        kv_set(f"music_video_selected_duration_s:{query.from_user.id}", str(seconds))
+        _mode_track_set(query.from_user.id, "vocalclip:video_choice")
+    await query.answer(f"Длительность: {seconds} сек")
+    await query.message.reply_text(
+        f"✅ Длительность клипа выбрана: {seconds} сек. Теперь выберите способ подготовки видеоряда. "
+        "Автосценарий или ручное описание будут построены сразу под эту длительность.",
+        reply_markup=_vocal_clip_video_choice_kb(token),
+    )
 
 
 async def _on_vocal_clip_video_source_callback(
@@ -5078,7 +5145,7 @@ async def _on_vocal_clip_video_source_callback(
 ) -> None:
     query = update.callback_query
     parts = (query.data or "").split(":")
-    if len(parts) != 3 or parts[0] != "mvsrc" or parts[1] not in {"auto", "manual"}:
+    if len(parts) != 3 or parts[0] != "mvsrc" or parts[1] not in {"auto", "manual", "duration"}:
         await query.answer("Эта кнопка устарела")
         return
     action, token = parts[1], parts[2]
@@ -5097,12 +5164,44 @@ async def _on_vocal_clip_video_source_callback(
         await query.message.reply_text("Сначала загрузите фронтальный портрет исполнителя, затем выберите сценарий клипа.")
         return
 
+    if action == "duration":
+        context.user_data["awaiting_music_video_duration"] = True
+        context.user_data["awaiting_music_video_video_choice"] = False
+        with contextlib.suppress(Exception):
+            _mode_track_set(query.from_user.id, "vocalclip:duration")
+        await query.answer("Выберите длительность")
+        await query.message.reply_text(
+            "⏱ Сначала задайте длительность клипа. Под неё будут заново построены сценарий и сцены; "
+            "аудиофрагмент после этого выберете отдельно.",
+            reply_markup=_vocal_clip_duration_kb(token),
+        )
+        return
+
+    selected_duration_s = context.user_data.get("music_video_selected_duration_s")
+    if selected_duration_s not in {10, 15, 30, 60, 90}:
+        context.user_data["awaiting_music_video_duration"] = True
+        context.user_data["awaiting_music_video_video_choice"] = False
+        with contextlib.suppress(Exception):
+            _mode_track_set(query.from_user.id, "vocalclip:duration")
+        await query.answer("Сначала выберите длительность", show_alert=True)
+        await query.message.reply_text(
+            "⏱ Выберите длительность клипа до подготовки видеоряда:",
+            reply_markup=_vocal_clip_duration_kb(token),
+        )
+        return
+    selected_duration_s = int(selected_duration_s)
+
     if action == "manual":
+        context.user_data["awaiting_music_video_video_choice"] = False
         context.user_data["awaiting_music_video_video_brief"] = True
+        with contextlib.suppress(Exception):
+            _mode_track_set(query.from_user.id, "vocalclip:video")
         await query.answer("Ручное описание")
         await query.message.reply_text(
-            "✍️ Опишите видеоряд: что делает герой, где происходит действие, как движется камера, "
-            "какой свет и чем заканчивается клип. Музыку описывать не нужно."
+            f"✍️ Опишите видеоряд для клипа длительностью {selected_duration_s} секунд: "
+            "что происходит в начале, как развивается действие и чем завершается. "
+            "Таймкоды по сценам указывать необязательно — я распределю действия на всю выбранную длину. "
+            "Музыку описывать не нужно."
         )
         return
 
@@ -5115,32 +5214,37 @@ async def _on_vocal_clip_video_source_callback(
         return
 
     context.user_data["music_video_auto_prompt_active"] = token
+    context.user_data["awaiting_music_video_video_choice"] = False
     context.user_data["awaiting_music_video_video_brief"] = False
     await query.answer("Разбираю смысл песни")
     progress = await query.message.reply_text(
-        "🎧 Распознаю вокал и подготовлю оригинальный видеоряд по смыслу песни. "
-        "Это займёт немного времени; клип не запускается."
+        f"🎧 Распознаю вокал и подготовлю оригинальный видеоряд на {selected_duration_s} сек. "
+        "Сценарий будет развиваться на протяжении всего выбранного времени; клип пока не запускается."
     )
     try:
         transcript = await _stt_transcribe_bytes("uploaded_song.mp3", source_audio)
         if not transcript:
+            context.user_data["awaiting_music_video_video_choice"] = True
+            with contextlib.suppress(Exception):
+                _mode_track_set(query.from_user.id, "vocalclip:video_choice")
             await progress.edit_text(
                 "Не удалось разобрать слова песни. Сам трек сохранён без изменений. "
                 "Вы можете описать видеоряд вручную или повторить автоподготовку.",
                 reply_markup=_vocal_clip_video_choice_kb(token),
             )
-            context.user_data["awaiting_music_video_video_brief"] = True
             return
 
         analysis_prompt = (
             "По распознанному тексту песни определи её центральную тему и эмоциональное развитие, "
-            "затем предложи оригинальный визуальный сценарий для короткого музыкального клипа. "
-            "Верни только корректный JSON-объект с ключами theme_summary и video_brief. "
+            "затем предложи оригинальный визуальный сценарий для музыкального клипа. "
+            f"Длительность клипа строго {selected_duration_s} секунд. Построй полноценное начало, развитие и финал "
+            "на протяжении всей этой длительности; не сокращай историю до 15 секунд и не предлагай расширить её "
+            "до другой длительности. Верни только корректный JSON-объект с ключами theme_summary и video_brief. "
             "theme_summary — одна короткая фраза по-русски, без цитат. "
             "video_brief — только визуальные действия и постановка на русском языке: один герой "
-            "с загруженного портрета, последовательное развитие действия, подходящие локация, "
-            "камера и свет, выразительный финальный кадр. Исходная длина для черновика 15 секунд, "
-            "вертикальный формат 9:16; сюжет должен легко расширяться до 30 или 60 секунд. "
+            "с загруженного портрета, последовательное развитие действия на всю заданную длительность, "
+            "подходящие локация, камера и свет, выразительный финальный кадр. Не указывай таймкоды или номера сцен: "
+            "системная разбивка будет построена точно по выбранной длительности. Вертикальный формат 9:16. "
             "Точно сохранить лицо, внешность и одежду человека с портрета; не добавлять других "
             "главных героев. Не цитировать и не переписывать строки песни, не указывать название "
             "или исполнителя и не копировать известный клип. Не добавлять титры, надписи или логотипы. "
@@ -5166,7 +5270,7 @@ async def _on_vocal_clip_video_source_callback(
         video_brief = str(payload.get("video_brief") or "").strip()
         if not theme_summary or len(theme_summary) > 500 or len(video_brief) < 40 or len(video_brief) > 5000:
             raise ValueError("automatic video brief is incomplete")
-        video_brief = _music_video_replace_duration_field(video_brief, PHOTO_CLIP_DEFAULT_DURATION_S)
+        video_brief = _music_video_replace_duration_field(video_brief, selected_duration_s)
         if not re.search(r"(?<!\d)9\s*[:/]\s*16(?!\d)", video_brief):
             video_brief = "Вертикальный формат 9:16.\n" + video_brief
         music_brief = (
@@ -5179,7 +5283,7 @@ async def _on_vocal_clip_video_source_callback(
         )
         context.user_data["music_video_music_brief"] = music_brief
         await progress.edit_text(
-            "✅ Смысл песни разобран. Подготавливаю сценарий клипа на утверждение; "
+            f"✅ Смысл песни разобран. Собираю сценарий и точную разбивку на {selected_duration_s} сек; "
             "исходная аудиодорожка останется без изменений."
         )
         staged = await _stage_music_video_draft(
@@ -5187,24 +5291,31 @@ async def _on_vocal_clip_video_source_callback(
             context,
             music_brief=music_brief,
             video_brief=video_brief,
+            selected_duration_s=selected_duration_s,
         )
         if staged:
-            await progress.edit_text("✅ Черновик видеоряда готов и отправлен выше на утверждение.")
+            await progress.edit_text(
+                f"✅ Черновик видеоряда на {selected_duration_s} сек готов и отправлен выше на утверждение."
+            )
         else:
+            context.user_data["awaiting_music_video_video_choice"] = True
+            with contextlib.suppress(Exception):
+                _mode_track_set(query.from_user.id, "vocalclip:video_choice")
             await progress.edit_text(
                 "Не удалось проверить автосценарий. Песня сохранена; можно описать видеоряд вручную.",
                 reply_markup=_vocal_clip_video_choice_kb(token),
             )
-            context.user_data["awaiting_music_video_video_brief"] = True
     except Exception:
         log.exception("song-driven music-video prompt generation failed")
+        context.user_data["awaiting_music_video_video_choice"] = True
+        with contextlib.suppress(Exception):
+            _mode_track_set(query.from_user.id, "vocalclip:video_choice")
         with contextlib.suppress(Exception):
             await progress.edit_text(
                 "Не удалось подготовить сценарий по песне. Исходный трек не изменён и клип не запущен. "
                 "Попробуйте ещё раз или опишите видеоряд вручную.",
                 reply_markup=_vocal_clip_video_choice_kb(token),
             )
-        context.user_data["awaiting_music_video_video_brief"] = True
     finally:
         if context.user_data.get("music_video_auto_prompt_active") == token:
             context.user_data.pop("music_video_auto_prompt_active", None)
@@ -6589,6 +6700,9 @@ def _clear_transient_flows(context):
         "vocal_song_source_mode",
         "vocal_audio_is_custom",
         "vocal_clip_flow",
+        "awaiting_music_video_duration",
+        "awaiting_music_video_video_choice",
+        "music_video_selected_duration_s",
         "awaiting_music_video_video_brief",
         "music_video_music_brief",
         "vocal_clip_preset_prompt",
@@ -19780,7 +19894,8 @@ async def on_text(
         context.user_data.pop("music_video_segment_pending", None)
         context.user_data.pop("music_video_audio_generation_id", None)
         for key in (
-            "awaiting_music_video_video_brief", "awaiting_photo_clip_prompt",
+            "awaiting_music_video_duration", "awaiting_music_video_video_choice",
+            "music_video_selected_duration_s", "awaiting_music_video_video_brief", "awaiting_photo_clip_prompt",
             "awaiting_vocal_clip_prompt", "awaiting_vocal_clip_audio",
             "awaiting_vocal_clip_photo", "music_video_draft", "music_video_draft_edit",
             "vocal_clip_flow", "music_video_music_brief",
@@ -20770,9 +20885,9 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if context.user_data.get("vocal_audio_is_custom") and context.user_data.get("vocal_source_token"):
                 _set_vocal_clip_video_brief_after_custom_audio(context, user_id)
                 await update.effective_message.reply_text(
-                    "✅ Портрет и исходная аудиодорожка получены. Выберите: предложить видеоряд по смыслу песни "
-                    "или описать его вручную. Черновик будет показан на утверждение.",
-                    reply_markup=_vocal_clip_video_choice_kb(context.user_data["vocal_custom_source_token"]),
+                    "✅ Портрет и исходная аудиодорожка получены. Сначала выберите длительность клипа; "
+                    "затем можно будет создать видеоряд по песне или описать его вручную.",
+                    reply_markup=_vocal_clip_duration_kb(context.user_data["vocal_custom_source_token"]),
                 )
             else:
                 _set_vocal_clip_wait(context)
@@ -21066,9 +21181,9 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 if context.user_data.get("vocal_audio_is_custom") and context.user_data.get("vocal_source_token"):
                     _set_vocal_clip_video_brief_after_custom_audio(context, update.effective_user.id)
                     await update.effective_message.reply_text(
-                        "✅ Портрет и исходная аудиодорожка получены. Выберите: предложить видеоряд по смыслу песни "
-                        "или описать его вручную. Черновик будет показан на утверждение.",
-                        reply_markup=_vocal_clip_video_choice_kb(context.user_data["vocal_custom_source_token"]),
+                        "✅ Портрет и исходная аудиодорожка получены. Сначала выберите длительность клипа; "
+                        "затем можно будет создать видеоряд по песне или описать его вручную.",
+                        reply_markup=_vocal_clip_duration_kb(context.user_data["vocal_custom_source_token"]),
                     )
                 else:
                     _set_vocal_clip_wait(context)
@@ -22957,6 +23072,10 @@ def _music_video_text_state(context: ContextTypes.DEFAULT_TYPE, user_id: int | N
         return "segment_start"
     if context.user_data.get("awaiting_music_video_audio_prompt_edit") or context.user_data.get("music_video_audio_generation_id"):
         return "audio_job"
+    if context.user_data.get("awaiting_music_video_duration"):
+        return "video_duration"
+    if context.user_data.get("awaiting_music_video_video_choice"):
+        return "video_choice"
     if context.user_data.get("awaiting_music_video_video_brief"):
         return "video"
     if context.user_data.get("awaiting_photo_clip_prompt") or context.user_data.get("awaiting_vocal_clip_prompt"):
@@ -22966,6 +23085,10 @@ def _music_video_text_state(context: ContextTypes.DEFAULT_TYPE, user_id: int | N
     if user_id:
         with contextlib.suppress(Exception):
             track = (_mode_track_get(user_id) or "").strip().lower()
+            if track == "vocalclip:duration":
+                return "video_duration"
+            if track == "vocalclip:video_choice":
+                return "video_choice"
             if track in {"musicvideo:video", "vocalclip:video"}:
                 return "video"
             if track in {"musicvideo:music", "vocalclip:music"}:
@@ -22992,6 +23115,18 @@ async def on_music_video_text_priority(update: Update, context: ContextTypes.DEF
         )
         raise ApplicationHandlerStop
 
+    if stage == "video_duration":
+        await update.effective_message.reply_text(
+            "Сначала выберите длительность клипа одной из кнопок выше."
+        )
+        raise ApplicationHandlerStop
+
+    if stage == "video_choice":
+        await update.effective_message.reply_text(
+            "Сначала выберите: «Сделать видеоряд по песне» или «Описать видеоряд вручную»."
+        )
+        raise ApplicationHandlerStop
+
     # VIDEO_BRIEF consumes here and never re-enters generic on_text intent routing.
     if stage == "video":
         music_brief = (context.user_data.get("music_video_music_brief") or "").strip()
@@ -23009,8 +23144,20 @@ async def on_music_video_text_priority(update: Update, context: ContextTypes.DEF
             if (_mode_track_get(uid) or "").strip().lower() == "vocalclip:video":
                 context.user_data["vocal_clip_flow"] = True
         video_brief = (getattr(update.effective_message, "text", "") or "").strip()
+        selected_duration_s = context.user_data.get("music_video_selected_duration_s")
+        if selected_duration_s not in {10, 15, 30, 60, 90} and uid:
+            with contextlib.suppress(Exception):
+                stored_duration = kv_get(f"music_video_selected_duration_s:{uid}", "")
+                selected_duration_s = int(stored_duration) if str(stored_duration).isdigit() else None
         await _stage_music_video_draft(
-            update, context, music_brief=music_brief, video_brief=video_brief
+            update,
+            context,
+            music_brief=music_brief,
+            video_brief=video_brief,
+            selected_duration_s=(
+                int(selected_duration_s)
+                if selected_duration_s in {10, 15, 30, 60, 90} else None
+            ),
         )
         raise ApplicationHandlerStop
 
@@ -23035,6 +23182,8 @@ async def on_capabilities_qa(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if any(context.user_data.get(key) for key in (
         "awaiting_photo_clip_prompt",
         "awaiting_vocal_clip_prompt",
+        "awaiting_music_video_duration",
+        "awaiting_music_video_video_choice",
         "awaiting_music_video_video_brief",
         "music_video_draft_edit",
     )):
@@ -23674,7 +23823,8 @@ def build_application() -> "Application":
     # Music-video draft approval: consumed once before the generic callback router.
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
-    app.add_handler(CallbackQueryHandler(_on_vocal_clip_video_source_callback, pattern=r"^mvsrc:(?:auto|manual):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_vocal_clip_video_source_callback, pattern=r"^mvsrc:(?:auto|manual|duration):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_draft_callback, pattern=r"^mv:(?:approve|augment|rewrite|auto|voice|dur10|dur15|dur30|dur60|dur90):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_artifact_callback, pattern=r"^mvfile:(?:audio|use|usecustom|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"), group=0)
 
