@@ -12351,8 +12351,11 @@ async def _start_vocal_clip(
                                     scene_path,
                                     contract,
                                     finalize_td.name,
-                                    on_provider_state=lambda key, value, i=idx: provider_state(f"scene_{i}_{key}", value),
+                                    on_provider_state=lambda key, value, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_{key}", value),
                                     vocal_intervals=vocal_intervals,
+                                    existing_task_id=(manifest.get("provider_tasks") or {}).get(
+                                        f"clip_{clip_checkpoint_token}_scene_{idx}_lip_sync_task_id"
+                                    ),
                                 )
                             if not ready_path:
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
