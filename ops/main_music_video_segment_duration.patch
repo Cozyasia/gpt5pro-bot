@@ -1,0 +1,32 @@
+--- a/main.py
++++ b/main.py
+@@
+-    duration = int(pending.get("duration_s") or 0)
++    stored_duration = int(pending.get("duration_s") or 0)
++    scene_plan = pending.get("scene_plan")
++    try:
++        approved_duration = int(scene_plan.duration_s)
++    except (AttributeError, TypeError, ValueError):
++        approved_duration = 0
++    duration = approved_duration or stored_duration
++    if approved_duration and duration != stored_duration:
++        log.warning(
++            "MUSIC_VIDEO_SEGMENT_DURATION_REPAIRED stored=%s approved=%s",
++            stored_duration,
++            approved_duration,
++        )
++        pending["duration_s"] = duration
+     track_duration = float(pending.get("track_duration_s") or 0)
+@@
+-    if context.user_data.get("music_video_auto_prompt_active"):
+-        return "video_auto"
+     if context.user_data.get("awaiting_music_video_segment_start"):
+         return "segment_start"
++    if context.user_data.get("music_video_auto_prompt_active"):
++        return "video_auto"
+@@
+     app.add_handler(
+         MessageHandler(filters.TEXT & ~filters.COMMAND, on_music_video_text_priority),
+-        group=-2,
++        group=-90,
+     )
