@@ -5048,6 +5048,7 @@ def _set_vocal_clip_wait(context: ContextTypes.DEFAULT_TYPE):
     # First question is only about the song. Video direction is collected separately.
     context.user_data["vocal_clip_flow"] = True
     context.user_data["awaiting_vocal_clip_prompt"] = True
+    context.user_data.pop("vocal_audio_is_custom", None)
     for key in (
         "awaiting_music_video_duration", "awaiting_music_video_video_choice",
         "awaiting_music_video_video_brief", "music_video_selected_duration_s",
@@ -23145,7 +23146,10 @@ async def on_music_video_text_priority(update: Update, context: ContextTypes.DEF
                 context.user_data["vocal_clip_flow"] = True
         video_brief = (getattr(update.effective_message, "text", "") or "").strip()
         selected_duration_s = context.user_data.get("music_video_selected_duration_s")
-        if selected_duration_s not in {10, 15, 30, 60, 90} and uid:
+        if (
+            selected_duration_s not in {10, 15, 30, 60, 90}
+            and uid and context.user_data.get("vocal_audio_is_custom")
+        ):
             with contextlib.suppress(Exception):
                 stored_duration = kv_get(f"music_video_selected_duration_s:{uid}", "")
                 selected_duration_s = int(stored_duration) if str(stored_duration).isdigit() else None
