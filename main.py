@@ -12090,7 +12090,13 @@ async def _start_vocal_clip(
         )
         return False
     img_digest = hashlib.sha1((img_bytes or b"")[:256000]).hexdigest()[:16]
-    job_key = f"vocal:{user_id}:{img_digest}:{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:16]}:{target_duration}:{int(source_start_s * 1000)}"
+    scene_plan_key = scene_plan.fingerprint if scene_plan else ""
+    audio_identity = source_token or "new_suno"
+    job_key = (
+        f"vocal:{user_id}:{audio_identity}:{img_digest}:"
+        f"{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:16]}:"
+        f"{target_duration}:{int(source_start_s * 1000)}:{scene_plan_key}"
+    )
     if job_key in _vocal_clip_background_jobs:
         await update.effective_message.reply_text("⏳ Такой AI-видеоклип уже обрабатывается. Дождитесь результата, чтобы не получить дубли.")
         return
@@ -12098,6 +12104,12 @@ async def _start_vocal_clip(
     async def _job():
         _vocal_clip_background_jobs.add(job_key)
         song_token = source_token or uuid.uuid4().hex[:12]
+        # Scene checkpoints must belong to this exact clip request. Song tokens are
+        # shared when one saved track is reused, which previously let later clips
+        # skip the current lip-sync pass by loading an older ready scene.
+        clip_checkpoint_token = hashlib.sha256(
+            f"{song_token}:{job_key}:vocal-silence-gate-v2".encode("utf-8")
+        ).hexdigest()[:12]
         video_token = uuid.uuid4().hex[:12]
         final_saved = False
         heartbeat_stop = asyncio.Event()
@@ -12277,8 +12289,8 @@ async def _start_vocal_clip(
                             if scene_plan is not None else min(scene_s, max(2, target_duration - (idx - 1) * scene_s))
                         )
                         ready_name, base_name = f"scene_{idx:02d}_ready", f"scene_{idx:02d}_base"
-                        ready_path = load_job_file_path(user_id, song_token, ready_name, "mp4")
-                        base_path = load_job_file_path(user_id, song_token, base_name, "mp4")
+                        ready_path = load_job_file_path(user_id, clip_checkpoint_token, ready_name, "mp4")
+                        base_path = load_job_file_path(user_id, clip_checkpoint_token, base_name, "mp4")
                         if ready_path:
                             scene_path = ready_path
                             await update.effective_message.reply_text(f"♻️ Сцена {idx}/{scene_count}: использую готовый checkpoint.")
@@ -12293,7 +12305,7 @@ async def _start_vocal_clip(
                                 "The continuation frame controls pose/action continuity but must never redefine identity. "
                                 "This is mute base footage. Keep the mouth neutral; do not synthesize speech, singing, lyrics, text or subtitles."
                             )
-                            existing_seedance_task = (manifest.get("provider_tasks") or {}).get(f"scene_{idx}_seedance_task_id")
+                            existing_seedance_task = (manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_seedance_task_id")
                             scene_video = await seedance_generate(
                                 api_key=COMET_API_KEY,
                                 base_url=COMET_BASE_URL,
@@ -12307,12 +12319,12 @@ async def _start_vocal_clip(
                                 create_path=SEEDANCE_CREATE_PATH,
                                 max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
                                 existing_task_id=existing_seedance_task,
-                                on_task_id=lambda task_id, i=idx: provider_state(f"scene_{i}_seedance_task_id", task_id),
+                                on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_seedance_task_id", task_id),
                             )
                             if not scene_video: raise RuntimeError(f"Seedance не вернул cinematic сцену {idx}.")
                             scene_path = await asyncio.to_thread(_write_video_segment_file, finalize_td.name, idx, scene_video)
-                            scene_path = await asyncio.to_thread(save_job_path, user_id, song_token, base_name, "mp4", scene_path)
-                            checkpoint(f"scene_{idx}_base")
+                            scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, base_name, "mp4", scene_path)
+                            checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_base")
                         if scene_plan is not None:
                             contract = scene_plan.scenes[idx - 1]
                             raw_vocal_intervals = manifest.get("vocal_intervals")
@@ -12339,12 +12351,15 @@ async def _start_vocal_clip(
                                     scene_path,
                                     contract,
                                     finalize_td.name,
-                                    on_provider_state=lambda key, value, i=idx: provider_state(f"scene_{i}_{key}", value),
+                                    on_provider_state=lambda key, value, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_{key}", value),
                                     vocal_intervals=vocal_intervals,
+                                    existing_task_id=(manifest.get("provider_tasks") or {}).get(
+                                        f"clip_{clip_checkpoint_token}_scene_{idx}_lip_sync_task_id"
+                                    ),
                                 )
                             if not ready_path:
-                                scene_path = await asyncio.to_thread(save_job_path, user_id, song_token, ready_name, "mp4", scene_path)
-                                checkpoint(f"scene_{idx}_ready")
+                                scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
+                                checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_ready")
                         segment_paths.append(scene_path)
                         if idx < scene_count:
                             last_frame = await asyncio.to_thread(_extract_last_video_frame_file_sync, scene_path)
