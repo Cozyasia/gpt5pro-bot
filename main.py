@@ -2848,8 +2848,7 @@ async def _stt_transcribe_bytes(filename: str, raw: bytes) -> str:
             bio = BytesIO(raw)
             bio.name = filename
             bio.seek(0)
-            resp = await asyncio.to_thread(
-                _oai_stt_client().audio.transcriptions.create,
+            resp = _oai_stt_client().audio.transcriptions.create(
                 model=OPENAI_STT_MODEL,
                 file=bio,
             )
