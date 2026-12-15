@@ -10457,6 +10457,22 @@ async def _run_suno_music_result_bytes(update: Update, brief: str, *, target_dur
     status_paths = [SUNO_STATUS_PATH, "/suno/fetch/{id}", "/suno/v1/music/{id}", "/api/v1/task/{id}", "/v1/tasks/{id}"]
     async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
         last_err = ""
+
+        async def _record_vocal_timing(payload, track_audio: bytes) -> None:
+            clip_id = _find_suno_clip_id(payload)
+            track_duration_s = await asyncio.to_thread(_vocal_audio_duration_seconds_sync, track_audio)
+            timing_duration_s = max(
+                int(target_duration_s or 0),
+                int(math.ceil(track_duration_s)) if track_duration_s > 0 else 0,
+            )
+            intervals = await _fetch_suno_vocal_intervals(
+                client, headers, clip_id, timing_duration_s or int(target_duration_s or 0)
+            )
+            if callable(on_provider_state):
+                if clip_id:
+                    on_provider_state("suno_clip_id", clip_id)
+                on_provider_state("vocal_intervals", intervals)
+
         for path in (SUNO_CREATE_PATH, "/suno/submit/music"):
             try:
                 r = await client.post(f"{SUNO_BASE_URL}{path}", headers=headers, json=base_payload)
@@ -10471,6 +10487,7 @@ async def _run_suno_music_result_bytes(update: Update, brief: str, *, target_dur
                 if url:
                     audio = await _download_binary_from_url(client, url, accept="audio/mpeg,audio/*,*/*;q=0.8", timeout_s=300.0)
                     if audio:
+                        await _record_vocal_timing(js, audio)
                         return audio
                 task_id = str(js.get("id") or js.get("task_id") or js.get("taskId") or js.get("request_id") or "").strip()
                 data_obj = js.get("data")
@@ -10499,11 +10516,7 @@ async def _run_suno_music_result_bytes(update: Update, brief: str, *, target_dur
                                 if url and (st in ("", "completed", "succeeded", "success", "finished", "done", "ready") or not st):
                                     audio = await _download_binary_from_url(client, url, accept="audio/mpeg,audio/*,*/*;q=0.8", timeout_s=300.0)
                                     if audio:
-                                        clip_id = _find_suno_clip_id(sj)
-                                        intervals = await _fetch_suno_vocal_intervals(client, headers, clip_id, target_duration_s)
-                                        if callable(on_provider_state):
-                                            if clip_id: on_provider_state("suno_clip_id", clip_id)
-                                            on_provider_state("vocal_intervals", intervals)
+                                        await _record_vocal_timing(sj, audio)
                                         return audio
                                 if st in ("failed", "fail", "error", "canceled", "cancelled", "rejected"):
                                     raise RuntimeError(json.dumps(sj, ensure_ascii=False)[:900])
@@ -11044,6 +11057,7 @@ async def _apply_kling_lipsync_to_scene_file(
     directory: str,
     on_provider_state=None,
     audio_part_path: str = "",
+    vocal_intervals: object = None,
     existing_task_id: str = "",
     sync_file_ops: bool = False,
 ) -> str:
@@ -11076,11 +11090,33 @@ async def _apply_kling_lipsync_to_scene_file(
     audio_part = Path(audio_part_path).read_bytes() if audio_part_path else await _extract_audio_segment_bytes(audio_bytes, absolute_start, duration)
     if not audio_part:
         raise RuntimeError(f"Не удалось извлечь точный audio interval для lip-sync сцены {contract.index}.")
+    local_intervals = None
+    if vocal_intervals is not None:
+        local_intervals = []
+        offset = 0.0 if audio_part_path else absolute_start
+        for item in vocal_intervals or []:
+            try:
+                left, right = float(item[0]) - offset, float(item[1]) - offset
+            except (TypeError, ValueError, IndexError):
+                continue
+            left, right = max(0.0, left), min(duration, right)
+            if right > left:
+                local_intervals.append((left, right))
+    driver_audio = await _prepare_vocal_lipsync_driver_audio(
+        audio_part, duration, local_intervals, allow_silent=True,
+    )
+    if not driver_audio:
+        log.info(
+            "lip-sync skipped scene=%s because no vocal interval was detected; "
+            "the original soundtrack remains in the final mux",
+            contract.index,
+        )
+        return scene_path
     audio_url = _provider_input_url_from_bytes(
-        audio_part,
+        driver_audio,
         f"scene_{contract.index:02d}_lipsync.mp3",
     )
-    del audio_part
+    del audio_part, driver_audio
     if not video_url.startswith("https://") or not audio_url.startswith("https://"):
         raise RuntimeError(f"Не удалось получить HTTPS inputs для lip-sync сцены {contract.index}.")
     synced_bytes = await _run_kling_lipsync_result_bytes(
@@ -11211,14 +11247,152 @@ def _extract_vocal_intervals(payload: object, duration_s: float) -> list[tuple[f
     for start, end in sorted(set(raw)):
         if merged and start - merged[-1][1] <= .5: merged[-1][1] = max(merged[-1][1], end)
         else: merged.append([start, end])
-    return [(round(a, 3), round(b, 3)) for a, b in merged if b - a >= 2]
+    return [(round(a, 3), round(b, 3)) for a, b in merged if b - a >= 0.08]
 
 
-def _verified_lipsync_window(contract, intervals) -> tuple[float, float] | None:
-    if contract.lip_sync_start_s is None or contract.lip_sync_end_s is None: return None
-    candidates = [(max(float(contract.lip_sync_start_s), a), min(float(contract.lip_sync_end_s), b)) for a, b in intervals or []]
-    candidates = [item for item in candidates if item[1] - item[0] >= 2]
-    return max(candidates, key=lambda item: item[1] - item[0]) if candidates else None
+def _clip_vocal_intervals(intervals: object, duration_s: float) -> list[tuple[float, float]]:
+    """Normalize transcript/provider timestamps to a bounded local audio timeline."""
+    duration_s = max(0.0, float(duration_s or 0.0))
+    clipped = []
+    for item in intervals or []:
+        try:
+            if isinstance(item, dict):
+                left = float(item.get("start", item.get("start_s", item.get("startS", 0))))
+                right = float(item.get("end", item.get("end_s", item.get("endS", 0))))
+            else:
+                left, right = float(item[0]), float(item[1])
+            left, right = max(0.0, left), min(duration_s, right)
+        except (TypeError, ValueError, IndexError, KeyError):
+            continue
+        if math.isfinite(left) and math.isfinite(right) and right - left >= 0.08:
+            clipped.append((left, right))
+    return sorted(clipped)
+
+
+def _transcribe_vocal_intervals_sync(audio_bytes: bytes, duration_s: float) -> list[tuple[float, float]]:
+    """Use word timestamps to find vocal activity; fall back to segment timestamps."""
+    if not audio_bytes or duration_s <= 0:
+        return []
+    last_error = None
+    for granularity in ("word", "segment"):
+        bio = BytesIO(audio_bytes)
+        bio.name = "lipsync_source.mp3"
+        bio.seek(0)
+        try:
+            response = _oai_stt_client().audio.transcriptions.create(
+                model=OPENAI_STT_MODEL,
+                file=bio,
+                response_format="verbose_json",
+                timestamp_granularities=[granularity],
+            )
+            if isinstance(response, dict):
+                payload = response
+            else:
+                dump = getattr(response, "model_dump", None)
+                if callable(dump):
+                    payload = dump()
+                else:
+                    payload = {
+                        "words": getattr(response, "words", None) or [],
+                        "segments": getattr(response, "segments", None) or [],
+                    }
+            return _extract_vocal_intervals(payload, duration_s)
+        except Exception as exc:
+            last_error = exc
+            if granularity == "word":
+                continue
+            log.warning("lip-sync vocal timing transcription failed: %s", exc)
+    if last_error:
+        log.warning("lip-sync vocal intervals unavailable: %s", last_error)
+    return []
+
+
+def _gate_lipsync_audio_sync(
+    audio_bytes: bytes, duration_s: float, vocal_intervals: object,
+) -> bytes:
+    """Mute instrumental/silent spans in Kling's driver audio; final mux keeps the original track."""
+    duration_s = max(0.0, float(duration_s or 0.0))
+    intervals = _clip_vocal_intervals(vocal_intervals, duration_s)
+    if not audio_bytes or not intervals or duration_s <= 0:
+        return b""
+
+    # Keep a small lead/tail around each detected word so consonants survive
+    # Whisper timestamp jitter, then mute every gap before, between and after vocals.
+    padded = []
+    for left, right in intervals:
+        left, right = max(0.0, left - 0.08), min(duration_s, right + 0.15)
+        if padded and left <= padded[-1][1] + 0.03:
+            padded[-1][1] = max(padded[-1][1], right)
+        else:
+            padded.append([left, right])
+    gaps = []
+    cursor = 0.0
+    for left, right in padded:
+        if left > cursor + 0.02:
+            gaps.append((cursor, left))
+        cursor = max(cursor, right)
+    if duration_s > cursor + 0.02:
+        gaps.append((cursor, duration_s))
+    if not gaps:
+        return audio_bytes
+
+    ffmpeg = _ffmpeg_exe()
+    try:
+        with tempfile.TemporaryDirectory(prefix="neyro_lipsync_gate_") as td:
+            source = os.path.join(td, "source.mp3")
+            output = os.path.join(td, "vocal_driver.mp3")
+            with open(source, "wb") as fh:
+                fh.write(audio_bytes)
+            filters = [
+                f"volume=0:enable='between(t,{left:.3f},{right:.3f})'"
+                for left, right in gaps
+            ]
+            command = [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", source, "-vn", "-af", ",".join(filters),
+                "-t", f"{duration_s:.3f}", "-ac", "2", "-ar", "44100",
+                "-c:a", "libmp3lame", "-b:a", "128k", output,
+            ]
+            result = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=90, check=False,
+            )
+            if result.returncode == 0 and os.path.isfile(output) and os.path.getsize(output) > 1024:
+                with open(output, "rb") as fh:
+                    return fh.read()
+            log.warning(
+                "lip-sync silence gating failed rc=%s err=%s",
+                result.returncode, result.stderr.decode("utf-8", "ignore")[-500:],
+            )
+    except Exception as exc:
+        log.warning("lip-sync silence gating exception: %s", exc)
+    raise RuntimeError("Не удалось подготовить вокальную аудиодорожку для lip-sync.")
+
+
+async def _prepare_vocal_lipsync_driver_audio(
+    audio_bytes: bytes,
+    duration_s: float,
+    vocal_intervals: object = None,
+    *,
+    allow_silent: bool = False,
+) -> bytes:
+    """Return voice-only driver audio while leaving final program audio untouched."""
+    duration_s = max(0.0, float(duration_s or 0.0))
+    intervals = _clip_vocal_intervals(vocal_intervals, duration_s) if vocal_intervals is not None else []
+    if not intervals:
+        duration_probe = globals().get("_vocal_audio_duration_seconds_sync")
+        detected_duration = await asyncio.to_thread(duration_probe, audio_bytes) if callable(duration_probe) else 0.0
+        intervals = await asyncio.to_thread(
+            _transcribe_vocal_intervals_sync,
+            audio_bytes,
+            min(duration_s, detected_duration) if detected_duration > 0 else duration_s,
+        )
+        intervals = _clip_vocal_intervals(intervals, duration_s)
+    if not intervals:
+        if allow_silent:
+            return b""
+        raise RuntimeError("В выбранной аудиодорожке не удалось определить вокальные интервалы; Kling не запускаю.")
+    return await asyncio.to_thread(_gate_lipsync_audio_sync, audio_bytes, duration_s, intervals)
 
 
 def _prune_vocal_artifacts(user_dir: str) -> None:
@@ -11936,7 +12110,6 @@ async def _start_vocal_clip(
         save_job_path = globals().get(
             "_save_vocal_job_file_from_path", lambda _u, _t, _n, _e, path: path
         )
-        verified_lipsync = globals().get("_verified_lipsync_window", lambda *_: None)
         aspect_fn = globals().get("_music_video_aspect", lambda _: "9:16")
         now_fn = globals().get("time")
         now_s = int(now_fn.time()) if now_fn is not None else 0
@@ -12142,50 +12315,32 @@ async def _start_vocal_clip(
                             checkpoint(f"scene_{idx}_base")
                         if scene_plan is not None:
                             contract = scene_plan.scenes[idx - 1]
-                            vocal_intervals = manifest.get("vocal_intervals") or []
-                            if source_start_s > 0 and vocal_intervals:
-                                shifted = []
-                                for interval in vocal_intervals:
+                            raw_vocal_intervals = manifest.get("vocal_intervals")
+                            vocal_intervals = None
+                            if isinstance(raw_vocal_intervals, list) and raw_vocal_intervals:
+                                vocal_intervals = []
+                                for interval in raw_vocal_intervals:
                                     try:
                                         left, right = float(interval[0]) - source_start_s, float(interval[1]) - source_start_s
                                     except (TypeError, ValueError, IndexError):
                                         continue
                                     left, right = max(0.0, left), min(float(target_duration), right)
                                     if right > left:
-                                        shifted.append((left, right))
-                                vocal_intervals = shifted
-                            window = verified_lipsync(contract, vocal_intervals)
-                            if contract.has_lip_sync and not window and saved_source:
-                                # A user-uploaded track (and some Suno response shapes) has no
-                                # word timing metadata.  This is still genuine audio-driven
-                                # lip-sync: pass the approved scene's exact audio window to
-                                # Kling rather than silently delivering mute face animation.
-                                fallback_start = float(contract.lip_sync_start_s or contract.start_s)
-                                fallback_end = float(contract.lip_sync_end_s or contract.end_s)
-                                if fallback_end - fallback_start >= 2:
-                                    window = (fallback_start, fallback_end)
-                                    await update.effective_message.reply_text(
-                                        f"🎭 Сцена {idx}/{scene_count}: тайминги слов недоступны, "
-                                        "применяю Kling lip-sync по утверждённому аудиоокну."
-                                    )
-                            if contract.has_lip_sync and window and not ready_path:
+                                        vocal_intervals.append((left, right))
+                            if contract.has_lip_sync and not ready_path:
                                 await update.effective_message.reply_text(
-                                    f"🎭 Сцена {idx}/{scene_count}: применяю обязательный Kling lip-sync…"
+                                    f"🎭 Сцена {idx}/{scene_count}: синхронизирую артикуляцию по вокалу; "
+                                    "в паузах губы останутся закрытыми…"
                                 )
-                                effective_contract = types.SimpleNamespace(index=contract.index, start_s=contract.start_s, end_s=contract.end_s, duration_s=contract.duration_s, has_lip_sync=True, lip_sync_start_s=window[0], lip_sync_end_s=window[1])
                                 scene_path = await _apply_kling_lipsync_to_scene_file(
                                     update,
                                     context,
                                     safe_audio,
                                     scene_path,
-                                    effective_contract,
+                                    contract,
                                     finalize_td.name,
                                     on_provider_state=lambda key, value, i=idx: provider_state(f"scene_{i}_{key}", value),
-                                )
-                            elif contract.has_lip_sync and not window:
-                                raise RuntimeError(
-                                    f"Для сцены {idx} нет подтверждённого вокального интервала; "
-                                    "несинхронизированный клип не отправляю."
+                                    vocal_intervals=vocal_intervals,
                                 )
                             if not ready_path:
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, song_token, ready_name, "mp4", scene_path)
@@ -21821,8 +21976,9 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
             "Синхронизирую речь с роботом и сохраню фирменный образ NEYRONIX."
         )
         try:
+            driver_audio = await _prepare_vocal_lipsync_driver_audio(audio_bytes, audio_s)
             video_id = await create_image_audio_video(
-                heygen_key, image_bytes, audio_bytes,
+                heygen_key, image_bytes, driver_audio,
                 image_name=image_name, audio_name="voice.mp3",
                 title="NEYRONIX Avatar IV", aspect_ratio="auto", resolution="1080p",
             )
@@ -21831,6 +21987,7 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
                 response = await client.get(result_url)
                 response.raise_for_status()
                 result_bytes = response.content
+            result_bytes = await asyncio.to_thread(_direct_lipsync_mux_audio_sync, result_bytes, audio_bytes, audio_s)
             bio = BytesIO(result_bytes)
             bio.name = "NEYRONIX_avatar_iv.mp4"
             await update.effective_message.reply_video(
@@ -21853,7 +22010,7 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
                     video_id = await create_nonhuman_reference_video(
                         heygen_key,
                         image_bytes,
-                        audio_bytes,
+                        driver_audio,
                         duration_seconds=max(5, min(15, int(round(audio_s)))),
                         image_name=image_name,
                         audio_name="voice.mp3",
@@ -21869,6 +22026,7 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
                         response = await client.get(result_url)
                         response.raise_for_status()
                         result_bytes = response.content
+                    result_bytes = await asyncio.to_thread(_direct_lipsync_mux_audio_sync, result_bytes, audio_bytes, audio_s)
                     bio = BytesIO(result_bytes)
                     bio.name = "NEYRONIX_heygen_video.mp4"
                     await update.effective_message.reply_video(
@@ -21914,8 +22072,9 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
         f"🎭 Запускаю Kling Lip Sync: {audio_s:.1f} сек. Исходный звук будет выключен, останется только новая речь."
     )
     try:
+        driver_audio = await _prepare_vocal_lipsync_driver_audio(audio_bytes, audio_s)
         video_url = _provider_input_url_from_bytes(video_bytes, "input.mp4")
-        audio_url = _provider_input_url_from_bytes(audio_bytes, "voice.mp3")
+        audio_url = _provider_input_url_from_bytes(driver_audio, "voice_driver.mp3")
         synced = await _run_kling_lipsync_result_bytes(
             video_url, audio_url, duration_ms=int(round(audio_s * 1000)),
             max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
@@ -22366,8 +22525,9 @@ async def _run_hero_replacement(update: Update, context: ContextTypes.DEFAULT_TY
                 original_audio = await asyncio.to_thread(_extract_video_audio_sync, source)
                 if not original_audio:
                     raise RuntimeError("не удалось извлечь оригинальную аудиодорожку для lip-sync")
+                driver_audio = await _prepare_vocal_lipsync_driver_audio(original_audio, output_duration)
                 video_url = _provider_input_url_from_bytes(output, "hero_replacement.mp4")
-                audio_url = _provider_input_url_from_bytes(original_audio, "original_audio.mp3")
+                audio_url = _provider_input_url_from_bytes(driver_audio, "original_audio_vocal_driver.mp3")
                 synced = await _run_kling_lipsync_result_bytes(
                     video_url, audio_url, duration_ms=int(round(output_duration * 1000)),
                     max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
