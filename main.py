@@ -5410,6 +5410,8 @@ async def _handle_vocalclip_upload_choice(update: Update, context: ContextTypes.
 async def _handle_vocalclip_prompt_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
     _clear_transient_flows(context)
     context.user_data["vocal_song_source_mode"] = "suno"
+    for key in ("vocal_source_token", "vocal_custom_source_token", "vocal_source_selected_for_next", "vocal_audio_is_custom", "music_video_pending_audio_token"):
+        context.user_data.pop(key, None)
     _set_mode_clean(q.from_user.id, "Развлечения", "vocalclip")
     context.user_data["vocal_clip_flow"] = True
     with contextlib.suppress(Exception):
@@ -5428,6 +5430,33 @@ async def _handle_vocalclip_prompt_choice(update: Update, context: ContextTypes.
         await q.message.reply_text(
             "Сначала пришлите фронтальный портрет одного человека — я жду фото. После него предложу выбрать: создать песню в Suno или загрузить готовый трек.",
         )
+
+
+async def _handle_vocalclip_source_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "fun"):
+    """After choosing a portrait, ask whether Suno should make a song or use an upload."""
+    _clear_transient_flows(context)
+    context.user_data.pop("vocal_song_source_mode", None)
+    _set_mode_clean(q.from_user.id, "Развлечения", "vocalclip")
+    context.user_data["vocal_clip_flow"] = True
+    with contextlib.suppress(Exception):
+        await q.message.edit_reply_markup(reply_markup=None)
+    img = _get_cached_photo(q.from_user.id)
+    if img:
+        _seed_vocal_identity_from_portrait(q.from_user.id, img)
+        _set_vocal_clip_wait(context)
+        await q.answer("Фото готово")
+        await q.message.reply_text(
+            "✅ Использую последнее фото. Теперь выберите источник песни.\n"
+            "Если загружаете готовый трек, описывать песню не нужно. Если создаёте песню в Suno, сначала опишете только музыку и вокал; сценарий видео спрошу отдельно.",
+            reply_markup=_vocal_clip_source_choice_kb(prefix),
+        )
+    else:
+        context.user_data["awaiting_vocal_clip_photo"] = True
+        await q.answer("Пришлите портрет")
+        await q.message.reply_text(
+            "Сначала пришлите фронтальный портрет одного человека. После загрузки выберете: создать песню в Suno или загрузить готовый трек."
+        )
+
 
 
 async def _handle_vocalclip_audio_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
@@ -5915,7 +5944,11 @@ async def on_mode_cb(update, context):
         await _handle_vocalclip_audio_choice(update, context, q, prefix="act")
         return
 
-    if data in ("act:fun:vocalclip_last", "act:fun:vocalclip_prompt"):
+    if data == "act:fun:vocalclip_last":
+        await _handle_vocalclip_source_choice(update, context, q, prefix="act")
+        return
+
+    if data == "act:fun:vocalclip_prompt":
         await _handle_vocalclip_prompt_choice(update, context, q, prefix="act")
         return
 
@@ -21415,7 +21448,11 @@ async def on_cb_fun(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _handle_vocalclip_audio_choice(update, context, q, prefix="fun")
         return
 
-    if action in {"vocalclip_last", "vocalclip_prompt"}:
+    if action == "vocalclip_last":
+        await _handle_vocalclip_source_choice(update, context, q, prefix="fun")
+        return
+
+    if action == "vocalclip_prompt":
         await _handle_vocalclip_prompt_choice(update, context, q, prefix="fun")
         return
 
