@@ -2912,6 +2912,7 @@ async def _store_custom_vocal_source(
         return False
     context.user_data["vocal_source_token"] = token
     context.user_data["vocal_custom_source_token"] = token
+    context.user_data["vocal_song_source_mode"] = "custom"
     context.user_data["vocal_audio_is_custom"] = True
     context.user_data["vocal_source_selected_for_next"] = True
     context.user_data.pop("awaiting_vocal_clip_audio", None)
@@ -4925,6 +4926,14 @@ def _vocal_clip_action_kb(prefix: str = "act") -> InlineKeyboardMarkup:
     ])
 
 
+def _vocal_clip_source_choice_kb(prefix: str = "fun") -> InlineKeyboardMarkup:
+    base = "act:fun" if prefix == "act" else "fun"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🎼 Создать новую песню (Suno)", callback_data=f"{base}:vocalclip_prompt")],
+        [InlineKeyboardButton("🎵 Загрузить готовый трек", callback_data=f"{base}:vocalclip_audio")],
+    ])
+
+
 def _textvideo_menu_text() -> str:
     return (
         "🎬 *Видео по тексту или голосу*\n\n"
@@ -5386,6 +5395,7 @@ async def _start_image_to_video(update: Update, context: ContextTypes.DEFAULT_TY
 
 async def _handle_vocalclip_upload_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
     _clear_transient_flows(context)
+    context.user_data.pop("vocal_song_source_mode", None)
     _set_mode_clean(q.from_user.id, "Развлечения", "vocalclip")
     context.user_data["vocal_clip_flow"] = True
     context.user_data["awaiting_vocal_clip_photo"] = True
@@ -5399,6 +5409,7 @@ async def _handle_vocalclip_upload_choice(update: Update, context: ContextTypes.
 
 async def _handle_vocalclip_prompt_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
     _clear_transient_flows(context)
+    context.user_data["vocal_song_source_mode"] = "suno"
     _set_mode_clean(q.from_user.id, "Развлечения", "vocalclip")
     context.user_data["vocal_clip_flow"] = True
     with contextlib.suppress(Exception):
@@ -5409,18 +5420,19 @@ async def _handle_vocalclip_prompt_choice(update: Update, context: ContextTypes.
         _set_vocal_clip_wait(context)
         await q.answer("Готово")
         await q.message.reply_text(
-            "🎵 Использую последнее фото. Сначала отдельно опишите ПЕСНЮ: жанр, настроение, язык, тему текста, нужен ли вокал и каким голосом.\n\n"
-            "После этого я отдельно спрошу, что должно происходить в клипе."
+            "🎵 Использую последнее фото. Сейчас опишите только песню для Suno: жанр, настроение, язык, тему текста и тип вокала.\n\n"
+            "Сцены, движения, длительность и формат клипа спрошу отдельно после того, как песня будет готова. Если нужен короткий припев, укажите это; точные 15 секунд выберете по таймкоду после создания."
         )
     else:
         context.user_data["awaiting_vocal_clip_photo"] = True
         await q.message.reply_text(
-            "Сначала пришлите фронтальный портрет одного человека — я жду фото. После загрузки я сначала попрошу описание песни, затем отдельно сценарий видео.",
+            "Сначала пришлите фронтальный портрет одного человека — я жду фото. После него предложу выбрать: создать песню в Suno или загрузить готовый трек.",
         )
 
 
 async def _handle_vocalclip_audio_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
     _clear_transient_flows(context)
+    context.user_data["vocal_song_source_mode"] = "custom"
     _set_mode_clean(q.from_user.id, "Развлечения", "vocalclip")
     context.user_data["vocal_clip_flow"] = True
     context.user_data["awaiting_vocal_clip_audio"] = True
@@ -6388,6 +6400,7 @@ def _clear_transient_flows(context):
         "awaiting_vocal_clip_photo",
         "awaiting_vocal_clip_prompt",
         "awaiting_vocal_clip_audio",
+        "vocal_song_source_mode",
         "vocal_audio_is_custom",
         "vocal_clip_flow",
         "awaiting_music_video_video_brief",
@@ -20405,9 +20418,20 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
             else:
                 _set_vocal_clip_wait(context)
-                await update.effective_message.reply_text(
-                    "🎤 Портрет получен. Опишите песню, вокал, движение, длительность и формат — покажу сценарий для утверждения."
-                )
+                if context.user_data.get("vocal_song_source_mode") == "suno":
+                    await update.effective_message.reply_text(
+                        "✅ Портрет получен. Опишите только песню для Suno: жанр, настроение, язык, тему текста и тип вокала. "
+                        "Сцены, движения, длительность и формат клипа спрошу отдельно после создания песни. "
+                        "Если нужен короткий припев, укажите это; точные 15 секунд выберете по таймкоду."
+                    )
+                else:
+                    await update.effective_message.reply_text(
+                        "✅ Портрет получен. Выберите источник песни.\n"
+                        "• Новая песня в Suno — нажмите кнопку и опишите только музыку/вокал.\n"
+                        "• Готовый трек — нажмите кнопку и загрузите MP3; описывать песню не нужно.\n\n"
+                        "Сцену, движения и формат клипа спрошу отдельно.",
+                        reply_markup=_vocal_clip_source_choice_kb(),
+                    )
             return
 
         if context.user_data.get("awaiting_photo_clip_photo"):
@@ -20681,11 +20705,27 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 context.user_data.pop("awaiting_vocal_clip_photo", None)
                 _set_mode_clean(update.effective_user.id, "Развлечения", "vocalclip")
                 _seed_vocal_identity_from_portrait(update.effective_user.id, raw)
-                _set_vocal_clip_wait(context)
-                await update.effective_message.reply_text(
-                    "🎵 Портрет получен. Сначала отдельно опишите ПЕСНЮ: жанр, настроение, язык, тему текста, вокал и желаемую длительность.\n\n"
-                    "Следующим сообщением я отдельно спрошу сценарий видео."
-                )
+                if context.user_data.get("vocal_audio_is_custom") and context.user_data.get("vocal_source_token"):
+                    _set_vocal_clip_video_brief_after_custom_audio(context)
+                    await update.effective_message.reply_text(
+                        "✅ Портрет получен вместе с вашим треком. Опишите только видеоряд: сцены, движения, локации и настроение. "
+                        "Песню описывать не нужно; точный отрывок выберете по таймкоду позже."
+                    )
+                else:
+                    _set_vocal_clip_wait(context)
+                    if context.user_data.get("vocal_song_source_mode") == "suno":
+                        await update.effective_message.reply_text(
+                            "✅ Портрет получен. Опишите только песню для Suno: жанр, настроение, язык, тему текста и тип вокала. "
+                            "Сценарий видео спрошу отдельно после создания песни."
+                        )
+                    else:
+                        await update.effective_message.reply_text(
+                            "✅ Портрет получен. Выберите источник песни.\n"
+                            "• Новая песня в Suno — нажмите кнопку и опишите только музыку/вокал.\n"
+                            "• Готовый трек — нажмите кнопку и загрузите MP3; описывать песню не нужно.\n\n"
+                            "Сцену, движения и формат клипа спрошу отдельно.",
+                            reply_markup=_vocal_clip_source_choice_kb(),
+                        )
                 return
 
             if context.user_data.get("faceswap_flow") == "await_target":
