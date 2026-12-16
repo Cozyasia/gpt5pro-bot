@@ -4599,6 +4599,7 @@ async def _stage_music_video_draft(
     for key in (
         "music_video_segment_pending", "awaiting_music_video_segment_start",
         "music_video_pending_keyframe", "music_video_pending_keyframe_url",
+        "music_video_reference_review", "music_video_reference_request",
     ):
         context.user_data.pop(key, None)
     pack_fn = globals().get("_music_video_identity_pack")
@@ -11976,6 +11977,153 @@ async def _preview_music_video_segment(message, context: ContextTypes.DEFAULT_TY
     return True
 
 
+async def _run_comet_music_video_reference_view(portrait: bytes, view: str) -> bytes:
+    """Prepare a view for human review. The unobserved angle is an approximation."""
+    instructions = {
+        "front": "Front facing head and shoulders, looking straight at the camera.",
+        "profile": "Three quarter side view of the head and shoulders, with the face clearly visible.",
+        "body": "Full length front view, head to feet, standing naturally. Keep realistic body proportions.",
+    }
+    if view not in instructions or not portrait or not COMET_API_KEY:
+        raise RuntimeError("Не удалось подготовить референс изображения.")
+    data, mime = _prepare_reference_image_for_gemini(portrait, AI_SELFIE_MAX_SIDE)
+    prompt = (
+        "Create a single photographic character reference based on the supplied portrait. "
+        + instructions[view] + " Preserve the visible facial features, age, hairstyle and clothing. "
+        "Use natural light and a plain background. Infer unseen details conservatively. "
+        "No text, labels, collage or watermarks."
+    )
+    model = (COMET_IMAGE_EDIT_FALLBACK_MODELS or [COMET_IMAGE_EDIT_MODEL])[0]
+    path = (COMET_IMAGE_EDIT_PATH or "/v1beta/models/{model}:generateContent").replace("{model}", model)
+    payload = {
+        "contents": [{"role": "user", "parts": [
+            {"text": prompt}, {"inlineData": {"mimeType": mime, "data": data}},
+        ]}],
+        "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]},
+    }
+    headers = {"Authorization": f"Bearer {COMET_API_KEY}", "Accept": "application/json"}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(COMET_IMAGE_EDIT_TIMEOUT_S, connect=40.0)) as client:
+        response = await client.post(f"{COMET_BASE_URL}{path}", headers=headers, json=payload)
+        if response.status_code >= 400:
+            raise RuntimeError(f"Подготовка референса завершилась ошибкой HTTP {response.status_code}.")
+        image = await _image_bytes_from_response(response, client)
+        if not image:
+            raise RuntimeError("Провайдер не вернул изображение референса.")
+        return image
+
+
+async def _prepare_music_video_reference_review(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, pending: dict, start_s: float,
+) -> None:
+    """Prepare references and the exact opening frame, then wait for approval."""
+    user_id = update.effective_user.id
+    refs = _music_video_identity_pack(user_id)
+    if not _music_video_identity_complete(user_id):
+        await update.effective_message.reply_text(
+            "Портрет больше недоступен. Загрузите его снова и повторите выбор фрагмента."
+        )
+        return
+    token = uuid.uuid4().hex[:12]
+    context.user_data.pop("music_video_reference_review", None)
+    context.user_data["music_video_reference_request"] = token
+    digests = {name: hashlib.sha256(value).hexdigest() for name, value in refs.items()}
+    plan = pending["scene_plan"]
+    prompt = str(pending["prompt"])
+
+    async def prepare():
+        try:
+            if _music_video_identity_pack(user_id) != refs:
+                raise RuntimeError("Портрет изменился. Начните выбор сценария заново.")
+            await update.effective_message.reply_text(
+                "🧬 Готовлю анфас, профиль и полный рост для просмотра. Seedance пока не запускаю."
+            )
+            views = {}
+            for view in ("front", "profile", "body"):
+                views[view] = await _run_comet_music_video_reference_view(refs["face_front"], view)
+            try:
+                faces = _detect_faces_for_choice(refs["face_front"]) if FACESWAP_FACE_DETECTION_ENABLED else []
+            except Exception:
+                faces = []
+            roles = _vocal_clip_role_plan(prompt, max(1, len(faces)))
+            _, video_brief = _music_video_split_briefs(prompt)
+            first_scene = _vocal_scene_role_prompt(
+                video_brief, roles, 1, len(plan.scenes), scene_plan=plan
+            )
+            keyframe = await _run_comet_music_video_identity_keyframe(
+                views["front"], views["profile"], views["body"], refs["scene_reference"], first_scene
+            )
+            if not keyframe:
+                raise RuntimeError("Не удалось подготовить начальный кадр сцены.")
+            if (_music_video_identity_pack(user_id) != refs
+                    or context.user_data.get("music_video_reference_request") != token):
+                raise RuntimeError("Сценарий изменился. Начните выбор заново.")
+            message = update.effective_message
+            for view, caption in (("front", "Анфас"), ("profile", "Профиль"), ("body", "Во весь рост")):
+                await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.png"),
+                                          caption=f"🧬 {caption} · детали вне исходного фото восстановлены приблизительно.")
+            context.user_data["music_video_reference_review"] = {
+                "token": token, "source_token": pending["source_token"], "prompt": prompt,
+                "scene_plan": plan, "start_s": start_s, "keyframe": keyframe,
+                "refs": {"face_front": views["front"], "face_3q": views["profile"],
+                         "body_full": views["body"], "scene_reference": refs["scene_reference"]},
+                "original_digests": digests,
+            }
+            await message.reply_photo(
+                photo=InputFile(keyframe, filename="scene_start.png"),
+                caption="🎬 Начальный кадр сцены для Seedance. Проверьте лицо, одежду и композицию перед запуском.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✅ Утвердить референс и запустить клип", callback_data=f"mvref:approve:{token}")],
+                    [InlineKeyboardButton("❌ Отменить", callback_data=f"mvref:cancel:{token}")],
+                ]),
+            )
+            return True
+        except Exception as exc:
+            log.exception("music video reference preparation failed")
+            if context.user_data.get("music_video_reference_request") == token:
+                context.user_data.pop("music_video_reference_review", None)
+                context.user_data.pop("music_video_reference_request", None)
+                await update.effective_message.reply_text(
+                    "❌ Не удалось подготовить референс. Видео не запущено. Проверьте фото и попробуйте позже."
+                )
+            return False
+
+    await _try_pay_then_do(
+        update, context, user_id, "img", 4 * AI_SELFIE_UNIT_COST_USD, prepare,
+        remember_kind="music_video_reference_review",
+        remember_payload={"duration": int(plan.duration_s)},
+        silent_failure=True,
+    )
+
+
+async def _on_music_video_reference_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    review = context.user_data.get("music_video_reference_review")
+    if len(parts) != 3 or parts[1] not in ("approve", "cancel") or not isinstance(review, dict) or parts[2] != review.get("token"):
+        await query.answer("Референс устарел")
+        return
+    context.user_data.pop("music_video_reference_review", None)
+    context.user_data.pop("music_video_reference_request", None)
+    if parts[1] == "cancel":
+        await query.answer("Запуск отменён")
+        await query.message.reply_text("Видео не запущено. Для новой попытки загрузите нужный портрет и выберите сценарий.")
+        return
+    current = {name: hashlib.sha256(value).hexdigest()
+               for name, value in _music_video_identity_pack(query.from_user.id).items()}
+    if current != review.get("original_digests") or not _load_vocal_artifact(query.from_user.id, review["source_token"], "audio"):
+        await query.answer("Исходные данные изменились")
+        await query.message.reply_text("Портрет или трек изменился. Создайте сценарий заново.")
+        return
+    context.user_data["vocal_source_token"] = review["source_token"]
+    await query.answer("Референс утверждён")
+    await query.message.reply_text("✅ Референс утверждён. Готовлю запуск клипа.")
+    await _start_vocal_clip(
+        update, context, review["keyframe"], review["prompt"],
+        target_duration_s=int(review["scene_plan"].duration_s), scene_plan=review["scene_plan"],
+        source_start_s=float(review["start_s"]), approved_refs=review["refs"],
+    )
+
+
 async def _on_music_video_segment_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     parts = (query.data or "").split(":")
@@ -12025,17 +12173,9 @@ async def _on_music_video_segment_callback(update: Update, context: ContextTypes
         await query.answer("Фрагмент подтверждён")
     await query.message.reply_text(
         f"✅ Подтверждён отрывок {_format_music_video_timecode(float(pending['start_s']))}–"
-        f"{_format_music_video_timecode(float(pending['start_s']) + int(pending['duration_s']))}. Запускаю клип на этом треке."
+        f"{_format_music_video_timecode(float(pending['start_s']) + int(pending['duration_s']))}. Подготовлю референс на утверждение."
     )
-    await _start_vocal_clip(
-        update,
-        context,
-        pending["keyframe"],
-        str(pending["prompt"]),
-        target_duration_s=int(pending["duration_s"]),
-        scene_plan=pending["scene_plan"],
-        source_start_s=float(pending["start_s"]),
-    )
+    await _prepare_music_video_reference_review(update, context, pending, float(pending["start_s"]))
 
 def _music_video_audio_job_kb(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
@@ -12274,6 +12414,7 @@ async def _start_vocal_clip(
     target_duration_s: int | None = None,
     scene_plan: "ScenePlan | None" = None,
     source_start_s: float = 0.0,
+    approved_refs: dict[str, bytes] | None = None,
 ):
     """Suno/custom song -> Seedance scenes -> audio-driven Kling lip-sync -> one MP4."""
     prompt = (user_prompt or "").strip()
@@ -12461,11 +12602,11 @@ async def _start_vocal_clip(
             pack_fn = globals().get("_music_video_identity_pack")
             synth_fn = globals().get("_run_comet_music_video_identity_keyframe")
             high_fidelity = callable(pack_fn) and callable(synth_fn)
-            pending_keyframe = context.user_data.get("music_video_pending_keyframe") if saved_source else None
+            pending_keyframe = img_bytes if approved_refs else (context.user_data.get("music_video_pending_keyframe") if saved_source else None)
             # The approved-audio resume path reuses the already synthesized start keyframe,
             # but later scene re-anchors still need the original Character Identity Pack.
             # Load it before either branch so refs is always defined for multi-scene runs.
-            refs = pack_fn(user_id) if high_fidelity else {}
+            refs = approved_refs or (pack_fn(user_id) if high_fidelity else {})
             if high_fidelity and not all(refs.get(k) for k in ("face_front", "face_3q", "body_full", "scene_reference")):
                 restored = {}
                 for name in ("face_front", "face_3q", "body_full", "scene_reference"):
@@ -12744,6 +12885,12 @@ async def _start_vocal_clip(
                 policy_rejected = isinstance(e, SeedancePolicyRejection)
                 if policy_rejected:
                     failure_text = (
+                        "❌ Seedance отклонил входное изображение сцены на проверке контента. "
+                         "Провайдер не уточнил, какая деталь вызвала отказ. За видео кредиты не списаны. "
+                        "Подготовленный референс тоже может быть отклонён. Песня сохранена. "
+                        "Выберите «Использовать эту песню в следующем клипе» для нового сценария с другим портретом "
+                        "или обратитесь в поддержку провайдера с ID задачи."
+                    ) if "InputImageSensitiveContentDetected" in str(e) else (
                         "❌ Seedance отклонил одну из сцен на проверке контента. Провайдер не сообщил точную причину; "
                         "по этому отказу нельзя заключить, что дело именно в авторском праве. Кредиты не списаны. "
                         "Я не буду автоматически менять формулировки или повторять тот же сценарий без изменений. "
@@ -23842,6 +23989,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|60)$"), group=0)
 
     # Music-video draft approval: consumed once before the generic callback router.
+    app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)
