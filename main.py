@@ -5661,6 +5661,8 @@ def _vocal_portrait_is_approved(context, user_id: int, portrait: bytes | None = 
     refs = _music_video_identity_pack(user_id)
     if not isinstance(approved, dict) or not _music_video_identity_complete(user_id):
         return False
+    if not refs.get("scene_reference") or refs.get("face_front") != refs.get("scene_reference"):
+        return False
     if portrait is not None and refs.get("scene_reference") != portrait:
         return False
     return approved == {name: hashlib.sha256(value).hexdigest() for name, value in refs.items()}
@@ -5721,16 +5723,20 @@ async def _begin_vocal_portrait_review(update, context, portrait: bytes, mode: s
             await update.effective_message.reply_text(
                 "🧬 Готовлю анфас, профиль и полный рост. После просмотра можно утвердить портрет или загрузить другой."
             )
-            views = {}
-            for view in ("front", "profile", "body"):
+            # Keep the uploaded front view intact. Only unseen views need synthesis.
+            views = {"front": portrait}
+            for view in ("profile", "body"):
                 views[view] = await _run_comet_music_video_reference_view(portrait, view)
             if (context.user_data.get("vocal_portrait_request") != token
                     or _get_cached_photo(user_id) != portrait):
                 return False
             message = update.effective_message
             for view, caption in (("front", "Анфас"), ("profile", "Профиль")):
-                await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.png"),
-                                          caption=f"🧬 {caption} · невидимые на фото детали восстановлены приблизительно.")
+                caption_text = ("Анфас · исходное фото без изменений" if view == "front"
+                                else "Профиль · невидимые детали восстановлены приблизительно")
+                extension = "jpg" if views[view][:2] == bytes((255, 216)) else "png"
+                await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.{extension}"),
+                                          caption=f"🧬 {caption_text}")
             context.user_data["vocal_portrait_review"] = {
                 "token": token, "portrait": portrait, "views": views, "mode": mode, "prefix": prefix,
             }
@@ -5755,7 +5761,7 @@ async def _begin_vocal_portrait_review(update, context, portrait: bytes, mode: s
             return False
 
     context.application.create_task(_try_pay_then_do(
-        update, context, user_id, "img", 3 * AI_SELFIE_UNIT_COST_USD, prepare,
+        update, context, user_id, "img", 2 * AI_SELFIE_UNIT_COST_USD, prepare,
         remember_kind="vocal_portrait_review", remember_payload={}, silent_failure=True,
     ), update=update)
 
@@ -12108,14 +12114,20 @@ async def _run_comet_music_video_reference_view(portrait: bytes, view: str) -> b
         "profile": "True side profile of the head and shoulders, facing left, with the facial outline clearly visible.",
         "body": "Full length front view, head to feet, standing naturally. Keep realistic body proportions.",
     }
-    if view not in instructions or not portrait or not COMET_API_KEY:
+    if view not in instructions or not portrait:
+        raise RuntimeError("Не удалось подготовить референс изображения.")
+    if view == "front":
+        return portrait
+    if not COMET_API_KEY:
         raise RuntimeError("Не удалось подготовить референс изображения.")
     data, mime = _prepare_reference_image_for_gemini(portrait, AI_SELFIE_MAX_SIDE)
     prompt = (
-        "Create a single photographic character reference based on the supplied portrait. "
-        + instructions[view] + " Preserve the visible facial features, age, hairstyle and clothing. "
-        "Use natural light and a plain background. Infer unseen details conservatively. "
-        "No text, labels, collage or watermarks."
+        "Create one photorealistic character reference using the supplied portrait as the sole identity authority. "
+        + instructions[view] + " Depict the same person at exactly the apparent age in the source. "
+        "Preserve the facial proportions, jaw, cheeks, eyelids, nose, lips, hairline, hairstyle and natural skin texture. "
+        "Do not age or rejuvenate the person, add wrinkles, deepen folds, reshape the face, beautify or smooth skin. "
+        "Keep the visible clothing and insignia consistent. Use soft neutral light and a plain background. "
+        "Infer only the unseen details conservatively. No text, labels, collage or watermarks."
     )
     model = (COMET_IMAGE_EDIT_FALLBACK_MODELS or [COMET_IMAGE_EDIT_MODEL])[0]
     path = (COMET_IMAGE_EDIT_PATH or "/v1beta/models/{model}:generateContent").replace("{model}", model)
@@ -12166,9 +12178,10 @@ async def _prepare_music_video_reference_review(
             if reuse_views:
                 views = {"front": refs["face_front"], "profile": refs["face_3q"], "body": refs["body_full"]}
             else:
-                views = {}
-                for view in ("front", "profile", "body"):
-                    views[view] = await _run_comet_music_video_reference_view(refs["face_front"], view)
+                original = refs["scene_reference"]
+                views = {"front": original}
+                for view in ("profile", "body"):
+                    views[view] = await _run_comet_music_video_reference_view(original, view)
             try:
                 faces = _detect_faces_for_choice(refs["face_front"]) if FACESWAP_FACE_DETECTION_ENABLED else []
             except Exception:
@@ -12218,7 +12231,7 @@ async def _prepare_music_video_reference_review(
             return False
 
     await _try_pay_then_do(
-        update, context, user_id, "img", (1 if reuse_views else 4) * AI_SELFIE_UNIT_COST_USD, prepare,
+        update, context, user_id, "img", (1 if reuse_views else 3) * AI_SELFIE_UNIT_COST_USD, prepare,
         remember_kind="music_video_reference_review",
         remember_payload={"duration": int(plan.duration_s)},
         silent_failure=True,
@@ -13709,19 +13722,19 @@ async def _run_comet_music_video_identity_keyframe(
     if continuity_frame:
         refs.append(("CONTINUITY_FRAME", continuity_frame))
     reference_contract = (
-        "SCENE_REFERENCE is an OLDER photo and defines ONLY the initial environment, composition, pose, clothing/accessories and visible tattoos; "
-        "its older face/body shape is NOT an identity reference. The scene image and identity images show the SAME PERSON at different times. "
+        "SCENE_REFERENCE supplies clothing, accessories and visible tattoos where relevant. "
+        "Use the director brief for the setting and composition. All references depict the same person at the same age. "
         if scene_reference else
         "CONTINUATION_FRAME is the sole authority for composition, camera viewpoint, environment, pose, world state and completed actions. "
         "The original SCENE_REFERENCE is intentionally absent and must not be reconstructed or used to reset the setting. "
     )
     parts = [{"text": (
         "Create ONE photorealistic scene keyframe. "
-        "FACE_FRONT and FACE_3Q are CURRENT photos and are the ABSOLUTE authority for the person's CURRENT FACE and hair. "
-        "Never average, blend, interpolate or revert the current face toward an older face. "
+        "FACE_FRONT is the original uploaded portrait and the primary authority for the person's face and hair. "
+        "FACE_3Q is a supplementary view. Never average, blend or redesign the face using the other references. "
         f"BODY_FULL defines current body proportions when visible. {reference_contract}"
-        "Render the body slightly fuller when needed to be consistent with the current portrait references, while preserving scene clothing and tattoos. "
-        "Preserve current age, face shape, eyes, nose, lips, chin, hairline and hairstyle exactly from FACE_FRONT/FACE_3Q. "
+        "Preserve the apparent age, face shape, cheeks, eyes, nose, lips, chin, hairline and hairstyle from FACE_FRONT. "
+        "Do not add wrinkles, deepen facial folds, smooth skin or change age. Preserve natural proportions. "
         "No beautification, no face redesign, no identity blending, no text, no watermark. "
         "CRITICAL ACTION PRIMING: an initial SCENE_REFERENCE is not a pose lock. Use the FIRST ACTIONABLE STATE from the exact scene contract "
         "and build the keyframe at the beginning of that state. Preserve reference appearance/environment only where it does not conflict with the requested action. "
