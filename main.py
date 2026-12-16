@@ -2916,20 +2916,17 @@ async def _store_custom_vocal_source(
     context.user_data["vocal_audio_is_custom"] = True
     context.user_data["vocal_source_selected_for_next"] = True
     context.user_data.pop("awaiting_vocal_clip_audio", None)
-    if _get_cached_photo(update.effective_user.id):
-        _set_vocal_clip_video_brief_after_custom_audio(context, update.effective_user.id)
-        await update.effective_message.reply_text(
-            "✅ Исходная аудиодорожка сохранена без изменений. Сначала выберите длительность клипа; "
-            "затем бот предложит сценарий по смыслу песни или позволит описать видеоряд вручную. "
-            "Сценарий и разбивка сцен будут рассчитаны под выбранное время. Песню менять не буду.",
-            reply_markup=_vocal_clip_duration_kb(token),
-        )
+    portrait = _get_cached_photo(update.effective_user.id)
+    if portrait:
+        await _begin_vocal_portrait_review(update, context, portrait, "duration")
     else:
         context.user_data["awaiting_vocal_clip_photo"] = True
+        context.user_data["vocal_portrait_next"] = ("duration", "fun")
         await update.effective_message.reply_text(
             "✅ Исходная аудиодорожка сохранена без изменений. Теперь пришлите фронтальный портрет одного исполнителя."
         )
     return True
+
 
 # ───────── Хендлер голосовых/аудио ─────────
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4907,16 +4904,14 @@ def _photoclip_preset_prompt(kind: str) -> str:
 
 def _vocal_clip_menu_text() -> str:
     return (
-        "🎤 *Клип с вокалом / lip-sync (1 человек)*\n\n"
-        "Этот режим нужен, когда персонаж на фото должен *петь под вокал*. "
-        "Для стабильного результата работает только с *одним человеком в кадре*.\n\n"
-        "Последовательность:\n"
-        "1) загрузите фронтальный портрет одного человека;\n"
-        "2) выберите: *создать новую песню в Suno* или *загрузить свой трек*;\n"
-        "3) выберите сценарий и длительность вертикального клипа;\n"
-        "4) выберите фрагмент песни по таймкоду, прослушайте и подтвердите его;\n"
-        "5) только после подтверждения запустится видеоряд, а Kling синхронизирует губы по аудио.\n\n"
-        "Важно: если на фото два человека, качество lip-sync резко падает. Для дуэта лучше делать две отдельные сцены по одному человеку."
+        "🎤 *Создать видеоклип с вокалом*\n\n"
+        "Персонаж с портрета будет петь под выбранную аудиодорожку. Режим рассчитан на одного человека в кадре.\n\n"
+        "1) Загрузите фронтальный портрет. Бот подготовит анфас, профиль и полный рост.\n"
+        "2) Проверьте и утвердите ракурсы или загрузите другое фото.\n"
+        "3) Создайте песню в Suno или загрузите готовый трек.\n"
+        "4) Выберите длительность, сценарий и фрагмент песни.\n"
+        "5) Утвердите начальный кадр сцены перед запуском видео и синхронизации губ.\n\n"
+        "Детали, которых не видно на исходном фото, будут восстановлены приблизительно."
     )
 
 
@@ -5661,6 +5656,146 @@ async def _start_image_to_video(update: Update, context: ContextTypes.DEFAULT_TY
     return True
 
 
+def _vocal_portrait_is_approved(context, user_id: int, portrait: bytes | None = None) -> bool:
+    approved = context.user_data.get("vocal_portrait_approved")
+    refs = _music_video_identity_pack(user_id)
+    if not isinstance(approved, dict) or not _music_video_identity_complete(user_id):
+        return False
+    if portrait is not None and refs.get("scene_reference") != portrait:
+        return False
+    return approved == {name: hashlib.sha256(value).hexdigest() for name, value in refs.items()}
+
+
+def _vocal_portrait_next_step(context) -> tuple[str, str]:
+    saved = context.user_data.get("vocal_portrait_next")
+    if isinstance(saved, (tuple, list)) and len(saved) == 2:
+        return saved[0], saved[1]
+    if context.user_data.get("vocal_audio_is_custom") and context.user_data.get("vocal_source_token"):
+        return "duration", "fun"
+    if context.user_data.get("vocal_song_source_mode") == "suno":
+        return "suno", "fun"
+    return "source", "fun"
+
+
+async def _continue_vocal_portrait_flow(message, context, user_id: int, mode: str, prefix: str):
+    context.user_data.pop("vocal_portrait_next", None)
+    if mode == "duration":
+        token = context.user_data.get("vocal_custom_source_token") or context.user_data.get("vocal_source_token")
+        if not token or not _load_vocal_artifact(user_id, token, "audio"):
+            await message.reply_text("Исходный трек недоступен. Загрузите его снова.")
+            return
+        _set_vocal_clip_video_brief_after_custom_audio(context, user_id)
+        await message.reply_text(
+            "✅ Портрет утверждён, исходная аудиодорожка сохранена. Выберите длительность клипа.",
+            reply_markup=_vocal_clip_duration_kb(token),
+        )
+    elif mode == "suno":
+        context.user_data["vocal_song_source_mode"] = "suno"
+        _set_vocal_clip_wait(context)
+        await message.reply_text(
+            "✅ Портрет утверждён. Опишите песню для Suno, включая жанр, настроение, язык и тип вокала. "
+            "Сценарий и длительность клипа спрошу отдельно."
+        )
+    else:
+        _set_vocal_clip_wait(context)
+        await message.reply_text(
+            "✅ Портрет утверждён. Выберите источник песни.",
+            reply_markup=_vocal_clip_source_choice_kb(prefix),
+        )
+
+
+async def _begin_vocal_portrait_review(update, context, portrait: bytes, mode: str, prefix: str = "fun"):
+    user_id = update.effective_user.id
+    context.user_data["vocal_portrait_next"] = (mode, prefix)
+    if _vocal_portrait_is_approved(context, user_id, portrait):
+        await _continue_vocal_portrait_flow(update.effective_message, context, user_id, mode, prefix)
+        return
+    context.user_data.pop("vocal_portrait_review", None)
+    token = uuid.uuid4().hex[:12]
+    context.user_data["vocal_portrait_request"] = token
+
+    async def prepare():
+        try:
+            if context.user_data.get("vocal_portrait_request") != token:
+                return False
+            await update.effective_message.reply_text(
+                "🧬 Готовлю анфас, профиль и полный рост. После просмотра можно утвердить портрет или загрузить другой."
+            )
+            views = {}
+            for view in ("front", "profile", "body"):
+                views[view] = await _run_comet_music_video_reference_view(portrait, view)
+            if (context.user_data.get("vocal_portrait_request") != token
+                    or _get_cached_photo(user_id) != portrait):
+                return False
+            message = update.effective_message
+            for view, caption in (("front", "Анфас"), ("profile", "Профиль")):
+                await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.png"),
+                                          caption=f"🧬 {caption} · невидимые на фото детали восстановлены приблизительно.")
+            context.user_data["vocal_portrait_review"] = {
+                "token": token, "portrait": portrait, "views": views, "mode": mode, "prefix": prefix,
+            }
+            await message.reply_photo(
+                photo=InputFile(views["body"], filename="body.png"),
+                caption="🧬 Во весь рост · проверьте все три ракурса. Детали вне исходного фото приблизительны.",
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✅ Утвердить портрет", callback_data=f"vportrait:approve:{token}")],
+                    [InlineKeyboardButton("📷 Загрузить другое фото", callback_data=f"vportrait:cancel:{token}")],
+                ]),
+            )
+            return True
+        except Exception:
+            log.exception("vocal portrait preparation failed")
+            if context.user_data.get("vocal_portrait_request") == token:
+                context.user_data.pop("vocal_portrait_review", None)
+                context.user_data.pop("vocal_portrait_request", None)
+                context.user_data["awaiting_vocal_clip_photo"] = True
+                await update.effective_message.reply_text(
+                    "❌ Не удалось подготовить ракурсы. Видео не запущено. Пришлите другой портрет или попробуйте позже."
+                )
+            return False
+
+    context.application.create_task(_try_pay_then_do(
+        update, context, user_id, "img", 3 * AI_SELFIE_UNIT_COST_USD, prepare,
+        remember_kind="vocal_portrait_review", remember_payload={}, silent_failure=True,
+    ), update=update)
+
+
+async def _on_vocal_portrait_review_callback(update, context):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    review = context.user_data.get("vocal_portrait_review")
+    if (len(parts) != 3 or parts[1] not in ("approve", "cancel") or not isinstance(review, dict)
+            or parts[2] != review.get("token")
+            or context.user_data.get("vocal_portrait_request") != parts[2]):
+        await query.answer("Этот портрет устарел")
+        return
+    context.user_data.pop("vocal_portrait_review", None)
+    context.user_data.pop("vocal_portrait_request", None)
+    if parts[1] == "cancel":
+        context.user_data["awaiting_vocal_clip_photo"] = True
+        await query.answer("Жду другое фото")
+        await query.message.reply_text("Пришлите другой фронтальный портрет одного человека.")
+        return
+    if _get_cached_photo(query.from_user.id) != review["portrait"]:
+        await query.answer("Исходное фото изменилось")
+        await query.message.reply_text("Загрузите портрет заново.")
+        return
+    _music_video_identity_clear(query.from_user.id)
+    for name, data in (
+        ("face_front", review["views"]["front"]), ("face_3q", review["views"]["profile"]),
+        ("body_full", review["views"]["body"]), ("scene_reference", review["portrait"]),
+    ):
+        _music_video_identity_put(query.from_user.id, name, data)
+    context.user_data["vocal_portrait_approved"] = {
+        name: hashlib.sha256(data).hexdigest()
+        for name, data in _music_video_identity_pack(query.from_user.id).items()
+    }
+    await query.answer("Портрет утверждён")
+    await _continue_vocal_portrait_flow(
+        query.message, context, query.from_user.id, review["mode"], review["prefix"]
+    )
+
+
 async def _handle_vocalclip_upload_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
     _clear_transient_flows(context)
     context.user_data.pop("vocal_song_source_mode", None)
@@ -5686,22 +5821,16 @@ async def _handle_vocalclip_prompt_choice(update: Update, context: ContextTypes.
         await q.message.edit_reply_markup(reply_markup=None)
     img = _get_cached_photo(q.from_user.id)
     if img:
-        _seed_vocal_identity_from_portrait(q.from_user.id, img)
-        _set_vocal_clip_wait(context)
-        await q.answer("Готово")
-        await q.message.reply_text(
-            "🎵 Использую последнее фото. Сейчас опишите только песню для Suno: жанр, настроение, язык, тему текста и тип вокала.\n\n"
-            "Сцены, движения, длительность и формат клипа спрошу отдельно после того, как песня будет готова. Если нужен короткий припев, укажите это; точные 15 секунд выберете по таймкоду после создания."
-        )
+        await q.answer("Проверяю портрет")
+        await _begin_vocal_portrait_review(update, context, img, "suno", prefix)
     else:
         context.user_data["awaiting_vocal_clip_photo"] = True
-        await q.message.reply_text(
-            "Сначала пришлите фронтальный портрет одного человека — я жду фото. После него предложу выбрать: создать песню в Suno или загрузить готовый трек.",
-        )
+        context.user_data["vocal_portrait_next"] = ("suno", prefix)
+        await q.answer("Пришлите портрет")
+        await q.message.reply_text("Пришлите фронтальный портрет. Сначала покажу подготовленные ракурсы на утверждение.")
 
 
 async def _handle_vocalclip_source_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "fun"):
-    """After choosing a portrait, ask whether Suno should make a song or use an upload."""
     _clear_transient_flows(context)
     context.user_data.pop("vocal_song_source_mode", None)
     _set_mode_clean(q.from_user.id, "Развлечения", "vocalclip")
@@ -5710,21 +5839,13 @@ async def _handle_vocalclip_source_choice(update: Update, context: ContextTypes.
         await q.message.edit_reply_markup(reply_markup=None)
     img = _get_cached_photo(q.from_user.id)
     if img:
-        _seed_vocal_identity_from_portrait(q.from_user.id, img)
-        _set_vocal_clip_wait(context)
-        await q.answer("Фото готово")
-        await q.message.reply_text(
-            "✅ Использую последнее фото. Теперь выберите источник песни.\n"
-            "Если загружаете готовый трек, описывать песню не нужно. Если создаёте песню в Suno, сначала опишете только музыку и вокал; сценарий видео спрошу отдельно.",
-            reply_markup=_vocal_clip_source_choice_kb(prefix),
-        )
+        await q.answer("Проверяю портрет")
+        await _begin_vocal_portrait_review(update, context, img, "source", prefix)
     else:
         context.user_data["awaiting_vocal_clip_photo"] = True
+        context.user_data["vocal_portrait_next"] = ("source", prefix)
         await q.answer("Пришлите портрет")
-        await q.message.reply_text(
-            "Сначала пришлите фронтальный портрет одного человека. После загрузки выберете: создать песню в Suno или загрузить готовый трек."
-        )
-
+        await q.message.reply_text("Пришлите фронтальный портрет. Сначала покажу подготовленные ракурсы на утверждение.")
 
 
 async def _handle_vocalclip_audio_choice(update: Update, context: ContextTypes.DEFAULT_TYPE, q, prefix: str = "act"):
@@ -6699,6 +6820,9 @@ def _clear_transient_flows(context):
         "awaiting_ai_selfie_prompt",
         "ai_selfie_preset_prompt",
         "awaiting_vocal_clip_photo",
+        "vocal_portrait_review",
+        "vocal_portrait_request",
+        "vocal_portrait_next",
         "awaiting_vocal_clip_prompt",
         "awaiting_vocal_clip_audio",
         "vocal_song_source_mode",
@@ -11981,7 +12105,7 @@ async def _run_comet_music_video_reference_view(portrait: bytes, view: str) -> b
     """Prepare a view for human review. The unobserved angle is an approximation."""
     instructions = {
         "front": "Front facing head and shoulders, looking straight at the camera.",
-        "profile": "Three quarter side view of the head and shoulders, with the face clearly visible.",
+        "profile": "True side profile of the head and shoulders, facing left, with the facial outline clearly visible.",
         "body": "Full length front view, head to feet, standing naturally. Keep realistic body proportions.",
     }
     if view not in instructions or not portrait or not COMET_API_KEY:
@@ -12023,6 +12147,7 @@ async def _prepare_music_video_reference_review(
             "Портрет больше недоступен. Загрузите его снова и повторите выбор фрагмента."
         )
         return
+    reuse_views = _vocal_portrait_is_approved(context, user_id)
     token = uuid.uuid4().hex[:12]
     context.user_data.pop("music_video_reference_review", None)
     context.user_data["music_video_reference_request"] = token
@@ -12035,11 +12160,15 @@ async def _prepare_music_video_reference_review(
             if _music_video_identity_pack(user_id) != refs:
                 raise RuntimeError("Портрет изменился. Начните выбор сценария заново.")
             await update.effective_message.reply_text(
+                "🎬 Готовлю начальный кадр сцены. Seedance пока не запускаю." if reuse_views else
                 "🧬 Готовлю анфас, профиль и полный рост для просмотра. Seedance пока не запускаю."
             )
-            views = {}
-            for view in ("front", "profile", "body"):
-                views[view] = await _run_comet_music_video_reference_view(refs["face_front"], view)
+            if reuse_views:
+                views = {"front": refs["face_front"], "profile": refs["face_3q"], "body": refs["body_full"]}
+            else:
+                views = {}
+                for view in ("front", "profile", "body"):
+                    views[view] = await _run_comet_music_video_reference_view(refs["face_front"], view)
             try:
                 faces = _detect_faces_for_choice(refs["face_front"]) if FACESWAP_FACE_DETECTION_ENABLED else []
             except Exception:
@@ -12058,9 +12187,10 @@ async def _prepare_music_video_reference_review(
                     or context.user_data.get("music_video_reference_request") != token):
                 raise RuntimeError("Сценарий изменился. Начните выбор заново.")
             message = update.effective_message
-            for view, caption in (("front", "Анфас"), ("profile", "Профиль"), ("body", "Во весь рост")):
-                await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.png"),
-                                          caption=f"🧬 {caption} · детали вне исходного фото восстановлены приблизительно.")
+            if not reuse_views:
+                for view, caption in (("front", "Анфас"), ("profile", "Профиль"), ("body", "Во весь рост")):
+                    await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.png"),
+                                              caption=f"🧬 {caption} · детали вне исходного фото восстановлены приблизительно.")
             context.user_data["music_video_reference_review"] = {
                 "token": token, "source_token": pending["source_token"], "prompt": prompt,
                 "scene_plan": plan, "start_s": start_s, "keyframe": keyframe,
@@ -12088,7 +12218,7 @@ async def _prepare_music_video_reference_review(
             return False
 
     await _try_pay_then_do(
-        update, context, user_id, "img", 4 * AI_SELFIE_UNIT_COST_USD, prepare,
+        update, context, user_id, "img", (1 if reuse_views else 4) * AI_SELFIE_UNIT_COST_USD, prepare,
         remember_kind="music_video_reference_review",
         remember_payload={"duration": int(plan.duration_s)},
         silent_failure=True,
@@ -21044,32 +21174,14 @@ async def on_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        if context.user_data.get("awaiting_vocal_clip_photo"):
+        vocal_photo_wait = bool(context.user_data.get("awaiting_vocal_clip_photo"))
+        if not vocal_photo_wait:
+            with contextlib.suppress(Exception):
+                vocal_photo_wait = _mode_track_get(user_id) == "vocalclip"
+        if vocal_photo_wait:
             context.user_data.pop("awaiting_vocal_clip_photo", None)
-            _seed_vocal_identity_from_portrait(user_id, img)
-            if context.user_data.get("vocal_audio_is_custom") and context.user_data.get("vocal_source_token"):
-                _set_vocal_clip_video_brief_after_custom_audio(context, user_id)
-                await update.effective_message.reply_text(
-                    "✅ Портрет и исходная аудиодорожка получены. Сначала выберите длительность клипа; "
-                    "затем можно будет создать видеоряд по песне или описать его вручную.",
-                    reply_markup=_vocal_clip_duration_kb(context.user_data["vocal_custom_source_token"]),
-                )
-            else:
-                _set_vocal_clip_wait(context)
-                if context.user_data.get("vocal_song_source_mode") == "suno":
-                    await update.effective_message.reply_text(
-                        "✅ Портрет получен. Опишите только песню для Suno: жанр, настроение, язык, тему текста и тип вокала. "
-                        "Сцены, движения, длительность и формат клипа спрошу отдельно после создания песни. "
-                        "Если нужен короткий припев, укажите это; точные 15 секунд выберете по таймкоду."
-                    )
-                else:
-                    await update.effective_message.reply_text(
-                        "✅ Портрет получен. Выберите источник песни.\n"
-                        "• Новая песня в Suno — нажмите кнопку и опишите только музыку/вокал.\n"
-                        "• Готовый трек — нажмите кнопку и загрузите MP3; описывать песню не нужно.\n\n"
-                        "Сцену, движения и формат клипа спрошу отдельно.",
-                        reply_markup=_vocal_clip_source_choice_kb(),
-                    )
+            mode, prefix = _vocal_portrait_next_step(context)
+            await _begin_vocal_portrait_review(update, context, img, mode, prefix)
             return
 
         if context.user_data.get("awaiting_photo_clip_photo"):
@@ -21342,29 +21454,8 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if context.user_data.get("awaiting_vocal_clip_photo") or _track_now.startswith("vocalclip"):
                 context.user_data.pop("awaiting_vocal_clip_photo", None)
                 _set_mode_clean(update.effective_user.id, "Развлечения", "vocalclip")
-                _seed_vocal_identity_from_portrait(update.effective_user.id, raw)
-                if context.user_data.get("vocal_audio_is_custom") and context.user_data.get("vocal_source_token"):
-                    _set_vocal_clip_video_brief_after_custom_audio(context, update.effective_user.id)
-                    await update.effective_message.reply_text(
-                        "✅ Портрет и исходная аудиодорожка получены. Сначала выберите длительность клипа; "
-                        "затем можно будет создать видеоряд по песне или описать его вручную.",
-                        reply_markup=_vocal_clip_duration_kb(context.user_data["vocal_custom_source_token"]),
-                    )
-                else:
-                    _set_vocal_clip_wait(context)
-                    if context.user_data.get("vocal_song_source_mode") == "suno":
-                        await update.effective_message.reply_text(
-                            "✅ Портрет получен. Опишите только песню для Suno: жанр, настроение, язык, тему текста и тип вокала. "
-                            "Сценарий видео спрошу отдельно после создания песни."
-                        )
-                    else:
-                        await update.effective_message.reply_text(
-                            "✅ Портрет получен. Выберите источник песни.\n"
-                            "• Новая песня в Suno — нажмите кнопку и опишите только музыку/вокал.\n"
-                            "• Готовый трек — нажмите кнопку и загрузите MP3; описывать песню не нужно.\n\n"
-                            "Сцену, движения и формат клипа спрошу отдельно.",
-                            reply_markup=_vocal_clip_source_choice_kb(),
-                        )
+                mode, prefix = _vocal_portrait_next_step(context)
+                await _begin_vocal_portrait_review(update, context, raw, mode, prefix)
                 return
 
             if context.user_data.get("faceswap_flow") == "await_target":
@@ -21421,10 +21512,8 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             if context.user_data.get("awaiting_vocal_clip_photo"):
                 context.user_data.pop("awaiting_vocal_clip_photo", None)
-                _set_vocal_clip_wait(context)
-                await update.effective_message.reply_text(
-                    "🎤 Портрет получен. Теперь опишите песню/клип: стиль, язык, настроение, припев, длительность.\n\nВажно: режим рассчитан на одного человека в кадре."
-                )
+                mode, prefix = _vocal_portrait_next_step(context)
+                await _begin_vocal_portrait_review(update, context, raw, mode, prefix)
                 return
 
             if context.user_data.get("awaiting_avatar_photo"):
@@ -23989,6 +24078,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|60)$"), group=0)
 
     # Music-video draft approval: consumed once before the generic callback router.
+    app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
