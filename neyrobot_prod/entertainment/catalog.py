@@ -107,7 +107,7 @@ _MENUS: dict[str, MenuSpec] = {
         rows=(
             (_button("💬 Видео по тексту или голосу", "fun:textvideo"),),
             (_button("🖼 Картинка → видео", "fun:image2video"),),
-            (_button("🎤 Клип с вокалом", "fun:vocalclip"),),
+            (_button("🎤 Создать видеоклип с вокалом", "fun:vocalclip"),),
             (_button("🖼 Оживить фото", "fun:revive"),),
             (_button("📱 Reels / Shorts", "fun:reels"),),
             (_button("🎬 Мини-фильм", "fun:film"),),
