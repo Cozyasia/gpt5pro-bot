@@ -12656,6 +12656,7 @@ async def _start_vocal_clip(
         return
 
     async def _job():
+        scene_img_bytes = img_bytes
         _vocal_clip_background_jobs.add(job_key)
         song_token = source_token or uuid.uuid4().hex[:12]
         # Scene checkpoints must belong to this exact clip request. Song tokens are
@@ -12745,7 +12746,7 @@ async def _start_vocal_clip(
             pack_fn = globals().get("_music_video_identity_pack")
             synth_fn = globals().get("_run_comet_music_video_identity_keyframe")
             high_fidelity = callable(pack_fn) and callable(synth_fn)
-            pending_keyframe = img_bytes if approved_refs else (context.user_data.get("music_video_pending_keyframe") if saved_source else None)
+            pending_keyframe = scene_img_bytes if approved_refs else (context.user_data.get("music_video_pending_keyframe") if saved_source else None)
             # The approved-audio resume path reuses the already synthesized start keyframe,
             # but later scene re-anchors still need the original Character Identity Pack.
             # Load it before either branch so refs is always defined for multi-scene runs.
@@ -12760,9 +12761,9 @@ async def _start_vocal_clip(
             if high_fidelity and not all(refs.get(k) for k in ("face_front", "face_3q", "body_full", "scene_reference")):
                 raise RuntimeError("Character Identity Pack incomplete")
             if high_fidelity and pending_keyframe:
-                img_bytes = pending_keyframe
+                scene_img_bytes = pending_keyframe
                 keyframe_url = _provider_input_url_from_bytes(
-                    img_bytes, "music_video_identity_keyframe.png"
+                    scene_img_bytes, "music_video_identity_keyframe.png"
                 )
             elif high_fidelity:
                 await update.effective_message.reply_text("🧬 Собираю identity-preserving стартовый keyframe из 4 reference через Gemini/Comet…")
@@ -12772,7 +12773,7 @@ async def _start_vocal_clip(
                 )
                 if not keyframe:
                     raise RuntimeError("Не удалось синтезировать identity-preserving keyframe")
-                img_bytes = keyframe
+                scene_img_bytes = keyframe
                 # Video providers fetch the image asynchronously, so use a
                 # short-lived Render URL rather than a Telegram getFile URL.
                 keyframe_url = _provider_input_url_from_bytes(
@@ -12781,7 +12782,7 @@ async def _start_vocal_clip(
                 if not keyframe_url.startswith("https://"):
                     raise RuntimeError("Не удалось получить публичный HTTPS URL identity keyframe для Kling.")
             if high_fidelity:
-                await asyncio.to_thread(save_job_file, user_id, song_token, "keyframe", "bin", img_bytes)
+                await asyncio.to_thread(save_job_file, user_id, song_token, "keyframe", "bin", scene_img_bytes)
                 for name in ("face_front", "face_3q", "body_full", "scene_reference"):
                     await asyncio.to_thread(save_job_file, user_id, song_token, f"ref_{name}", "bin", refs[name])
                 checkpoint("identity_pack", music_brief=music_brief)
@@ -12808,7 +12809,7 @@ async def _start_vocal_clip(
                 context.user_data["music_video_pending_music_brief"] = music_brief
                 context.user_data["music_video_pending_audio_token"] = song_token
                 context.user_data["music_video_pending_scene_plan"] = scene_plan
-                context.user_data["music_video_pending_keyframe"] = img_bytes
+                context.user_data["music_video_pending_keyframe"] = scene_img_bytes
                 context.user_data["music_video_pending_keyframe_url"] = locals().get("keyframe_url", "")
                 await update.effective_message.reply_text(
                     "🎧 Сначала проверьте получившуюся песню. Видео ещё НЕ запускаю. "
@@ -12836,7 +12837,7 @@ async def _start_vocal_clip(
                         "🎵 Песня готова. Рендерю cinematic-сцены и применяю lip-sync только к утверждённым вокальным интервалам."
                     )
                     aspect = _music_video_aspect(prompt)
-                    continuation_bytes, continuation_url = img_bytes, keyframe_url
+                    continuation_bytes, continuation_url = scene_img_bytes, keyframe_url
                     for idx in range(1, scene_count + 1):
                         dur_s = (
                             int(round(scene_plan.scenes[idx - 1].duration_s))
@@ -12949,7 +12950,7 @@ async def _start_vocal_clip(
                         )
                         scene_prompt = _scene_role_prompt(idx)
                         scene_video = await _run_kling_avatar_result_bytes(
-                            img_bytes, audio_file_url=audio_url, audio_filename=f"vocal_scene_{idx:02d}.mp3",
+                            scene_img_bytes, audio_file_url=audio_url, audio_filename=f"vocal_scene_{idx:02d}.mp3",
                             audio_mime="audio/mpeg", avatar_prompt=scene_prompt, max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
                         )
                         if not scene_video:
