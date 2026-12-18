@@ -11461,6 +11461,8 @@ async def _apply_kling_lipsync_to_scene_file(
     vocal_intervals: object = None,
     existing_task_id: str = "",
     sync_file_ops: bool = False,
+    provider: str = "kling",
+    request_key: str = "",
 ) -> str:
     """Replace only one ScenePlan vocal interval and fail closed on any transport/provider error."""
     if not contract.has_lip_sync:
@@ -11483,11 +11485,6 @@ async def _apply_kling_lipsync_to_scene_file(
         )
     if not interval_path:
         raise RuntimeError(f"Не удалось подготовить video interval для lip-sync сцены {contract.index}.")
-    video_url = await asyncio.to_thread(
-        _provider_input_url_from_file,
-        interval_path,
-        f"scene_{contract.index:02d}_lipsync.mp4",
-    )
     audio_part = Path(audio_part_path).read_bytes() if audio_part_path else await _extract_audio_segment_bytes(audio_bytes, absolute_start, duration)
     if not audio_part:
         raise RuntimeError(f"Не удалось извлечь точный audio interval для lip-sync сцены {contract.index}.")
@@ -11513,6 +11510,17 @@ async def _apply_kling_lipsync_to_scene_file(
             contract.index,
         )
         return scene_path
+    if provider == "heygen":
+        from neyrobot_prod.heygen_lipsync import attach_scene_audio
+        interval_path = await asyncio.to_thread(
+            attach_scene_audio, interval_path, driver_audio,
+            os.path.join(directory, f"scene_{contract.index:02d}_heygen_input.mp4"),
+            duration, ffmpeg=_ffmpeg_exe(),
+        )
+    video_url = await asyncio.to_thread(
+        _provider_input_url_from_file, interval_path,
+        f"scene_{contract.index:02d}_lipsync.mp4",
+    )
     audio_url = _provider_input_url_from_bytes(
         driver_audio,
         f"scene_{contract.index:02d}_lipsync.mp3",
@@ -11520,14 +11528,29 @@ async def _apply_kling_lipsync_to_scene_file(
     del audio_part, driver_audio
     if not video_url.startswith("https://") or not audio_url.startswith("https://"):
         raise RuntimeError(f"Не удалось получить HTTPS inputs для lip-sync сцены {contract.index}.")
-    synced_bytes = await _run_kling_lipsync_result_bytes(
-        video_url,
-        audio_url,
-        duration_ms=int(round(duration * 1000)),
-        max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
-        on_provider_state=on_provider_state,
-        existing_task_id=existing_task_id,
-    )
+    if provider == "heygen":
+        from neyrobot_prod.heygen_lipsync import run_heygen_lipsync
+        output_url = await run_heygen_lipsync(
+            video_url, audio_url, api_key=os.getenv("HEYGEN_API_KEY", "").strip(),
+            request_key=request_key, existing_task_id=existing_task_id,
+            on_task_id=(lambda task: on_provider_state("lip_sync_task_id", task)) if callable(on_provider_state) else None,
+            max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
+        )
+        async with httpx.AsyncClient(timeout=300, follow_redirects=True) as download_client:
+            response = await download_client.get(output_url)
+        if response.is_error:
+            raise RuntimeError(f"HeyGen Lipsync download: HTTP {response.status_code}")
+        synced_bytes = response.content
+        if len(synced_bytes) < 512 or synced_bytes[4:8] != b"ftyp":
+            raise RuntimeError("HeyGen Lipsync result is not an MP4 video")
+    elif provider == "kling":
+        synced_bytes = await _run_kling_lipsync_result_bytes(
+            video_url, audio_url, duration_ms=int(round(duration * 1000)),
+            max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S, on_provider_state=on_provider_state,
+            existing_task_id=existing_task_id,
+        )
+    else:
+        raise ValueError("Unknown vocal lip-sync provider")
     synced_path = _write_video_segment_file(directory, 1000 + contract.index, synced_bytes)
     del synced_bytes
     output_path = os.path.join(directory, f"scene_{contract.index:02d}_lipsynced.mp4")
@@ -11551,7 +11574,7 @@ async def _apply_kling_lipsync_to_scene_file(
     return output_path
 
 
-def _vocal_clip_provider_cost_usd(duration_s: int, lip_sync_jobs: int) -> float:
+def _vocal_clip_provider_cost_usd(duration_s: int, lip_sync_jobs: int, provider: str = "kling") -> float:
     """Provider reserve for Seedance visual scenes and real audio-driven lip-sync.
 
     Suno is billed as its own completed stage before the human audio-review
@@ -11559,7 +11582,15 @@ def _vocal_clip_provider_cost_usd(duration_s: int, lip_sync_jobs: int) -> float:
     cannot charge Suno twice.
     """
     visual = max(4, int(duration_s or 10)) * float(SEEDANCE_COST_PER_SECOND_USD)
-    lipsync = max(0, int(lip_sync_jobs or 0)) * float(VOCAL_CLIP_KLING_LIPSYNC_COST_USD)
+    jobs = max(0, int(lip_sync_jobs or 0))
+    if provider == "heygen":
+        # Precision is listed at $1.74/min. Reserve the full clip duration
+        # and one cent per job for rounding. Recheck rates before enabling.
+        lipsync = (max(0, float(duration_s)) * 1.74 / 60 + jobs * 0.01) if jobs else 0
+    elif provider == "kling":
+        lipsync = jobs * float(VOCAL_CLIP_KLING_LIPSYNC_COST_USD)
+    else:
+        raise ValueError("Unknown vocal lip-sync provider")
     return round(visual + lipsync, 4)
 
 
@@ -12561,6 +12592,13 @@ async def _start_vocal_clip(
 ):
     """Suno/custom song -> Seedance scenes -> audio-driven Kling lip-sync -> one MP4."""
     prompt = (user_prompt or "").strip()
+    lipsync_provider = os.getenv("VOCAL_CLIP_LIPSYNC_PROVIDER", "kling").strip().lower()
+    if lipsync_provider not in ("kling", "heygen"):
+        await update.effective_message.reply_text("❌ Неизвестный провайдер lip-sync. Видео не запускаю.")
+        return False
+    if lipsync_provider == "heygen" and scene_plan is None:
+        await update.effective_message.reply_text("❌ Для HeyGen требуется утверждённый план сцен.")
+        return False
     if not prompt:
         await update.effective_message.reply_text("Опишите песню/клип: стиль, язык, кто поёт, тип вокала, настроение и длительность.")
         return
@@ -12584,7 +12622,10 @@ async def _start_vocal_clip(
                 "❌ В утверждённом вокальном ScenePlan нет face-visible lip-sync интервала. Видео не запускаю."
             )
             return False
-        if planned_lipsync and (not KLING_LIPSYNC_ENABLED or not (KLING_API_KEY or COMET_API_KEY)):
+        if planned_lipsync and lipsync_provider == "heygen" and not os.getenv("HEYGEN_API_KEY", "").strip():
+            await update.effective_message.reply_text("❌ HeyGen API не настроен. Видео не запускаю.")
+            return False
+        if planned_lipsync and lipsync_provider == "kling" and (not KLING_LIPSYNC_ENABLED or not (KLING_API_KEY or COMET_API_KEY)):
             await update.effective_message.reply_text(
                 "❌ Kling lip-sync сейчас недоступен. Несинхронизированный вокальный клип не отправляю."
             )
@@ -12651,6 +12692,8 @@ async def _start_vocal_clip(
         f"{hashlib.sha1(prompt.encode('utf-8')).hexdigest()[:16]}:"
         f"{target_duration}:{int(source_start_s * 1000)}:{scene_plan_key}"
     )
+    if lipsync_provider == "heygen":
+        job_key += ":heygen-precision-v1"
     if job_key in _vocal_clip_background_jobs:
         await update.effective_message.reply_text("⏳ Такой AI-видеоклип уже обрабатывается. Дождитесь результата, чтобы не получить дубли.")
         return
@@ -12730,7 +12773,7 @@ async def _start_vocal_clip(
             await update.effective_message.reply_text(
                 f"🎤 AI-видеоклип принят: ~{target_duration} сек, {scene_count} сцен, героев: {performer_count}. "
                 f"{role_note} {'Использую выбранную аудиодорожку' if saved_source else 'Сначала Suno создаёт единый трек'}, "
-                f"затем Seedance создаёт видеоряд по портрету, а Kling делает обязательный audio-driven lip-sync "
+                f"затем Seedance создаёт видеоряд по портрету, а { 'HeyGen Precision' if lipsync_provider == 'heygen' else 'Kling' } делает lip-sync "
                 f"в {len(planned_lipsync)} утверждённых face-visible интервалах."
             )
             await context.bot.send_chat_action(update.effective_chat.id, ChatAction.RECORD_VIDEO)
@@ -12908,6 +12951,8 @@ async def _start_vocal_clip(
                                     finalize_td.name,
                                     on_provider_state=lambda key, value, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_{key}", value),
                                     vocal_intervals=vocal_intervals,
+                                    provider=lipsync_provider,
+                                    request_key=f"{user_id}:{clip_checkpoint_token}:{idx}:heygen-precision",
                                     existing_task_id=(manifest.get("provider_tasks") or {}).get(
                                         f"clip_{clip_checkpoint_token}_scene_{idx}_lip_sync_task_id"
                                     ),
@@ -13065,7 +13110,7 @@ async def _start_vocal_clip(
     await _try_pay_then_do(
         update, context, update.effective_user.id,
         "seedance" if saved_source else "suno",
-        _vocal_clip_provider_cost_usd(target_duration, len(planned_lipsync) or scene_count)
+        _vocal_clip_provider_cost_usd(target_duration, len(planned_lipsync) or scene_count, lipsync_provider)
         if saved_source else SUNO_COST_USD,
         _job,
         remember_kind="vocal_cinematic_clip_identity_pack",
