@@ -10932,7 +10932,7 @@ async def _run_suno_music_result_bytes(update: Update, brief: str, *, target_dur
     return None
 
 
-def _mux_video_audio_files_sync(video_path: str, audio_path: str, target_duration_s: int, output_path: str) -> str | None:
+def _mux_video_audio_files_sync(video_path: str, audio_path: str, target_duration_s: int, output_path: str, *, allow_video_loop: bool = True) -> str | None:
     """Memory-safe final mux: ffmpeg reads/writes files; Python never materializes the joined video."""
     if not video_path or not audio_path or not os.path.exists(video_path) or not os.path.exists(audio_path):
         return None
@@ -10963,7 +10963,10 @@ def _mux_video_audio_files_sync(video_path: str, audio_path: str, target_duratio
         tmp_out = output_path + "." + name + ".mp4"
         # The source track must never be looped: a short upload is rejected
         # before rendering instead of silently repeating lyrics in the final MP4.
-        cmd = [ffmpeg, "-y", "-stream_loop", "-1", "-fflags", "+genpts", "-i", video_path,
+        cmd = [ffmpeg, "-y"]
+        if allow_video_loop:
+            cmd += ["-stream_loop", "-1"]
+        cmd += ["-fflags", "+genpts", "-i", video_path,
                "-i", audio_path, "-t", str(target_duration_s),
                "-map", "0:v:0", "-map", "1:a:0"]
         if mode == "copy":
@@ -11472,6 +11475,19 @@ async def _apply_kling_lipsync_to_scene_file(
     relative_start = absolute_start - float(contract.start_s)
     relative_end = absolute_end - float(contract.start_s)
     duration = absolute_end - absolute_start
+    local_intervals = None
+    if vocal_intervals is not None:
+        local_intervals = []
+        for item in vocal_intervals:
+            try:
+                left, right = float(item[0]) - absolute_start, float(item[1]) - absolute_start
+            except (TypeError, ValueError, IndexError):
+                continue
+            left, right = max(0.0, left), min(duration, right)
+            if right > left:
+                local_intervals.append((left, right))
+        if not local_intervals:
+            return scene_path
     interval_path = os.path.join(directory, f"scene_{contract.index:02d}_lipsync_input.mp4")
     if sync_file_ops:
         interval_path = _extract_video_interval_file_sync(scene_path, relative_start, duration, interval_path)
@@ -11488,20 +11504,8 @@ async def _apply_kling_lipsync_to_scene_file(
     audio_part = Path(audio_part_path).read_bytes() if audio_part_path else await _extract_audio_segment_bytes(audio_bytes, absolute_start, duration)
     if not audio_part:
         raise RuntimeError(f"Не удалось извлечь точный audio interval для lip-sync сцены {contract.index}.")
-    local_intervals = None
-    if vocal_intervals is not None:
-        local_intervals = []
-        offset = 0.0 if audio_part_path else absolute_start
-        for item in vocal_intervals or []:
-            try:
-                left, right = float(item[0]) - offset, float(item[1]) - offset
-            except (TypeError, ValueError, IndexError):
-                continue
-            left, right = max(0.0, left), min(duration, right)
-            if right > left:
-                local_intervals.append((left, right))
     driver_audio = await _prepare_vocal_lipsync_driver_audio(
-        audio_part, duration, local_intervals, allow_silent=True,
+        audio_part, duration, local_intervals, allow_silent=vocal_intervals is None,
     )
     if not driver_audio:
         log.info(
@@ -12879,6 +12883,25 @@ async def _start_vocal_clip(
                     raise RuntimeError(
                         f"Исходная аудиодорожка короче утверждённого клипа ({safe_duration:.1f} < {target_duration} сек)."
                     )
+            # Resolve vocal timing once on the selected, trimmed soundtrack.
+            # Provider timestamps are on the full-track timeline.
+            clip_vocal_intervals = None
+            if scene_plan is not None and planned_lipsync:
+                raw_intervals = manifest.get("vocal_intervals") or []
+                if raw_intervals:
+                    shifted = []
+                    for left, right in _clip_vocal_intervals(raw_intervals, source_start_s + target_duration):
+                        shifted.append((left - source_start_s, right - source_start_s))
+                    clip_vocal_intervals = _clip_vocal_intervals(shifted, target_duration)
+                else:
+                    detected = await asyncio.to_thread(_transcribe_vocal_intervals_sync, safe_audio, target_duration)
+                    clip_vocal_intervals = _clip_vocal_intervals(detected, target_duration)
+                if not any(
+                    max(a, float(scene.lip_sync_start_s)) < min(b, float(scene.lip_sync_end_s))
+                    for scene in planned_lipsync for a, b in clip_vocal_intervals
+                ):
+                    raise RuntimeError("Не удалось подтвердить вокал в утверждённых интервалах lip-sync. Проверьте фрагмент и сценарий.")
+                checkpoint(selected_vocal_intervals=clip_vocal_intervals)
             finalize_td = tempfile.TemporaryDirectory(prefix="neyro_vocal_finalize_")
             try:
                 segment_paths: list[str] = []
@@ -12932,18 +12955,7 @@ async def _start_vocal_clip(
                             checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_base")
                         if scene_plan is not None:
                             contract = scene_plan.scenes[idx - 1]
-                            raw_vocal_intervals = manifest.get("vocal_intervals")
-                            vocal_intervals = None
-                            if isinstance(raw_vocal_intervals, list) and raw_vocal_intervals:
-                                vocal_intervals = []
-                                for interval in raw_vocal_intervals:
-                                    try:
-                                        left, right = float(interval[0]) - source_start_s, float(interval[1]) - source_start_s
-                                    except (TypeError, ValueError, IndexError):
-                                        continue
-                                    left, right = max(0.0, left), min(float(target_duration), right)
-                                    if right > left:
-                                        vocal_intervals.append((left, right))
+                            vocal_intervals = clip_vocal_intervals
                             if contract.has_lip_sync and not ready_path:
                                 await update.effective_message.reply_text(
                                     f"🎭 Сцена {idx}/{scene_count}: синхронизирую артикуляцию по вокалу; "
@@ -13014,22 +13026,35 @@ async def _start_vocal_clip(
 
                 await update.effective_message.reply_text("🎬 Собираю итоговый cinematic видеоряд…")
                 async with _music_video_finalize_semaphore:
+                    from neyrobot_prod.vocal_scene_validation import validate_duration, validate_scene_sequence
+                    scene_durations = (
+                        [int(round(scene.duration_s)) for scene in scene_plan.scenes]
+                        if scene_plan is not None else
+                        [min(scene_s, max(2, target_duration - i * scene_s)) for i in range(len(segment_paths))]
+                    )
+                    await asyncio.to_thread(
+                        validate_scene_sequence, segment_paths, scene_durations, ffmpeg=_ffmpeg_exe(),
+                    )
+                    # Normalize each scene separately. Provider outputs can have different
+                    # stream layouts and time bases, which cannot safely be joined by copy.
+                    normalized_paths = []
+                    for index, (path, duration) in enumerate(zip(segment_paths, scene_durations), 1):
+                        normalized = await asyncio.to_thread(
+                            _normalize_vocal_clip_vertical_file_sync, path, duration,
+                            os.path.join(finalize_td.name, f"normalized_{index:02d}.mp4"),
+                            _music_video_aspect(prompt),
+                        )
+                        if not normalized:
+                            raise RuntimeError(f"Не удалось нормализовать сцену {index}.")
+                        await asyncio.to_thread(validate_duration, normalized, duration, exact=True)
+                        normalized_paths.append(normalized)
                     joined_path = os.path.join(finalize_td.name, "joined.mp4")
                     joined_path = await asyncio.to_thread(
-                        _concat_video_segment_files_sync, segment_paths, target_duration, joined_path
+                        _concat_video_segment_files_sync, normalized_paths, target_duration, joined_path
                     )
                     if not joined_path:
                         raise RuntimeError("Не удалось собрать lip-sync сцены в единый видеоряд.")
-                    vertical_path = os.path.join(finalize_td.name, "vertical.mp4")
-                    joined_path = await asyncio.to_thread(
-                        _normalize_vocal_clip_vertical_file_sync,
-                        joined_path,
-                        target_duration,
-                        vertical_path,
-                        _music_video_aspect(prompt),
-                    )
-                    if not joined_path:
-                        raise RuntimeError("Не удалось безопасно привести вокальный клип к выбранному формату.")
+                    await asyncio.to_thread(validate_duration, joined_path, target_duration, exact=True)
                     audio_path = os.path.join(finalize_td.name, "suno.mp3")
                     with open(audio_path, "wb") as fh:
                         fh.write(safe_audio)
@@ -13038,11 +13063,12 @@ async def _start_vocal_clip(
                     await update.effective_message.reply_text("📦 Подготавливаю видео для Telegram и добавляю исходный трек Suno…")
                     final_path = os.path.join(finalize_td.name, "final.mp4")
                     final_path = await asyncio.wait_for(
-                        asyncio.to_thread(_mux_video_audio_files_sync, joined_path, audio_path, target_duration, final_path),
+                        asyncio.to_thread(_mux_video_audio_files_sync, joined_path, audio_path, target_duration, final_path, allow_video_loop=False),
                         timeout=max(90, FFMPEG_MUX_TIMEOUT_S + 60),
                     )
                     if not final_path:
                         raise RuntimeError("Не удалось собрать финальный MP4 с вокалом.")
+                    await asyncio.to_thread(validate_duration, final_path, target_duration, exact=True)
                     persistent_path = await asyncio.to_thread(
                         _save_vocal_artifact_file, user_id, video_token, "video", final_path
                     )
