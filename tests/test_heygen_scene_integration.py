@@ -13,6 +13,19 @@ import neyrobot_prod.heygen_lipsync as heygen
 
 
 class SceneIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    def test_provider_default_is_limited_to_staging(self):
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text())
+        node = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                    and n.name == "_vocal_clip_lipsync_provider")
+        ns = {"os": os}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "main.py", "exec"), ns)
+        with patch.dict(os.environ, {"RENDER_SERVICE_NAME": "neyronix-bot-staging"}, clear=True):
+            self.assertEqual(ns[node.name](), "heygen")
+            os.environ["VOCAL_CLIP_LIPSYNC_PROVIDER"] = "kling"
+            self.assertEqual(ns[node.name](), "kling")
+        with patch.dict(os.environ, {"RENDER_SERVICE_NAME": "production"}, clear=True):
+            self.assertEqual(ns[node.name](), "kling")
+
     async def test_precision_replaces_only_approved_interval(self):
         tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text())
         node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)

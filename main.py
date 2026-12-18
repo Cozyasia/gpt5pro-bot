@@ -11574,6 +11574,13 @@ async def _apply_kling_lipsync_to_scene_file(
     return output_path
 
 
+def _vocal_clip_lipsync_provider() -> str:
+    # Staging uses Precision by default without consuming another Render variable.
+    # Other services retain Kling unless explicitly configured.
+    default = "heygen" if os.getenv("RENDER_SERVICE_NAME", "") == "neyronix-bot-staging" else "kling"
+    return os.getenv("VOCAL_CLIP_LIPSYNC_PROVIDER", default).strip().lower()
+
+
 def _vocal_clip_provider_cost_usd(duration_s: int, lip_sync_jobs: int, provider: str = "kling") -> float:
     """Provider reserve for Seedance visual scenes and real audio-driven lip-sync.
 
@@ -12592,7 +12599,7 @@ async def _start_vocal_clip(
 ):
     """Suno/custom song -> Seedance scenes -> audio-driven Kling lip-sync -> one MP4."""
     prompt = (user_prompt or "").strip()
-    lipsync_provider = os.getenv("VOCAL_CLIP_LIPSYNC_PROVIDER", "kling").strip().lower()
+    lipsync_provider = _vocal_clip_lipsync_provider()
     if lipsync_provider not in ("kling", "heygen"):
         await update.effective_message.reply_text("❌ Неизвестный провайдер lip-sync. Видео не запускаю.")
         return False
