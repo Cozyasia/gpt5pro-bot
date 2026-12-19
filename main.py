@@ -24003,6 +24003,8 @@ def build_application() -> "Application":
             raise RuntimeError("TELEGRAM_LOCAL_API_URL must be an HTTP(S) URL")
         builder = builder.base_url(local_api_url + "/bot").base_file_url(local_api_url + "/file/bot").local_mode(True)
         log.info("Telegram local Bot API enabled (endpoint configured)")
+    from neyrobot_prod.telegram_timeouts import apply_telegram_timeouts
+    builder = apply_telegram_timeouts(builder)
     # Keep restart recovery active even when profile/menu automation is disabled.
     builder = builder.post_init(_post_init_bot_profile)
     app = builder.build()
