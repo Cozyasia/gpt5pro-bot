@@ -12631,6 +12631,44 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             )
 
 
+async def _run_vocal_scene_kling_v3(*, image_url, prompt, scene_seconds, aspect, work_dir, idx, existing_task_id="", on_task_id=None):
+    """One Kling 3.0 base scene, trimmed to the exact scene length. No automatic resubmission."""
+    from neyrobot_prod import vocal_scene_engine as vse
+    api_key = KLING_API_KEY or COMET_API_KEY
+    status_paths = ["/kling/v1/videos/image2video/{id}", KLING_STATUS_PATH, "/kling/v1/videos/{id}", "/v1/tasks/{id}"]
+    raw_path = os.path.join(work_dir, f"kling_v3_scene_{idx:02d}_raw.mp4")
+
+    async def create_and_poll(creates, on_task_id=None):
+        return await _create_and_poll_i2v_bytes(
+            COMET_BASE_URL, api_key, creates, status_paths, f"Kling 3.0 vocal scene {idx}",
+            max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S, on_task_id=on_task_id, output_path=raw_path,
+        )
+
+    async def poll_existing(task_id):
+        headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+            return await _poll_video_task_for_bytes(
+                client, headers, COMET_BASE_URL, status_paths, task_id, f"Kling 3.0 vocal scene {idx}",
+                max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S, output_path=raw_path,
+            )
+
+    result = await vse.generate_kling_scene(
+        create_and_poll=create_and_poll, poll_existing=poll_existing, create_path=KLING_CREATE_PATH,
+        image_url=image_url, prompt=prompt, scene_seconds=scene_seconds, aspect=aspect,
+        mode=vse.kling_scene_mode(), existing_task_id=existing_task_id or "", on_task_id=on_task_id,
+    )
+    if isinstance(result, (bytes, bytearray)) and result:
+        with open(raw_path, "wb") as fh:
+            fh.write(result)
+    elif not (isinstance(result, str) and os.path.exists(result)):
+        return None
+    src = result if isinstance(result, str) else raw_path
+    trimmed = os.path.join(work_dir, f"kling_v3_scene_{idx:02d}.mp4")
+    await asyncio.to_thread(vse.trim_video_file, src, trimmed, float(scene_seconds), _ffmpeg_exe())
+    with open(trimmed, "rb") as fh:
+        return fh.read()
+
+
 async def _start_vocal_clip(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -12974,23 +13012,33 @@ async def _start_vocal_clip(
                                 "The continuation frame controls pose/action continuity but must never redefine identity. "
                                 "This is mute base footage. Keep the mouth neutral; do not synthesize speech, singing, lyrics, text or subtitles."
                             )
-                            existing_seedance_task = (manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_seedance_task_id")
-                            scene_video = await seedance_generate(
-                                api_key=COMET_API_KEY,
-                                base_url=COMET_BASE_URL,
-                                prompt=scene_prompt,
-                                seconds=dur_s,
-                                aspect=aspect,
-                                model=SEEDANCE_MODEL,
-                                model_fallbacks=SEEDANCE_MODEL_FALLBACKS,
-                                reference_bytes=continuation_bytes,
-                                reference_name=f"vocal_identity_{idx:02d}.jpg",
-                                create_path=SEEDANCE_CREATE_PATH,
-                                max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
-                                existing_task_id=existing_seedance_task,
-                                on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_seedance_task_id", task_id),
-                            )
-                            if not scene_video: raise RuntimeError(f"Seedance не вернул cinematic сцену {idx}.")
+                            from neyrobot_prod import vocal_scene_engine as _vse
+                            if _vse.vocal_scene_engine() == "kling":
+                                # Seedance refuses realistic faces; base scenes for portrait clips use Kling 3.0.
+                                scene_video = await _run_vocal_scene_kling_v3(
+                                    image_url=continuation_url, prompt=scene_prompt, scene_seconds=dur_s, aspect=aspect,
+                                    work_dir=finalize_td.name, idx=idx,
+                                    existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_v3_task_id"),
+                                    on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_v3_task_id", task_id),
+                                )
+                            else:
+                                existing_seedance_task = (manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_seedance_task_id")
+                                scene_video = await seedance_generate(
+                                    api_key=COMET_API_KEY,
+                                    base_url=COMET_BASE_URL,
+                                    prompt=scene_prompt,
+                                    seconds=dur_s,
+                                    aspect=aspect,
+                                    model=SEEDANCE_MODEL,
+                                    model_fallbacks=SEEDANCE_MODEL_FALLBACKS,
+                                    reference_bytes=continuation_bytes,
+                                    reference_name=f"vocal_identity_{idx:02d}.jpg",
+                                    create_path=SEEDANCE_CREATE_PATH,
+                                    max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
+                                    existing_task_id=existing_seedance_task,
+                                    on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_seedance_task_id", task_id),
+                                )
+                            if not scene_video: raise RuntimeError(f"Видеоряд сцены {idx} не получен.")
                             scene_path = await asyncio.to_thread(_write_video_segment_file, finalize_td.name, idx, scene_video)
                             scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, base_name, "mp4", scene_path)
                             checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_base")

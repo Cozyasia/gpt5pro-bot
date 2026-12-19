@@ -1,0 +1,103 @@
+"""Kling 3.0 engine for vocal-clip base scenes.
+
+Seedance 2.5 refuses reference frames that show a realistic human face, so a
+clip built around a person's portrait cannot use it reliably. This module makes
+the base (mute) scene footage with Kling 3.0 image-to-video through CometAPI.
+
+Billing rules kept here:
+* one create request per scene, never retried automatically;
+* a provider task id is reported through ``on_task_id`` and, when one is
+  already known (restart), the task is only polled, never re-created;
+* the wallet charge stays in the caller (charge only after delivery).
+
+Comet accepts Kling durations of 5 or 10 seconds, so a shorter scene is
+generated at the next allowed length and trimmed locally to its exact length.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+from typing import Awaitable, Callable, Optional
+
+DEFAULT_ENGINE = "kling"
+KLING_V3_MODEL = "kling-v3"
+ALLOWED_SECONDS = (5, 10)
+
+
+def vocal_scene_engine(env: Optional[dict] = None) -> str:
+    """'kling' (default) or 'seedance', from VOCAL_SCENE_ENGINE."""
+    source = os.environ if env is None else env
+    value = str(source.get("VOCAL_SCENE_ENGINE", DEFAULT_ENGINE) or DEFAULT_ENGINE).strip().lower()
+    return value if value in ("kling", "seedance") else DEFAULT_ENGINE
+
+
+def kling_scene_mode(env: Optional[dict] = None) -> str:
+    source = os.environ if env is None else env
+    value = str(source.get("VOCAL_SCENE_KLING_MODE", "pro") or "pro").strip().lower()
+    return value if value in ("std", "pro") else "pro"
+
+
+def kling_billed_seconds(scene_seconds: float) -> int:
+    seconds = float(scene_seconds)
+    if seconds <= 0:
+        raise ValueError("scene duration must be positive")
+    for allowed in ALLOWED_SECONDS:
+        if seconds <= allowed + 1e-6:
+            return allowed
+    raise ValueError(f"Kling scene longer than {ALLOWED_SECONDS[-1]} s is not supported: {seconds}")
+
+
+def kling_v3_payload(*, image_url: str, prompt: str, scene_seconds: float, aspect: str, mode: str) -> dict:
+    if not str(image_url or "").startswith("https://"):
+        raise ValueError("Kling needs an HTTPS image URL")
+    text = str(prompt or "").strip()
+    if not text:
+        raise ValueError("empty Kling prompt")
+    if len(text) > 2480:  # provider limit is 2500 characters
+        text = text[:2476].rstrip() + "..."
+    return {
+        "image": image_url,
+        "prompt": text,
+        "model_name": KLING_V3_MODEL,
+        "mode": mode if mode in ("std", "pro") else "pro",
+        "duration": str(kling_billed_seconds(scene_seconds)),
+        "aspect_ratio": aspect or "9:16",
+        "sound": "off",  # the song is muxed later; lip-sync runs on mute footage
+    }
+
+
+def trim_video_file(src: str, dst: str, seconds: float, ffmpeg: str = "ffmpeg") -> str:
+    """Cut ``src`` to exactly ``seconds`` (re-encoded so the cut is frame accurate)."""
+    cmd = [
+        ffmpeg, "-y", "-v", "error", "-i", src, "-t", f"{float(seconds):.3f}",
+        "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", dst,
+    ]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+    return dst
+
+
+CreateAndPoll = Callable[..., Awaitable[object]]
+PollOnly = Callable[[str], Awaitable[object]]
+
+
+async def generate_kling_scene(
+    *,
+    create_and_poll: CreateAndPoll,
+    poll_existing: PollOnly,
+    create_path: str,
+    image_url: str,
+    prompt: str,
+    scene_seconds: float,
+    aspect: str,
+    mode: str,
+    existing_task_id: str = "",
+    on_task_id: Optional[Callable[[str], None]] = None,
+):
+    """Return the provider result (bytes or a file path) for one base scene."""
+    task_id = str(existing_task_id or "").strip()
+    if task_id:
+        return await poll_existing(task_id)
+    payload = kling_v3_payload(
+        image_url=image_url, prompt=prompt, scene_seconds=scene_seconds, aspect=aspect, mode=mode,
+    )
+    return await create_and_poll([(create_path, payload)], on_task_id=on_task_id)
