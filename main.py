@@ -5706,6 +5706,54 @@ async def _continue_vocal_portrait_flow(message, context, user_id: int, mode: st
         )
 
 
+def _vocal_portrait_preview_bytes(data: bytes) -> tuple[bytes, str]:
+    """Keep the original for generation; use a smaller copy for Telegram."""
+    if Image is None:
+        return data, "jpg" if data[:2] == bytes((255, 216)) else "png"
+    try:
+        with Image.open(BytesIO(data)) as image:
+            image = image.convert("RGB")
+            image.thumbnail((1600, 1600))
+            output = BytesIO()
+            image.save(output, format="JPEG", quality=88, optimize=True)
+            return output.getvalue(), "jpg"
+    except Exception:
+        return data, "jpg" if data[:2] == bytes((255, 216)) else "png"
+
+
+async def _deliver_vocal_portrait_review(message, review) -> bool:
+    """Retry delivery of already generated images without calling the provider."""
+    token = review["token"]
+    timeouts = dict(write_timeout=120, read_timeout=90, connect_timeout=30, pool_timeout=30)
+    captions = {
+        "front": "🧬 Анфас · исходный ракурс",
+        "profile": "🧬 Профиль · невидимые детали восстановлены приблизительно",
+        "body": "🧬 Во весь рост · проверьте все три ракурса. Детали вне исходного фото приблизительны.",
+    }
+    try:
+        for view in ("front", "profile", "body"):
+            data, ext = await asyncio.to_thread(_vocal_portrait_preview_bytes, review["views"][view])
+            markup = None
+            if view == "body":
+                markup = InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✅ Утвердить портрет", callback_data=f"vportrait:approve:{token}")],
+                    [InlineKeyboardButton("📷 Загрузить другое фото", callback_data=f"vportrait:cancel:{token}")],
+                ])
+            await message.reply_photo(photo=InputFile(data, filename=f"{view}.{ext}"),
+                                      caption=captions[view], reply_markup=markup, **timeouts)
+        return True
+    except TelegramError:
+        log.warning("vocal portrait delivery failed; generated views retained", exc_info=True)
+        with contextlib.suppress(TelegramError):
+            await message.reply_text(
+                "⚠️ Ракурсы готовы, но Telegram не доставил все изображения. Повторите отправку без новой генерации.",
+                reply_markup=InlineKeyboardMarkup([[
+                    InlineKeyboardButton("🔄 Отправить ракурсы снова", callback_data=f"vportrait:retry:{token}")
+                ]]),
+            )
+        return False
+
+
 async def _begin_vocal_portrait_review(update, context, portrait: bytes, mode: str, prefix: str = "fun"):
     user_id = update.effective_user.id
     context.user_data["vocal_portrait_next"] = (mode, prefix)
@@ -5724,30 +5772,18 @@ async def _begin_vocal_portrait_review(update, context, portrait: bytes, mode: s
                 "🧬 Готовлю анфас, профиль и полный рост. После просмотра можно утвердить портрет или загрузить другой."
             )
             # Keep the uploaded front view intact. Only unseen views need synthesis.
-            views = {"front": portrait}
-            for view in ("profile", "body"):
-                views[view] = await _run_comet_music_video_reference_view(portrait, view)
+            profile, body = await asyncio.gather(
+                _run_comet_music_video_reference_view(portrait, "profile"),
+                _run_comet_music_video_reference_view(portrait, "body"),
+            )
+            views = {"front": portrait, "profile": profile, "body": body}
             if (context.user_data.get("vocal_portrait_request") != token
                     or _get_cached_photo(user_id) != portrait):
                 return False
-            message = update.effective_message
-            for view, caption in (("front", "Анфас"), ("profile", "Профиль")):
-                caption_text = ("Анфас · исходное фото без изменений" if view == "front"
-                                else "Профиль · невидимые детали восстановлены приблизительно")
-                extension = "jpg" if views[view][:2] == bytes((255, 216)) else "png"
-                await message.reply_photo(photo=InputFile(views[view], filename=f"{view}.{extension}"),
-                                          caption=f"🧬 {caption_text}")
             context.user_data["vocal_portrait_review"] = {
                 "token": token, "portrait": portrait, "views": views, "mode": mode, "prefix": prefix,
             }
-            await message.reply_photo(
-                photo=InputFile(views["body"], filename="body.png"),
-                caption="🧬 Во весь рост · проверьте все три ракурса. Детали вне исходного фото приблизительны.",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("✅ Утвердить портрет", callback_data=f"vportrait:approve:{token}")],
-                    [InlineKeyboardButton("📷 Загрузить другое фото", callback_data=f"vportrait:cancel:{token}")],
-                ]),
-            )
+            await _deliver_vocal_portrait_review(update.effective_message, context.user_data["vocal_portrait_review"])
             return True
         except Exception:
             log.exception("vocal portrait preparation failed")
@@ -5770,10 +5806,17 @@ async def _on_vocal_portrait_review_callback(update, context):
     query = update.callback_query
     parts = (query.data or "").split(":")
     review = context.user_data.get("vocal_portrait_review")
-    if (len(parts) != 3 or parts[1] not in ("approve", "cancel") or not isinstance(review, dict)
+    if (len(parts) != 3 or parts[1] not in ("approve", "cancel", "retry") or not isinstance(review, dict)
             or parts[2] != review.get("token")
             or context.user_data.get("vocal_portrait_request") != parts[2]):
         await query.answer("Этот портрет устарел")
+        return
+    if parts[1] == "retry":
+        if _get_cached_photo(query.from_user.id) != review["portrait"]:
+            await query.answer("Исходное фото изменилось")
+            return
+        await query.answer("Отправляю готовые ракурсы")
+        await _deliver_vocal_portrait_review(query.message, review)
         return
     context.user_data.pop("vocal_portrait_review", None)
     context.user_data.pop("vocal_portrait_request", None)
@@ -24170,7 +24213,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|60)$"), group=0)
 
     # Music-video draft approval: consumed once before the generic callback router.
-    app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel|retry):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
