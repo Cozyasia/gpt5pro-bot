@@ -12626,7 +12626,7 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             )
 
 
-async def _run_vocal_scene_kling_avatar(*, image_bytes, safe_audio, scene_start_s, scene_seconds, clip_vocal_intervals,
+async def _run_vocal_scene_kling_avatar(*, image_url, safe_audio, scene_start_s, scene_seconds, clip_vocal_intervals,
                                         work_dir, idx, existing_task_id="", on_task_id=None):
     """Audio-driven singing scene (Kling Avatar). Returns None when the scene has no vocals,
     so the caller renders ordinary footage instead. One create request, never retried."""
@@ -12664,7 +12664,7 @@ async def _run_vocal_scene_kling_avatar(*, image_bytes, safe_audio, scene_start_
 
     result = await vse.generate_avatar_scene(
         create_and_poll=create_and_poll, poll_existing=poll_existing, create_path=KLING_AVATAR_CREATE_PATH,
-        image_b64=base64.b64encode(image_bytes).decode("ascii"), sound_url=sound_url,
+        image_url=image_url, sound_url=sound_url,
         prompt=vse.AVATAR_PROMPT, mode=vse.avatar_mode(),
         existing_task_id=existing_task_id or "", on_task_id=on_task_id,
     )
@@ -13069,7 +13069,7 @@ async def _start_vocal_clip(
                             avatar_scene = None
                             if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or scene_plan.scenes[idx - 1].has_lip_sync):
                                 avatar_scene = await _run_vocal_scene_kling_avatar(
-                                    image_bytes=continuation_bytes, safe_audio=safe_audio,
+                                    image_url=continuation_url, safe_audio=safe_audio,
                                     scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
                                     scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
                                     work_dir=finalize_td.name, idx=idx,

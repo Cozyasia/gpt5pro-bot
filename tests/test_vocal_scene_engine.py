@@ -48,11 +48,13 @@ class AvatarTest(unittest.TestCase):
         self.assertEqual(engine.avatar_mode({}), "pro")
 
     def test_avatar_payload_requires_https_audio(self):
-        payload = engine.avatar_payload(image_b64="QUJD", sound_url="https://x/a.mp3", prompt="", mode="pro")
+        payload = engine.avatar_payload(image="https://x/f.jpg", sound_url="https://x/a.mp3", prompt="", mode="pro")
         self.assertEqual(payload["sound_file"], "https://x/a.mp3")
         self.assertIn("lip sync", payload["prompt"])
         with self.assertRaises(ValueError):
-            engine.avatar_payload(image_b64="QUJD", sound_url="http://x/a.mp3", prompt="", mode="pro")
+            engine.avatar_payload(image="https://x/f.jpg", sound_url="http://x/a.mp3", prompt="", mode="pro")
+        with self.assertRaises(ValueError):
+            engine.avatar_payload(image="QUJDREVG", sound_url="https://x/a.mp3", prompt="", mode="pro")
 
     def test_avatar_known_task_is_polled_not_recreated(self):
         async def create_and_poll(creates, on_task_id=None):
@@ -63,7 +65,7 @@ class AvatarTest(unittest.TestCase):
 
         out = asyncio.run(engine.generate_avatar_scene(
             create_and_poll=create_and_poll, poll_existing=poll_existing, create_path="/p",
-            image_b64="QUJD", sound_url="https://x/a.mp3", prompt="", mode="pro", existing_task_id="t-1",
+            image_url="https://x/f.jpg", sound_url="https://x/a.mp3", prompt="", mode="pro", existing_task_id="t-1",
         ))
         self.assertEqual(out, "t-1")
 
@@ -79,7 +81,7 @@ class AvatarTest(unittest.TestCase):
 
         asyncio.run(engine.generate_avatar_scene(
             create_and_poll=create_and_poll, poll_existing=poll_existing, create_path="/p",
-            image_b64="QUJD", sound_url="https://x/a.mp3", prompt="", mode="pro",
+            image_url="https://x/f.jpg", sound_url="https://x/a.mp3", prompt="", mode="pro",
         ))
         self.assertEqual(len(calls), 1)
 

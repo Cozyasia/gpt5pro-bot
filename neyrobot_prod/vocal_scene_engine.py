@@ -146,22 +146,24 @@ def avatar_mode(env: Optional[dict] = None) -> str:
     return value if value in ("std", "pro") else "pro"
 
 
-def avatar_payload(*, image_b64: str, sound_url: str, prompt: str, mode: str) -> dict:
-    if not image_b64:
-        raise ValueError("Kling Avatar needs a reference image")
+def avatar_payload(*, image: str, sound_url: str, prompt: str, mode: str) -> dict:
+    """Image must be a public HTTPS URL: a ~2 MB base64 body made Comet's upstream
+    answer with an HTML error page (500 parse_response_failed)."""
+    if not str(image or "").startswith("https://"):
+        raise ValueError("Kling Avatar needs an HTTPS image URL")
     if not str(sound_url or "").startswith("https://"):
         raise ValueError("Kling Avatar needs an HTTPS audio URL")
     text = (str(prompt or "").strip() or AVATAR_PROMPT)[:2480]
-    return {"image": image_b64, "prompt": text, "mode": mode if mode in ("std", "pro") else "pro",
+    return {"image": image, "prompt": text, "mode": mode if mode in ("std", "pro") else "pro",
             "sound_file": sound_url}
 
 
 async def generate_avatar_scene(*, create_and_poll: CreateAndPoll, poll_existing: PollOnly, create_path: str,
-                                image_b64: str, sound_url: str, prompt: str, mode: str,
+                                image_url: str, sound_url: str, prompt: str, mode: str,
                                 existing_task_id: str = "", on_task_id=None):
     """One audio-driven singing scene: one create request, a known task is only polled."""
     task_id = str(existing_task_id or "").strip()
     if task_id:
         return await poll_existing(task_id)
-    payload = avatar_payload(image_b64=image_b64, sound_url=sound_url, prompt=prompt, mode=mode)
+    payload = avatar_payload(image=image_url, sound_url=sound_url, prompt=prompt, mode=mode)
     return await create_and_poll([(create_path, payload)], on_task_id=on_task_id)
