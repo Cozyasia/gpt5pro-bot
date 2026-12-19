@@ -2943,10 +2943,8 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE):
         with contextlib.suppress(Exception):
             await context.bot.send_chat_action(update.effective_chat.id, ChatAction.TYPING)
 
-        tg_file = await context.bot.get_file(media.file_id)
-        buf = BytesIO()
-        await tg_file.download_to_memory(out=buf)
-        raw = buf.getvalue()
+        from neyrobot_prod.telegram_download import download_media_bytes
+        raw = await download_media_bytes(context.bot, media.file_id, label="voice/audio")
 
         mime = (getattr(media, "mime_type", "") or "").lower()
         supplied_name = os.path.basename(str(getattr(media, "file_name", "") or ""))
