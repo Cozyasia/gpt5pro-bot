@@ -11754,41 +11754,36 @@ def _clip_vocal_intervals(intervals: object, duration_s: float) -> list[tuple[fl
 
 
 def _transcribe_vocal_intervals_sync(audio_bytes: bytes, duration_s: float) -> list[tuple[float, float]]:
-    """Use word timestamps to find vocal activity; fall back to segment timestamps."""
+    """Vocal intervals for an uploaded song: Whisper words+phrases, completed by a voice-band energy check."""
+    from neyrobot_prod import vocal_intervals as vi
     if not audio_bytes or duration_s <= 0:
         return []
-    last_error = None
-    for granularity in ("word", "segment"):
+    transcript: list[tuple[float, float]] = []
+    try:
         bio = BytesIO(audio_bytes)
         bio.name = "lipsync_source.mp3"
-        bio.seek(0)
-        try:
-            response = _oai_stt_client().audio.transcriptions.create(
-                model=OPENAI_STT_MODEL,
-                file=bio,
-                response_format="verbose_json",
-                timestamp_granularities=[granularity],
-            )
-            if isinstance(response, dict):
-                payload = response
-            else:
-                dump = getattr(response, "model_dump", None)
-                if callable(dump):
-                    payload = dump()
-                else:
-                    payload = {
-                        "words": getattr(response, "words", None) or [],
-                        "segments": getattr(response, "segments", None) or [],
-                    }
-            return _extract_vocal_intervals(payload, duration_s)
-        except Exception as exc:
-            last_error = exc
-            if granularity == "word":
-                continue
-            log.warning("lip-sync vocal timing transcription failed: %s", exc)
-    if last_error:
-        log.warning("lip-sync vocal intervals unavailable: %s", last_error)
-    return []
+        response = _oai_stt_client().audio.transcriptions.create(
+            model=OPENAI_STT_MODEL, file=bio, response_format="verbose_json",
+            timestamp_granularities=["word", "segment"],
+        )
+        dump = getattr(response, "model_dump", None)
+        payload = response if isinstance(response, dict) else (dump() if callable(dump) else {
+            "words": getattr(response, "words", None) or [], "segments": getattr(response, "segments", None) or [],
+        })
+        transcript = vi.transcript_spans(payload, duration_s)
+    except Exception as exc:
+        log.warning("lip-sync vocal timing transcription failed: %s", exc)
+    energy: list[tuple[float, float]] = []
+    try:
+        energy = vi.energy_spans(vi.voice_band_pcm(audio_bytes, _ffmpeg_exe()), 16000, duration_s)
+    except Exception as exc:
+        log.warning("lip-sync voice-band analysis failed: %s", exc)
+    final, source = vi.combine(transcript, energy, duration_s)
+    log.info(
+        "lip-sync vocal intervals source=%s coverage=%.2f transcript_spans=%d energy=%s final=%s",
+        source, vi.coverage(final, duration_s), len(transcript), energy, final,
+    )
+    return final
 
 
 def _gate_lipsync_audio_sync(
