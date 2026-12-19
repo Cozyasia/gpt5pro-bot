@@ -41,6 +41,49 @@ class FramingTest(unittest.TestCase):
         self.assertIn("faces the camera", payload["prompt"])
 
 
+class AvatarTest(unittest.TestCase):
+    def test_avatar_engine_and_label(self):
+        self.assertEqual(engine.vocal_scene_engine({"VOCAL_SCENE_ENGINE": "avatar"}), "avatar")
+        self.assertEqual(engine.engine_label({"VOCAL_SCENE_ENGINE": "avatar"}), "Kling Avatar")
+        self.assertEqual(engine.avatar_mode({}), "pro")
+
+    def test_avatar_payload_requires_https_audio(self):
+        payload = engine.avatar_payload(image_b64="QUJD", sound_url="https://x/a.mp3", prompt="", mode="pro")
+        self.assertEqual(payload["sound_file"], "https://x/a.mp3")
+        self.assertIn("lip sync", payload["prompt"])
+        with self.assertRaises(ValueError):
+            engine.avatar_payload(image_b64="QUJD", sound_url="http://x/a.mp3", prompt="", mode="pro")
+
+    def test_avatar_known_task_is_polled_not_recreated(self):
+        async def create_and_poll(creates, on_task_id=None):
+            raise AssertionError("must not create again")
+
+        async def poll_existing(task_id):
+            return task_id
+
+        out = asyncio.run(engine.generate_avatar_scene(
+            create_and_poll=create_and_poll, poll_existing=poll_existing, create_path="/p",
+            image_b64="QUJD", sound_url="https://x/a.mp3", prompt="", mode="pro", existing_task_id="t-1",
+        ))
+        self.assertEqual(out, "t-1")
+
+    def test_avatar_new_scene_one_create(self):
+        calls = []
+
+        async def create_and_poll(creates, on_task_id=None):
+            calls.append(creates)
+            return b"v"
+
+        async def poll_existing(task_id):
+            raise AssertionError
+
+        asyncio.run(engine.generate_avatar_scene(
+            create_and_poll=create_and_poll, poll_existing=poll_existing, create_path="/p",
+            image_b64="QUJD", sound_url="https://x/a.mp3", prompt="", mode="pro",
+        ))
+        self.assertEqual(len(calls), 1)
+
+
 class PayloadTest(unittest.TestCase):
     def test_billed_seconds_round_up_to_allowed_lengths(self):
         self.assertEqual([engine.kling_billed_seconds(s) for s in (2, 5, 5.4, 7, 10)], [5, 5, 10, 10, 10])

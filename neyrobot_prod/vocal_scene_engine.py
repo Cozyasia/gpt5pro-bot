@@ -25,10 +25,10 @@ ALLOWED_SECONDS = (5, 10)
 
 
 def vocal_scene_engine(env: Optional[dict] = None) -> str:
-    """'kling' (default) or 'seedance', from VOCAL_SCENE_ENGINE."""
+    """'kling' (default), 'avatar' (Kling Avatar, audio-driven) or 'seedance', from VOCAL_SCENE_ENGINE."""
     source = os.environ if env is None else env
     value = str(source.get("VOCAL_SCENE_ENGINE", DEFAULT_ENGINE) or DEFAULT_ENGINE).strip().lower()
-    return value if value in ("kling", "seedance") else DEFAULT_ENGINE
+    return value if value in ("kling", "avatar", "seedance") else DEFAULT_ENGINE
 
 
 def kling_scene_mode(env: Optional[dict] = None) -> str:
@@ -105,7 +105,7 @@ async def generate_kling_scene(
 
 def engine_label(env: Optional[dict] = None) -> str:
     """Name shown to the user for the engine that renders the base scenes."""
-    return "Kling 3.0" if vocal_scene_engine(env) == "kling" else "Seedance 2.5"
+    return {"kling": "Kling 3.0", "avatar": "Kling Avatar"}.get(vocal_scene_engine(env), "Seedance 2.5")
 
 
 def track_label(is_custom_track: bool) -> str:
@@ -130,3 +130,38 @@ def kling_scene_prompt(base_prompt: str, has_lip_sync: bool) -> str:
         return text
     # Put the framing first so the 2500-character provider trim never removes it.
     return (PERFORMANCE_FRAMING.strip() + " " + text).strip()
+
+
+AVATAR_PROMPT = (
+    "The singer performs the song to camera with natural, emotional singing: accurate lip sync to the vocal, "
+    "expressive eyebrows and eyes, subtle head movement and breathing, mouth closed during instrumental pauses. "
+    "Keep the exact face, age, skin tone, hairline, wardrobe and background of the reference image. "
+    "Soft cinematic light, steady camera."
+)
+
+
+def avatar_mode(env: Optional[dict] = None) -> str:
+    source = os.environ if env is None else env
+    value = str(source.get("VOCAL_SCENE_AVATAR_MODE", "pro") or "pro").strip().lower()
+    return value if value in ("std", "pro") else "pro"
+
+
+def avatar_payload(*, image_b64: str, sound_url: str, prompt: str, mode: str) -> dict:
+    if not image_b64:
+        raise ValueError("Kling Avatar needs a reference image")
+    if not str(sound_url or "").startswith("https://"):
+        raise ValueError("Kling Avatar needs an HTTPS audio URL")
+    text = (str(prompt or "").strip() or AVATAR_PROMPT)[:2480]
+    return {"image": image_b64, "prompt": text, "mode": mode if mode in ("std", "pro") else "pro",
+            "sound_file": sound_url}
+
+
+async def generate_avatar_scene(*, create_and_poll: CreateAndPoll, poll_existing: PollOnly, create_path: str,
+                                image_b64: str, sound_url: str, prompt: str, mode: str,
+                                existing_task_id: str = "", on_task_id=None):
+    """One audio-driven singing scene: one create request, a known task is only polled."""
+    task_id = str(existing_task_id or "").strip()
+    if task_id:
+        return await poll_existing(task_id)
+    payload = avatar_payload(image_b64=image_b64, sound_url=sound_url, prompt=prompt, mode=mode)
+    return await create_and_poll([(create_path, payload)], on_task_id=on_task_id)

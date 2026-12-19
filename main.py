@@ -12626,6 +12626,61 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             )
 
 
+async def _run_vocal_scene_kling_avatar(*, image_bytes, safe_audio, scene_start_s, scene_seconds, clip_vocal_intervals,
+                                        work_dir, idx, existing_task_id="", on_task_id=None):
+    """Audio-driven singing scene (Kling Avatar). Returns None when the scene has no vocals,
+    so the caller renders ordinary footage instead. One create request, never retried."""
+    from neyrobot_prod import vocal_scene_engine as vse
+    start, seconds = float(scene_start_s), float(scene_seconds)
+    local = None
+    if clip_vocal_intervals is not None:
+        local = [(max(0.0, a - start), min(seconds, b - start)) for a, b in clip_vocal_intervals if min(seconds, b - start) > max(0.0, a - start)]
+        if not local:
+            return None
+    audio_part = await _extract_audio_segment_bytes(safe_audio, start, seconds)
+    if not audio_part:
+        raise RuntimeError(f"Не удалось подготовить аудио для сцены {idx}.")
+    driver = await _prepare_vocal_lipsync_driver_audio(audio_part, seconds, local, allow_silent=True)
+    if not driver:
+        return None
+    sound_url = _provider_input_url_from_bytes(driver, f"vocal_avatar_scene_{idx:02d}.mp3")
+    api_key = KLING_API_KEY or COMET_API_KEY
+    status_paths = [KLING_AVATAR_STATUS_PATH, "/kling/v1/videos/avatar/image2video/{id}", "/kling/v1/videos/{id}", "/v1/tasks/{id}"]
+    raw_path = os.path.join(work_dir, f"kling_avatar_scene_{idx:02d}_raw.mp4")
+
+    async def create_and_poll(creates, on_task_id=None):
+        return await _create_and_poll_i2v_bytes(
+            COMET_BASE_URL, api_key, creates, status_paths, f"Kling Avatar vocal scene {idx}",
+            max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S, on_task_id=on_task_id, output_path=raw_path,
+        )
+
+    async def poll_existing(task_id):
+        headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+        async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
+            return await _poll_video_task_for_bytes(
+                client, headers, COMET_BASE_URL, status_paths, task_id, f"Kling Avatar vocal scene {idx}",
+                max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S, output_path=raw_path,
+            )
+
+    result = await vse.generate_avatar_scene(
+        create_and_poll=create_and_poll, poll_existing=poll_existing, create_path=KLING_AVATAR_CREATE_PATH,
+        image_b64=base64.b64encode(image_bytes).decode("ascii"), sound_url=sound_url,
+        prompt=vse.AVATAR_PROMPT, mode=vse.avatar_mode(),
+        existing_task_id=existing_task_id or "", on_task_id=on_task_id,
+    )
+    if isinstance(result, (bytes, bytearray)) and result:
+        with open(raw_path, "wb") as fh:
+            fh.write(result)
+    elif not (isinstance(result, str) and os.path.exists(result)):
+        return None
+    src = result if isinstance(result, str) else raw_path
+    trimmed = os.path.join(work_dir, f"kling_avatar_scene_{idx:02d}.mp4")
+    await asyncio.to_thread(vse.trim_video_file, src, trimmed, seconds, _ffmpeg_exe())
+    log.info("Kling Avatar vocal scene %s ready: %.1fs, vocal intervals=%s", idx, seconds, local)
+    with open(trimmed, "rb") as fh:
+        return fh.read()
+
+
 async def _run_vocal_scene_kling_v3(*, image_url, prompt, scene_seconds, aspect, work_dir, idx, existing_task_id="", on_task_id=None):
     """One Kling 3.0 base scene, trimmed to the exact scene length. No automatic resubmission."""
     from neyrobot_prod import vocal_scene_engine as vse
@@ -12981,6 +13036,7 @@ async def _start_vocal_clip(
             finalize_td = tempfile.TemporaryDirectory(prefix="neyro_vocal_finalize_")
             try:
                 segment_paths: list[str] = []
+                avatar_scene_indexes: set[int] = set()
                 if high_fidelity:
                     await update.effective_message.reply_text(
                         "🎵 Песня готова. Рендерю cinematic-сцены и применяю lip-sync только к утверждённым вокальным интервалам."
@@ -13010,7 +13066,20 @@ async def _start_vocal_clip(
                                 "This is mute base footage. Keep the mouth neutral; do not synthesize speech, singing, lyrics, text or subtitles."
                             )
                             from neyrobot_prod import vocal_scene_engine as _vse
-                            if _vse.vocal_scene_engine() == "kling":
+                            avatar_scene = None
+                            if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or scene_plan.scenes[idx - 1].has_lip_sync):
+                                avatar_scene = await _run_vocal_scene_kling_avatar(
+                                    image_bytes=continuation_bytes, safe_audio=safe_audio,
+                                    scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
+                                    scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
+                                    work_dir=finalize_td.name, idx=idx,
+                                    existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"),
+                                    on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
+                                )
+                            if avatar_scene:
+                                scene_video = avatar_scene
+                                avatar_scene_indexes.add(idx)
+                            elif _vse.vocal_scene_engine() in ("kling", "avatar"):
                                 # Seedance refuses realistic faces; base scenes for portrait clips use Kling 3.0.
                                 scene_video = await _run_vocal_scene_kling_v3(
                                     image_url=continuation_url,
@@ -13047,7 +13116,7 @@ async def _start_vocal_clip(
                         if scene_plan is not None:
                             contract = scene_plan.scenes[idx - 1]
                             vocal_intervals = clip_vocal_intervals
-                            if contract.has_lip_sync and not ready_path:
+                            if contract.has_lip_sync and not ready_path and idx not in avatar_scene_indexes:
                                 await update.effective_message.reply_text(
                                     f"🎭 Сцена {idx}/{scene_count}: синхронизирую артикуляцию по вокалу; "
                                     "в паузах губы останутся закрытыми…"
