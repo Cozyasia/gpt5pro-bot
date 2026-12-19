@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import mimetypes
 import re
 from typing import Any, Callable, Iterable
@@ -40,6 +41,21 @@ def _first_value(value: Any, keys: Iterable[str]) -> Any:
             if found not in (None, ""):
                 return found
     return None
+
+
+def _log_seedance_rejection(model, status, payload, api_key, seconds, size) -> None:
+    """Log why Comet rejected one create attempt: no key, no prompt, no image."""
+    try:
+        code = str(_first_value(payload, ("code",)) or "") if payload else ""
+        message = str(_first_value(payload, ("message", "detail", "error")) or "") if payload else ""
+        if api_key:
+            message = message.replace(api_key, "[redacted]")
+        logging.getLogger("gpt-bot").warning(
+            "seedance create rejected model=%s status=%s code=%s seconds=%s size=%s message=%s",
+            model, status, code[:80], seconds, size, message[:300],
+        )
+    except Exception:  # diagnostics must never break the paid flow
+        pass
 
 
 def _model_candidates(model: str, fallbacks: Iterable[str] | None = None) -> list[str]:
@@ -191,6 +207,7 @@ async def seedance_generate(
                         or "requested model is temporarily unavailable" in provider_message
                     ):
                         last_error = f"CometAPI cannot route model {candidate}"
+                        _log_seedance_rejection(candidate, response.status_code, error_payload, api_key, seconds, data.get("size"))
                         continue
                     # Report a bounded, sanitized upstream error for diagnosis.
                     detail = str(_first_value(error_payload, ("message", "detail", "error", "code")) or response.text[:240])
@@ -214,6 +231,7 @@ async def seedance_generate(
                             "отправка этого кадра на другие каналы отключена."
                         )
                     last_error = f"{response.status_code}: {response.text[:500]}"
+                    _log_seedance_rejection(candidate, response.status_code, error_payload, api_key, seconds, data.get("size"))
                     continue
                 try:
                     created = response.json()
