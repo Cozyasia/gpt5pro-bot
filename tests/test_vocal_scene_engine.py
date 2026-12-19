@@ -10,16 +10,16 @@ from neyrobot_prod import vocal_scene_engine as engine
 
 class EngineSelectionTest(unittest.TestCase):
     def test_default_is_kling_and_invalid_values_fall_back(self):
-        self.assertEqual(engine.vocal_scene_engine({}), "kling")
+        self.assertEqual(engine.vocal_scene_engine({}), engine.DEFAULT_ENGINE)
         self.assertEqual(engine.vocal_scene_engine({"VOCAL_SCENE_ENGINE": "Seedance"}), "seedance")
-        self.assertEqual(engine.vocal_scene_engine({"VOCAL_SCENE_ENGINE": "sora"}), "kling")
+        self.assertEqual(engine.vocal_scene_engine({"VOCAL_SCENE_ENGINE": "sora"}), engine.DEFAULT_ENGINE)
         self.assertEqual(engine.kling_scene_mode({}), "pro")
         self.assertEqual(engine.kling_scene_mode({"VOCAL_SCENE_KLING_MODE": "std"}), "std")
 
 
 class LabelTest(unittest.TestCase):
     def test_labels_follow_engine_and_track_source(self):
-        self.assertEqual(engine.engine_label({}), "Kling 3.0")
+        self.assertEqual(engine.engine_label({"VOCAL_SCENE_ENGINE": "kling"}), "Kling 3.0")
         self.assertEqual(engine.engine_label({"VOCAL_SCENE_ENGINE": "seedance"}), "Seedance 2.5")
         self.assertEqual(engine.track_label(True), "ваш загруженный трек")
         self.assertEqual(engine.track_label(False), "исходный трек Suno")

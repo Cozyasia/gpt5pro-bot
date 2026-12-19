@@ -19,7 +19,7 @@ import os
 import subprocess
 from typing import Awaitable, Callable, Optional
 
-DEFAULT_ENGINE = "kling"
+DEFAULT_ENGINE = "avatar"  # staging A/B test; Render has no room for VOCAL_SCENE_ENGINE (300-var limit)
 KLING_V3_MODEL = "kling-v3"
 ALLOWED_SECONDS = (5, 10)
 
