@@ -101,3 +101,13 @@ async def generate_kling_scene(
         image_url=image_url, prompt=prompt, scene_seconds=scene_seconds, aspect=aspect, mode=mode,
     )
     return await create_and_poll([(create_path, payload)], on_task_id=on_task_id)
+
+
+def engine_label(env: Optional[dict] = None) -> str:
+    """Name shown to the user for the engine that renders the base scenes."""
+    return "Kling 3.0" if vocal_scene_engine(env) == "kling" else "Seedance 2.5"
+
+
+def track_label(is_custom_track: bool) -> str:
+    """How the soundtrack is named in status messages."""
+    return "ваш загруженный трек" if is_custom_track else "исходный трек Suno"

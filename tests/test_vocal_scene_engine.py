@@ -17,6 +17,14 @@ class EngineSelectionTest(unittest.TestCase):
         self.assertEqual(engine.kling_scene_mode({"VOCAL_SCENE_KLING_MODE": "std"}), "std")
 
 
+class LabelTest(unittest.TestCase):
+    def test_labels_follow_engine_and_track_source(self):
+        self.assertEqual(engine.engine_label({}), "Kling 3.0")
+        self.assertEqual(engine.engine_label({"VOCAL_SCENE_ENGINE": "seedance"}), "Seedance 2.5")
+        self.assertEqual(engine.track_label(True), "ваш загруженный трек")
+        self.assertEqual(engine.track_label(False), "исходный трек Suno")
+
+
 class PayloadTest(unittest.TestCase):
     def test_billed_seconds_round_up_to_allowed_lengths(self):
         self.assertEqual([engine.kling_billed_seconds(s) for s in (2, 5, 5.4, 7, 10)], [5, 5, 10, 10, 10])

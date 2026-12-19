@@ -12250,8 +12250,8 @@ async def _prepare_music_video_reference_review(
             if _music_video_identity_pack(user_id) != refs:
                 raise RuntimeError("Портрет изменился. Начните выбор сценария заново.")
             await update.effective_message.reply_text(
-                "🎬 Готовлю начальный кадр сцены. Seedance пока не запускаю." if reuse_views else
-                "🧬 Готовлю анфас, профиль и полный рост для просмотра. Seedance пока не запускаю."
+                "🎬 Готовлю начальный кадр сцены. Видео пока не запускаю." if reuse_views else
+                "🧬 Готовлю анфас, профиль и полный рост для просмотра. Видео пока не запускаю."
             )
             if reuse_views:
                 views = {"front": refs["face_front"], "profile": refs["face_3q"], "body": refs["body_full"]}
@@ -12291,7 +12291,7 @@ async def _prepare_music_video_reference_review(
             }
             await message.reply_photo(
                 photo=InputFile(keyframe, filename="scene_start.png"),
-                caption="🎬 Начальный кадр сцены для Seedance. Проверьте лицо, одежду и композицию перед запуском.",
+                caption="🎬 Начальный кадр сцены. Проверьте лицо, одежду и композицию перед запуском.",
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("✅ Утвердить референс и запустить клип", callback_data=f"mvref:approve:{token}")],
                     [InlineKeyboardButton("❌ Отменить", callback_data=f"mvref:cancel:{token}")],
@@ -12725,6 +12725,7 @@ async def _start_vocal_clip(
     if not source_token and context.user_data.get("vocal_audio_is_custom"):
         source_token = getattr(context, "user_data", {}).get("vocal_custom_source_token", "")
     saved_source = _load_vocal_artifact(user_id, source_token, "audio") if source_token else None
+    is_custom_track = bool(source_token and source_token == getattr(context, "user_data", {}).get("vocal_custom_source_token"))
     custom_source_required = bool(context.user_data.get("vocal_audio_is_custom"))
     try:
         source_start_s = float(source_start_s or 0.0)
@@ -12763,7 +12764,8 @@ async def _start_vocal_clip(
     # Comet documents image references for this Seedance endpoint, not an
     # audio-reference contract.  Seedance therefore renders mute base footage;
     # Kling receives the actual audio in the later lip-sync pass.
-    if "SEEDANCE_ENABLED" in globals() and (not SEEDANCE_ENABLED or not COMET_API_KEY):
+    from neyrobot_prod import vocal_scene_engine as _vse_guard
+    if _vse_guard.vocal_scene_engine() == "seedance" and "SEEDANCE_ENABLED" in globals() and (not SEEDANCE_ENABLED or not COMET_API_KEY):
         await update.effective_message.reply_text(
             "❌ Seedance 2.5 сейчас недоступен. Вокальный клип не запускаю, "
             "потому что нельзя заменить настоящий lip-sync обычной анимацией."
@@ -12858,7 +12860,7 @@ async def _start_vocal_clip(
             await update.effective_message.reply_text(
                 f"🎤 AI-видеоклип принят: ~{target_duration} сек, {scene_count} сцен, героев: {performer_count}. "
                 f"{role_note} {'Использую выбранную аудиодорожку' if saved_source else 'Сначала Suno создаёт единый трек'}, "
-                f"затем Seedance создаёт видеоряд по портрету, а { 'HeyGen Precision' if lipsync_provider == 'heygen' else 'Kling' } делает lip-sync "
+                f"затем {__import__('neyrobot_prod.vocal_scene_engine', fromlist=['engine_label']).engine_label()} создаёт видеоряд по портрету, а { 'HeyGen Precision' if lipsync_provider == 'heygen' else 'Kling' } делает lip-sync "
                 f"в {len(planned_lipsync)} утверждённых face-visible интервалах."
             )
             await context.bot.send_chat_action(update.effective_chat.id, ChatAction.RECORD_VIDEO)
@@ -12998,9 +13000,9 @@ async def _start_vocal_clip(
                             await update.effective_message.reply_text(f"♻️ Сцена {idx}/{scene_count}: использую готовый checkpoint.")
                         elif base_path:
                             scene_path = base_path
-                            await update.effective_message.reply_text(f"♻️ Сцена {idx}/{scene_count}: Seedance-видеоряд уже готов, продолжаю с lip-sync.")
+                            await update.effective_message.reply_text(f"♻️ Сцена {idx}/{scene_count}: видеоряд уже готов, продолжаю с lip-sync.")
                         else:
-                            await update.effective_message.reply_text(f"🎬 Сцена {idx}/{scene_count}: Seedance 2.5 создаёт видеоряд {aspect}…")
+                            await update.effective_message.reply_text(f"🎬 Сцена {idx}/{scene_count}: {__import__('neyrobot_prod.vocal_scene_engine', fromlist=['engine_label']).engine_label()} создаёт видеоряд {aspect}…")
                             scene_prompt = _scene_role_prompt(idx)
                             scene_prompt += (
                                 " IDENTITY LOCK: match the Character Identity Pack person, not a lookalike. "
@@ -13144,7 +13146,7 @@ async def _start_vocal_clip(
                         fh.write(safe_audio)
                     safe_audio = b""
                     audio_bytes = b""
-                    await update.effective_message.reply_text("📦 Подготавливаю видео для Telegram и добавляю исходный трек Suno…")
+                    await update.effective_message.reply_text(f"📦 Подготавливаю видео для Telegram и добавляю {__import__('neyrobot_prod.vocal_scene_engine', fromlist=['track_label']).track_label(is_custom_track)}…")
                     final_path = os.path.join(finalize_td.name, "final.mp4")
                     final_path = await asyncio.wait_for(
                         asyncio.to_thread(_mux_video_audio_files_sync, joined_path, audio_path, target_duration, final_path, allow_video_loop=False),
