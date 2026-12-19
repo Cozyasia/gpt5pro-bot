@@ -13013,7 +13013,12 @@ async def _start_vocal_clip(
                             if _vse.vocal_scene_engine() == "kling":
                                 # Seedance refuses realistic faces; base scenes for portrait clips use Kling 3.0.
                                 scene_video = await _run_vocal_scene_kling_v3(
-                                    image_url=continuation_url, prompt=scene_prompt, scene_seconds=dur_s, aspect=aspect,
+                                    image_url=continuation_url,
+                                    prompt=_vse.kling_scene_prompt(
+                                        scene_prompt,
+                                        bool(scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync),
+                                    ),
+                                    scene_seconds=dur_s, aspect=aspect,
                                     work_dir=finalize_td.name, idx=idx,
                                     existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_v3_task_id"),
                                     on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_v3_task_id", task_id),

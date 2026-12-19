@@ -25,6 +25,22 @@ class LabelTest(unittest.TestCase):
         self.assertEqual(engine.track_label(False), "исходный трек Suno")
 
 
+class FramingTest(unittest.TestCase):
+    def test_lip_sync_scene_gets_frontal_framing_first(self):
+        text = engine.kling_scene_prompt("NARRATIVE ACTION SHOT", True)
+        self.assertTrue(text.startswith("LIP-SYNC FRAMING"))
+        self.assertIn("faces the camera", text)
+        self.assertIn("NARRATIVE ACTION SHOT", text)
+
+    def test_scene_without_lip_sync_is_unchanged(self):
+        self.assertEqual(engine.kling_scene_prompt("plain", False), "plain")
+
+    def test_framing_survives_provider_trim(self):
+        payload = engine.kling_v3_payload(image_url="https://x/f.jpg", prompt=engine.kling_scene_prompt("x" * 5000, True),
+                                          scene_seconds=10, aspect="9:16", mode="pro")
+        self.assertIn("faces the camera", payload["prompt"])
+
+
 class PayloadTest(unittest.TestCase):
     def test_billed_seconds_round_up_to_allowed_lengths(self):
         self.assertEqual([engine.kling_billed_seconds(s) for s in (2, 5, 5.4, 7, 10)], [5, 5, 10, 10, 10])

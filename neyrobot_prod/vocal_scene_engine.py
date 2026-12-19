@@ -111,3 +111,22 @@ def engine_label(env: Optional[dict] = None) -> str:
 def track_label(is_custom_track: bool) -> str:
     """How the soundtrack is named in status messages."""
     return "ваш загруженный трек" if is_custom_track else "исходный трек Suno"
+
+
+PERFORMANCE_FRAMING = (
+    " LIP-SYNC FRAMING (mandatory for this scene): the singer faces the camera, frontal or a slight three-quarter "
+    "angle, the whole face and mouth clearly visible and in focus for the entire shot; head steady with only small "
+    "natural movements; never look down, never turn away, never cover the mouth; soft frontal key light on the face, "
+    "no deep shadows; camera slow and steady (gentle push-in or static), no fast pans; lips relaxed and closed, "
+    "ready for singing to be added later. Keep the exact face, age, skin tone and hairline of FACE_FRONT."
+)
+
+
+def kling_scene_prompt(base_prompt: str, has_lip_sync: bool) -> str:
+    """Kling follows 'narrative, not performance' literally and turns the face away;
+    lip-sync needs a visible frontal face, so lip-sync scenes get explicit framing."""
+    text = str(base_prompt or "").strip()
+    if not has_lip_sync:
+        return text
+    # Put the framing first so the 2500-character provider trim never removes it.
+    return (PERFORMANCE_FRAMING.strip() + " " + text).strip()
