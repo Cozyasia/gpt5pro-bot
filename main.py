@@ -4359,6 +4359,35 @@ def _music_video_single_scene_plan(
     )
 
 
+async def _compile_music_video_shot_plan(
+    music_brief: str, video_brief: str, duration: int, aspect: str, *,
+    vocal_start, lip_sync_required: bool, user_id: int = 0, chat_id: int = 0,
+):
+    """Shot list (hard cuts, own location per shot) for vocal clips over 10 s; None = use the continuous plan."""
+    from neyrobot_prod import music_video_shots as shots_mod
+    if not shots_mod.shots_enabled() or int(duration) < shots_mod.MIN_DURATION_S:
+        return None
+    try:
+        spans = shots_mod.timeline(int(duration), PHOTO_CLIP_MAX_SCENES)
+        raw = await ask_openai_text(
+            shots_mod.build_request(music_brief=music_brief, video_brief=video_brief, duration_s=int(duration),
+                                    spans=spans, vocal_start_s=vocal_start),
+            user_id=user_id, chat_id=chat_id,
+            extra_system="You are a music-video director. Return one JSON object and no prose.",
+        )
+        shots = shots_mod.assign_performance(shots_mod.parse_shots(raw, len(spans)), spans, vocal_start, lip_sync_required)
+        plan = scene_plan_from_dict(
+            shots_mod.plan_payload(shots, spans, duration_s=int(duration), aspect=aspect, vocal_start_s=vocal_start),
+            expected_duration_s=int(duration), expected_aspect=aspect, require_lip_sync=lip_sync_required,
+        )
+    except Exception as exc:
+        log.warning("music video shot list failed, using continuous ScenePlan: %s", exc)
+        return None
+    log.info("music video shot list compiled shots=%d performance=%d", len(plan.scenes),
+             sum(1 for s in plan.scenes if s.has_lip_sync))
+    return plan
+
+
 async def _compile_music_video_scene_plan(
     music_brief: str,
     video_brief: str,
@@ -4400,6 +4429,13 @@ async def _compile_music_video_scene_plan(
             aspect,
             force_vocal_lipsync=force_vocal_lipsync,
         )
+
+    shot_fn = globals().get("_compile_music_video_shot_plan")
+    if callable(shot_fn) and wants_vocals:
+        shot_plan = await shot_fn(music_brief, video_brief, duration, aspect, vocal_start=vocal_start,
+                                  lip_sync_required=lip_sync_required, user_id=user_id, chat_id=chat_id)
+        if shot_plan is not None:
+            return shot_plan
 
     scene_seconds = max(5, min(10, int(PHOTO_CLIP_SCENE_SECONDS or 10)))
     scene_count = max(1, min(PHOTO_CLIP_MAX_SCENES, (duration + scene_seconds - 1) // scene_seconds))
@@ -11421,6 +11457,11 @@ def _vocal_scene_role_prompt(
     """Build a strict persistent world-state contract for one chronological scene."""
     mode = role_plan.get("mode")
     role = "single lead protagonist" if mode == "solo" else "preserve only performer roles explicitly requested by the user"
+    from neyrobot_prod import music_video_shots as _shots
+    if scene_plan is not None and _shots.is_shot_plan(scene_plan):
+        if scene_count != len(scene_plan.scenes) or not 1 <= scene_idx <= len(scene_plan.scenes):
+            raise ValueError("ScenePlan/provider scene selection mismatch")
+        return _shots.shot_render_prompt(scene_plan.scenes[scene_idx - 1], scene_idx, scene_count, role)
     if scene_plan is not None:
         if scene_count != len(scene_plan.scenes) or not 1 <= scene_idx <= len(scene_plan.scenes):
             raise ValueError("ScenePlan/provider scene selection mismatch")
@@ -13190,10 +13231,19 @@ async def _start_vocal_clip(
                             # Re-anchor every scene to the real Character Identity Pack while retaining
                             # the previous frame only as world/action continuity.
                             next_prompt = _scene_role_prompt(idx + 1)
-                            reanchored = await synth_fn(
-                                refs["face_front"], refs["face_3q"], refs["body_full"], None,
-                                next_prompt, continuity_frame=last_frame,
-                            )
+                            if scene_plan is not None and __import__('neyrobot_prod.music_video_shots', fromlist=['is_shot_plan']).is_shot_plan(scene_plan):
+                                # Shot list: a hard cut, so the next shot gets its own keyframe from the
+                                # identity pack and its own location instead of the previous last frame.
+                                await update.effective_message.reply_text(f"🎬 Смена кадра: готовлю план {idx + 1}/{scene_count}…")
+                                reanchored = await synth_fn(
+                                    refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"],
+                                    next_prompt,
+                                )
+                            else:
+                                reanchored = await synth_fn(
+                                    refs["face_front"], refs["face_3q"], refs["body_full"], None,
+                                    next_prompt, continuity_frame=last_frame,
+                                )
                             if not reanchored:
                                 raise RuntimeError(f"Не удалось восстановить идентичность исполнителя перед сценой {idx + 1}.")
                             continuation_bytes = reanchored

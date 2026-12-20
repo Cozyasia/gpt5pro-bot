@@ -1,0 +1,194 @@
+"""Shot-list mode for vocal music videos longer than 10 seconds.
+
+The original ScenePlan is one continuous take: every scene starts from the
+last frame of the previous one and "teleportation" is forbidden, so a 30 s
+clip became a single walk. A music video needs cuts. This module:
+
+* splits the clip into shots of 5 s (or 10 s for long clips) in code, so the
+  timeline always validates;
+* asks the language model only for the content of each shot: performance
+  (singing to camera) or story, location, wardrobe, camera, action;
+* guarantees singing shots where vocals are, and returns the same strict
+  ScenePlan JSON the rest of the pipeline already validates and renders;
+* marks every shot action with a "SHOT n |" prefix so the renderer knows to
+  start each shot from its own keyframe (a hard cut) instead of continuing.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from typing import Optional
+
+MIN_DURATION_S = 11          # 10 s and shorter clips stay a single shot
+SHOT_PREFIX = "SHOT "
+TYPES = ("performance", "story")
+
+
+def shots_enabled(env: Optional[dict] = None) -> bool:
+    source = os.environ if env is None else env
+    return str(source.get("MUSIC_VIDEO_SHOT_LIST", "1")).strip().lower() not in ("0", "false", "no", "off")
+
+
+def shot_lengths(duration_s: int, max_shots: int) -> list[int]:
+    """Shot lengths of 5 s, or 10 s when 5 s shots would exceed max_shots.
+    A remainder is merged into the last shot (never above 10 s) or kept as its own short shot."""
+    duration = int(duration_s)
+    if duration <= 10:
+        return [duration]
+    base = 5 if math.ceil(duration / 5) <= max_shots else 10
+    count = duration // base
+    lengths = [base] * count
+    rest = duration - base * count
+    if rest:
+        if lengths[-1] + rest <= 10:
+            lengths[-1] += rest
+        else:
+            lengths.append(rest)
+    if len(lengths) > max_shots:
+        raise ValueError(f"{duration} s needs more than {max_shots} shots")
+    if lengths[-1] < 2:  # too short to render: borrow from the previous shot
+        lengths[-2] -= 2 - lengths[-1]
+        lengths[-1] = 2
+    return lengths
+
+
+def timeline(duration_s: int, max_shots: int) -> list[tuple[float, float]]:
+    out, cursor = [], 0.0
+    for length in shot_lengths(duration_s, max_shots):
+        out.append((cursor, cursor + length))
+        cursor += length
+    return out
+
+
+def build_request(*, music_brief: str, video_brief: str, duration_s: int,
+                  spans: list[tuple[float, float]], vocal_start_s: Optional[float]) -> str:
+    shot_lines = "\n".join(f"  shot {i}: {a:g}-{b:g} s" for i, (a, b) in enumerate(spans, start=1))
+    return (
+        "You are the director of a music video. Write a SHOT LIST for the fixed timeline below. "
+        "The lead Character Identity Pack person is the singer and appears in every shot with the same face and age. "
+        "Hard cuts between shots are expected: shots may change location, time of day and situation, include memories "
+        "or flashbacks, and show the story of the song, as long as everything follows the user's briefs and the song's "
+        "meaning. Do not add other named people, brands or text on screen. "
+        "Two shot types: 'performance' = the singer sings to camera, medium close-up (chest up), face fully visible; "
+        "'story' = cinematic action with camera and body movement, mouth not singing. "
+        "Alternate types; use performance where vocals are strong; open with a story shot when vocals start later. "
+        "Write location, wardrobe, camera, action, start_state and end_state in English, short and concrete. "
+        "Wardrobe stays the same unless the briefs imply otherwise (e.g. a flashback in uniform).\n"
+        f"Duration: {int(duration_s)} s. Vocal start: {vocal_start_s if vocal_start_s is not None else 'unknown'} s.\n"
+        f"Timeline (fixed, do not change):\n{shot_lines}\n"
+        'Return ONE JSON object: {"shots": [{"shot": 1, "type": "performance|story", "location": "...", '
+        '"wardrobe": "...", "camera": "...", "action": "...", "start_state": "...", "end_state": "..."}]} '
+        f"with exactly {len(spans)} shots.\n\n"
+        f"MUSIC BRIEF:\n{(music_brief or '').strip()[:1500]}\n\nVIDEO BRIEF:\n{(video_brief or '').strip()[:2500]}"
+    )
+
+
+def _text(value, limit=400) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
+def parse_shots(raw: str, count: int) -> list[dict]:
+    match = re.search(r"\{.*\}", str(raw or ""), re.S)
+    if not match:
+        raise ValueError("no JSON object in shot list")
+    shots = json.loads(match.group(0)).get("shots")
+    if not isinstance(shots, list) or len(shots) != count:
+        raise ValueError(f"shot list must contain exactly {count} shots")
+    out = []
+    for i, shot in enumerate(shots, start=1):
+        if not isinstance(shot, dict):
+            raise ValueError("each shot must be an object")
+        kind = _text(shot.get("type"), 20).lower()
+        item = {
+            "type": kind if kind in TYPES else "story",
+            "location": _text(shot.get("location"), 200),
+            "wardrobe": _text(shot.get("wardrobe"), 200),
+            "camera": _text(shot.get("camera"), 200),
+            "action": _text(shot.get("action"), 400),
+            "start_state": _text(shot.get("start_state"), 300),
+            "end_state": _text(shot.get("end_state"), 300),
+        }
+        if not item["location"] or not item["action"]:
+            raise ValueError(f"shot {i} needs a location and an action")
+        out.append(item)
+    return out
+
+
+def assign_performance(shots: list[dict], spans: list[tuple[float, float]], vocal_start_s: Optional[float],
+                       require_lip_sync: bool) -> list[dict]:
+    """Only shots with vocals can be performance shots; a vocal clip gets at least one per two shots."""
+    start = 0.0 if vocal_start_s is None else float(vocal_start_s)
+    voiced = [b - max(a, start) >= 2.0 for a, b in spans]
+    for shot, has_voice in zip(shots, voiced):
+        if shot["type"] == "performance" and not has_voice:
+            shot["type"] = "story"
+    if require_lip_sync:
+        candidates = [i for i, ok in enumerate(voiced) if ok]
+        wanted = max(1, len(candidates) // 2)
+        have = [i for i in candidates if shots[i]["type"] == "performance"]
+        for i in candidates[::2]:
+            if len(have) >= wanted:
+                break
+            if i not in have:
+                shots[i]["type"] = "performance"
+                have.append(i)
+    return shots
+
+
+def action_line(index: int, shot: dict) -> str:
+    return (f"{SHOT_PREFIX}{index} | TYPE: {shot['type']} | LOCATION: {shot['location']} | "
+            f"CAMERA: {shot['camera'] or 'steady'} | ACTION: {shot['action']}")
+
+
+def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duration_s: int, aspect: str,
+                 vocal_start_s: Optional[float]) -> dict:
+    """The strict ScenePlan JSON (validated afterwards by scene_plan_from_dict)."""
+    start = 0.0 if vocal_start_s is None else float(vocal_start_s)
+    scenes, done = [], []
+    for i, (shot, (a, b)) in enumerate(zip(shots, spans), start=1):
+        lip_start = lip_end = None
+        if shot["type"] == "performance":
+            lip_start, lip_end = max(a, start), b
+            if lip_end - lip_start < 2.0:
+                lip_start = lip_end = None
+        world = [f"LOCATION: {shot['location']}"]
+        if shot["wardrobe"]:
+            world.append(f"WARDROBE: {shot['wardrobe']}")
+        scenes.append({
+            "index": i, "start_s": a, "end_s": b,
+            "action": action_line(i, shot),
+            "start_state": shot["start_state"] or f"opening frame of shot {i} at {shot['location']}",
+            "end_state": shot["end_state"] or f"closing frame of shot {i}",
+            "world_state": world,
+            "completed_actions": list(done),
+            "future_count": len(spans) - i,
+            "lip_sync_start_s": lip_start, "lip_sync_end_s": lip_end,
+        })
+        done.append(f"shot {i}: {shot['action'][:120]}")
+    return {"duration_s": int(duration_s), "aspect": aspect, "vocal_start_s": vocal_start_s, "scenes": scenes}
+
+
+def is_shot_plan(plan) -> bool:
+    scenes = getattr(plan, "scenes", None) or ()
+    return bool(scenes) and len(scenes) > 1 and all(str(s.action).startswith(SHOT_PREFIX) for s in scenes)
+
+
+def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
+    """Per-shot direction for keyframe and video. Replaces the continuous-take locks."""
+    performance = "TYPE: performance" in contract.action
+    framing = (
+        "FRAMING: medium close-up, chest up, the singer faces the camera, face and mouth clearly visible and lit."
+        if performance else
+        "FRAMING: cinematic story shot; real body and camera movement; the singer is recognisable; mouth not singing."
+    )
+    return (
+        f"MUSIC VIDEO — SHOT {index}/{count}. A hard cut precedes this shot: it is a NEW composition, not a "
+        "continuation of the previous frame. "
+        f"{contract.action}. START: {contract.start_state}. END: {contract.end_state}. "
+        f"WORLD: {' | '.join(contract.world_state)}. {framing} "
+        f"ROLE: {role}. IDENTITY: FACE_FRONT=frontal face, FACE_3Q=turned-face geometry, BODY_FULL=body; "
+        "keep the exact face, age, skin tone and hairline in every shot. "
+        "Photorealistic, cinematic music-video look; no text, no logos, no extra limbs, no duplicates."
+    )
