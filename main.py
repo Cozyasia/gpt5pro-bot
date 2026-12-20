@@ -12257,9 +12257,8 @@ async def _run_comet_music_video_reference_view(portrait: bytes, view: str) -> b
     data, mime = _prepare_reference_image_for_gemini(portrait, AI_SELFIE_MAX_SIDE)
     prompt = (
         "Create one photorealistic character reference using the supplied portrait as the sole identity authority. "
-        + instructions[view] + " Depict the same person at exactly the apparent age in the source. "
-        "Preserve the facial proportions, jaw, cheeks, eyelids, nose, lips, hairline, hairstyle and natural skin texture. "
-        "Do not age or rejuvenate the person, add wrinkles, deepen folds, reshape the face, beautify or smooth skin. "
+        + instructions[view] + " " + __import__("neyrobot_prod.identity_age_lock", fromlist=["x"]).REFERENCE_VIEW_LOCK + " "
+        "Preserve the facial proportions, jaw, cheeks, eyelids, nose, lips, hairline and hairstyle. "
         "Keep the visible clothing and insignia consistent. Use soft neutral light and a plain background. "
         "Infer only the unseen details conservatively. No text, labels, collage or watermarks."
     )
@@ -14236,7 +14235,7 @@ async def _run_comet_music_video_identity_keyframe(
         "FACE_3Q is a supplementary view. Never average, blend or redesign the face using the other references. "
         f"BODY_FULL defines current body proportions when visible. {reference_contract}"
         "Preserve the apparent age, face shape, cheeks, eyes, nose, lips, chin, hairline and hairstyle from FACE_FRONT. "
-        "Do not add wrinkles, deepen facial folds, smooth skin or change age. Preserve natural proportions. "
+        "Preserve natural proportions. "
         "No beautification, no face redesign, no identity blending, no text, no watermark. "
         "CRITICAL ACTION PRIMING: an initial SCENE_REFERENCE is not a pose lock. Use the FIRST ACTIONABLE STATE from the exact scene contract "
         "and build the keyframe at the beginning of that state. Preserve reference appearance/environment only where it does not conflict with the requested action. "
@@ -14247,6 +14246,8 @@ async def _run_comet_music_video_identity_keyframe(
         "Build the exact START STATE for the next scene contract; supporting characters must remain in their explicitly stated position and role. "
         f"Director brief — execute literally: {(video_brief or '')[:1800]}"
     )}]
+    from neyrobot_prod.identity_age_lock import lock as _age_lock
+    parts[0]["text"] = _age_lock(parts[0]["text"])
     for label, raw in refs:
         b64, mime = _prepare_reference_image_for_gemini(raw, AI_SELFIE_MAX_SIDE)
         parts.append({"text": label})
