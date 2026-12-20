@@ -122,14 +122,17 @@ PERFORMANCE_FRAMING = (
 )
 
 
-def kling_scene_prompt(base_prompt: str, has_lip_sync: bool) -> str:
+def kling_scene_prompt(base_prompt: str, has_lip_sync: bool, mood_text: str = "") -> str:
     """Kling follows 'narrative, not performance' literally and turns the face away;
-    lip-sync needs a visible frontal face, so lip-sync scenes get explicit framing."""
+    lip-sync needs a visible frontal face, so lip-sync scenes get explicit framing.
+    The song's mood (music_mood.scene_lines) goes first too, so it survives the trim."""
     text = str(base_prompt or "").strip()
-    if not has_lip_sync:
-        return text
-    # Put the framing first so the 2500-character provider trim never removes it.
-    return (PERFORMANCE_FRAMING.strip() + " " + text).strip()
+    head = []
+    if has_lip_sync:
+        head.append(PERFORMANCE_FRAMING.strip())
+    if mood_text:
+        head.append(" ".join(str(mood_text).split())[:400])
+    return (" ".join(head) + " " + text).strip() if head else text
 
 
 AVATAR_PROMPT = (
@@ -146,13 +149,17 @@ DEFAULT_MOOD = (
 JOY_WORDS = ("весел", "радост", "счаст", "улыб", "смех", "праздн", "танц", "joy", "happy", "smil", "fun", "party", "celebrat")
 
 
-def avatar_prompt(user_description: str = "", scene_action: str = "") -> str:
-    """Avatar direction with the clip's mood. Smiling only when the user's own description asks for joy."""
+def avatar_prompt(user_description: str = "", scene_action: str = "", mood_text: str = "") -> str:
+    """Avatar direction with the song's mood profile (music_mood.avatar_lines).
+    Without a profile: smiles only when the user's description asks for joy."""
     description = " ".join(str(user_description or "").split())[:900]
     action = " ".join(str(scene_action or "").split())[:500]
-    joyful = any(word in description.lower() for word in JOY_WORDS)
-    mood = ("EMOTION: follow the joyful mood of the description; smiles are allowed when they fit the words."
-            if joyful else DEFAULT_MOOD)
+    if mood_text:
+        mood = " ".join(str(mood_text).split())[:500]
+    else:
+        joyful = any(word in description.lower() for word in JOY_WORDS)
+        mood = ("EMOTION: follow the joyful mood of the description; smiles are allowed when they fit the words."
+                if joyful else DEFAULT_MOOD)
     parts = [AVATAR_PROMPT, mood]
     if action:
         parts.append(f"SCENE: {action}")

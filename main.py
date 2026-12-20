@@ -11753,12 +11753,13 @@ def _clip_vocal_intervals(intervals: object, duration_s: float) -> list[tuple[fl
     return sorted(clipped)
 
 
-def _transcribe_vocal_intervals_sync(audio_bytes: bytes, duration_s: float) -> list[tuple[float, float]]:
+def _transcribe_vocal_timing_and_text_sync(audio_bytes: bytes, duration_s: float) -> tuple[list[tuple[float, float]], str]:
     """Vocal intervals for an uploaded song: Whisper words+phrases, completed by a voice-band energy check."""
     from neyrobot_prod import vocal_intervals as vi
     if not audio_bytes or duration_s <= 0:
-        return []
+        return [], ""
     transcript: list[tuple[float, float]] = []
+    lyrics_text = ""
     try:
         bio = BytesIO(audio_bytes)
         bio.name = "lipsync_source.mp3"
@@ -11771,6 +11772,7 @@ def _transcribe_vocal_intervals_sync(audio_bytes: bytes, duration_s: float) -> l
             "words": getattr(response, "words", None) or [], "segments": getattr(response, "segments", None) or [],
         })
         transcript = vi.transcript_spans(payload, duration_s)
+        lyrics_text = vi.transcript_text(payload)
     except Exception as exc:
         log.warning("lip-sync vocal timing transcription failed: %s", exc)
     energy: list[tuple[float, float]] = []
@@ -11783,7 +11785,11 @@ def _transcribe_vocal_intervals_sync(audio_bytes: bytes, duration_s: float) -> l
         "lip-sync vocal intervals source=%s coverage=%.2f transcript_spans=%d energy=%s final=%s",
         source, vi.coverage(final, duration_s), len(transcript), energy, final,
     )
-    return final
+    return final, lyrics_text
+
+
+def _transcribe_vocal_intervals_sync(audio_bytes: bytes, duration_s: float) -> list[tuple[float, float]]:
+    return _transcribe_vocal_timing_and_text_sync(audio_bytes, duration_s)[0]
 
 
 def _gate_lipsync_audio_sync(
@@ -12626,9 +12632,33 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             )
 
 
+async def _resolve_vocal_clip_mood(manifest, checkpoint, *, lyrics, description, user_id, chat_id):
+    """Song mood from the recognised lyrics and the user's description; cached in the job manifest."""
+    from neyrobot_prod import music_mood as mm
+    cached = manifest.get("mood_profile")
+    if isinstance(cached, dict):
+        try:
+            return mm.profile_from_dict({**cached, "source": "cache"})
+        except ValueError:
+            pass
+    try:
+        raw = await ask_openai_text(
+            mm.build_request(lyrics, description), user_id=user_id, chat_id=chat_id,
+            extra_system="You are a music supervisor. Return one JSON object and no prose.",
+        )
+        profile = mm.parse_response(raw)
+    except Exception as exc:
+        log.warning("vocal clip mood analysis failed, using keyword fallback: %s", exc)
+        profile = mm.keyword_profile(lyrics, description)
+    log.info("vocal clip mood emotion=%s energy=%s smile=%s source=%s lyrics_chars=%d",
+             profile.emotion, profile.energy, profile.smile, profile.source, len(lyrics or ""))
+    checkpoint(mood_profile=profile.to_dict())
+    return profile
+
+
 async def _run_vocal_scene_kling_avatar(*, image_url, safe_audio, scene_start_s, scene_seconds, clip_vocal_intervals,
                                         work_dir, idx, existing_task_id="", on_task_id=None,
-                                        user_description="", scene_action=""):
+                                        user_description="", scene_action="", mood_text=""):
     """Audio-driven singing scene (Kling Avatar). Returns None when the scene has no vocals,
     so the caller renders ordinary footage instead. One create request, never retried."""
     from neyrobot_prod import vocal_scene_engine as vse
@@ -12666,7 +12696,7 @@ async def _run_vocal_scene_kling_avatar(*, image_url, safe_audio, scene_start_s,
     result = await vse.generate_avatar_scene(
         create_and_poll=create_and_poll, poll_existing=poll_existing, create_path=KLING_AVATAR_CREATE_PATH,
         image_url=image_url, sound_url=sound_url,
-        prompt=vse.avatar_prompt(user_description, scene_action), mode=vse.avatar_mode(),
+        prompt=vse.avatar_prompt(user_description, scene_action, mood_text), mode=vse.avatar_mode(),
         existing_task_id=existing_task_id or "", on_task_id=on_task_id,
     )
     if isinstance(result, (bytes, bytearray)) and result:
@@ -13018,6 +13048,7 @@ async def _start_vocal_clip(
             # Resolve vocal timing once on the selected, trimmed soundtrack.
             # Provider timestamps are on the full-track timeline.
             clip_vocal_intervals = None
+            clip_lyrics_text = ""
             if scene_plan is not None and planned_lipsync:
                 raw_intervals = manifest.get("vocal_intervals") or []
                 if raw_intervals:
@@ -13026,7 +13057,7 @@ async def _start_vocal_clip(
                         shifted.append((left - source_start_s, right - source_start_s))
                     clip_vocal_intervals = _clip_vocal_intervals(shifted, target_duration)
                 else:
-                    detected = await asyncio.to_thread(_transcribe_vocal_intervals_sync, safe_audio, target_duration)
+                    detected, clip_lyrics_text = await asyncio.to_thread(_transcribe_vocal_timing_and_text_sync, safe_audio, target_duration)
                     clip_vocal_intervals = _clip_vocal_intervals(detected, target_duration)
                 if not any(
                     max(a, float(scene.lip_sync_start_s)) < min(b, float(scene.lip_sync_end_s))
@@ -13034,6 +13065,13 @@ async def _start_vocal_clip(
                 ):
                     raise RuntimeError("Не удалось подтвердить вокал в утверждённых интервалах lip-sync. Проверьте фрагмент и сценарий.")
                 checkpoint(selected_vocal_intervals=clip_vocal_intervals)
+            clip_mood = await _resolve_vocal_clip_mood(
+                manifest, checkpoint, lyrics=clip_lyrics_text, description=prompt,
+                user_id=user_id, chat_id=update.effective_chat.id,
+            )
+            await update.effective_message.reply_text(
+                f"🎭 Настроение песни: {clip_mood.label_ru}, энергия {clip_mood.energy}. Под него подстрою мимику и камеру."
+            )
             finalize_td = tempfile.TemporaryDirectory(prefix="neyro_vocal_finalize_")
             try:
                 segment_paths: list[str] = []
@@ -13075,6 +13113,7 @@ async def _start_vocal_clip(
                                     scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
                                     work_dir=finalize_td.name, idx=idx,
                                     user_description=prompt,
+                                    mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(clip_mood),
                                     scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
                                     existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"),
                                     on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
@@ -13089,6 +13128,7 @@ async def _start_vocal_clip(
                                     prompt=_vse.kling_scene_prompt(
                                         scene_prompt,
                                         bool(scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync),
+                                        __import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(clip_mood),
                                     ),
                                     scene_seconds=dur_s, aspect=aspect,
                                     work_dir=finalize_td.name, idx=idx,

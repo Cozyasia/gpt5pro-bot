@@ -58,6 +58,15 @@ class AvatarTest(unittest.TestCase):
         self.assertIn("грустная песня", text)
         self.assertIn("misty field", text)
 
+    def test_mood_profile_overrides_keyword_guess(self):
+        text = engine.avatar_prompt("весёлый клип", "", "EMOTION: sad, energy low; no smiling, no grinning, no laughing.")
+        self.assertIn("EMOTION: sad", text)
+        self.assertNotIn("joyful", text)
+
+    def test_kling_prompt_carries_mood_first(self):
+        text = engine.kling_scene_prompt("base", False, "MOOD: dramatic, energy high.")
+        self.assertTrue(text.startswith("MOOD: dramatic"))
+
     def test_avatar_prompt_allows_joy_when_asked(self):
         text = engine.avatar_prompt("весёлый праздничный клип", "")
         self.assertNotIn("no smiling", text)

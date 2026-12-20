@@ -76,6 +76,12 @@ def transcript_spans(payload, duration_s: float) -> list[tuple[float, float]]:
     return spans
 
 
+def transcript_text(payload) -> str:
+    """Plain recognised text (used only for mood analysis, never logged)."""
+    text = (payload or {}).get("text") if isinstance(payload, dict) else getattr(payload, "text", "")
+    return " ".join(str(text or "").split())
+
+
 def energy_spans(samples: "array.array", sample_rate: int, duration_s: float) -> list[tuple[float, float]]:
     """Frames where the voice band is clearly above the fragment's own floor."""
     frame = max(1, int(sample_rate * FRAME_S))
