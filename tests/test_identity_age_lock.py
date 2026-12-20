@@ -11,6 +11,11 @@ class AgeLockTest(unittest.TestCase):
         self.assertTrue(text.endswith(lock.CLOTHING_LOCK))
         self.assertIn("BRIEF", text)
 
+    def test_keeps_face_fullness_closed_lips_and_bright_face(self):
+        text = lock.AGE_LOCK
+        for phrase in ("never slim", "fullness of the cheeks", "lips are CLOSED", "even when the scene is dark"):
+            self.assertIn(phrase, text)
+
     def test_clothing_lock_at_both_ends(self):
         text = lock.lock("BRIEF")
         self.assertEqual(text.count(lock.CLOTHING_LOCK), 2)

@@ -16,10 +16,13 @@ AGE_LOCK = (
     "never older. Match FACE_FRONT skin exactly: the same smoothness, evenness and tone. "
     "Do not add wrinkles, forehead lines, crow's feet, nasolabial folds, under-eye bags, dark circles, "
     "sagging, pores, blemishes or stubble shadow that FACE_FRONT does not show. Do not add weight or "
-    "puffiness to the face. Keep the facial muscles relaxed: relaxed brow (no frown), calm eyes, lips "
-    "closed or only slightly parted; convey mood through light, setting, posture and gaze, never through "
-    "facial tension. Light the face with a soft, diffused, flattering key light from the front; keep hard "
-    "side light, deep shadows, heavy grain and gritty texture off the face. Other references never override age or skin."
+    "puffiness to the face, and never slim it either: keep the same face width, the same fullness of the cheeks, "
+    "the same soft jawline and chin as FACE_FRONT (no sharper cheekbones, no hollow cheeks, no chiseled jaw). "
+    "Keep the facial muscles relaxed: relaxed brow (no frown, no raised brows), calm eyes; in this still frame "
+    "the lips are CLOSED (singing is added later), never open. Convey mood through light, setting, posture and gaze, "
+    "never through facial tension. Light the face brightly with a soft, diffused, flattering key light from the "
+    "front, as in a studio portrait, even when the scene is dark, at dusk or at night; keep hard side light, deep "
+    "shadows, heavy grain and gritty texture off the face. Other references never override age, face shape or skin."
 )
 
 CLOTHING_LOCK = (
