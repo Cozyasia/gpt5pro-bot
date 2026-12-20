@@ -133,11 +133,32 @@ def kling_scene_prompt(base_prompt: str, has_lip_sync: bool) -> str:
 
 
 AVATAR_PROMPT = (
-    "The singer performs the song to camera with natural, emotional singing: accurate lip sync to the vocal, "
-    "expressive eyebrows and eyes, subtle head movement and breathing, mouth closed during instrumental pauses. "
-    "Keep the exact face, age, skin tone, hairline, wardrobe and background of the reference image. "
-    "Soft cinematic light, steady camera."
+    "The singer performs the song to camera: accurate lip sync to the vocal, natural breathing, "
+    "mouth closed during instrumental pauses. Keep the exact face, age, skin tone, hairline, wardrobe "
+    "and background of the reference image. Steady camera."
 )
+
+# Avatar models smile by default; a serious ballad then looks absurd. Restrained is the safe default.
+DEFAULT_MOOD = (
+    "EMOTION: serious, restrained and soulful; sincere, slightly melancholic gaze; calm eyes, small natural "
+    "eyebrow movement; no smiling, no grinning, no laughing, no squinting from a smile."
+)
+JOY_WORDS = ("весел", "радост", "счаст", "улыб", "смех", "праздн", "танц", "joy", "happy", "smil", "fun", "party", "celebrat")
+
+
+def avatar_prompt(user_description: str = "", scene_action: str = "") -> str:
+    """Avatar direction with the clip's mood. Smiling only when the user's own description asks for joy."""
+    description = " ".join(str(user_description or "").split())[:900]
+    action = " ".join(str(scene_action or "").split())[:500]
+    joyful = any(word in description.lower() for word in JOY_WORDS)
+    mood = ("EMOTION: follow the joyful mood of the description; smiles are allowed when they fit the words."
+            if joyful else DEFAULT_MOOD)
+    parts = [AVATAR_PROMPT, mood]
+    if action:
+        parts.append(f"SCENE: {action}")
+    if description:
+        parts.append(f"CLIP DESCRIPTION FROM THE USER (mood and story): {description}")
+    return " ".join(parts)[:2480]
 
 
 def avatar_mode(env: Optional[dict] = None) -> str:
@@ -153,7 +174,7 @@ def avatar_payload(*, image: str, sound_url: str, prompt: str, mode: str) -> dic
         raise ValueError("Kling Avatar needs an HTTPS image URL")
     if not str(sound_url or "").startswith("https://"):
         raise ValueError("Kling Avatar needs an HTTPS audio URL")
-    text = (str(prompt or "").strip() or AVATAR_PROMPT)[:2480]
+    text = (str(prompt or "").strip() or avatar_prompt())[:2480]
     return {"image": image, "prompt": text, "mode": mode if mode in ("std", "pro") else "pro",
             "sound_file": sound_url}
 

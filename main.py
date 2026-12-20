@@ -12627,7 +12627,8 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
 
 
 async def _run_vocal_scene_kling_avatar(*, image_url, safe_audio, scene_start_s, scene_seconds, clip_vocal_intervals,
-                                        work_dir, idx, existing_task_id="", on_task_id=None):
+                                        work_dir, idx, existing_task_id="", on_task_id=None,
+                                        user_description="", scene_action=""):
     """Audio-driven singing scene (Kling Avatar). Returns None when the scene has no vocals,
     so the caller renders ordinary footage instead. One create request, never retried."""
     from neyrobot_prod import vocal_scene_engine as vse
@@ -12665,7 +12666,7 @@ async def _run_vocal_scene_kling_avatar(*, image_url, safe_audio, scene_start_s,
     result = await vse.generate_avatar_scene(
         create_and_poll=create_and_poll, poll_existing=poll_existing, create_path=KLING_AVATAR_CREATE_PATH,
         image_url=image_url, sound_url=sound_url,
-        prompt=vse.AVATAR_PROMPT, mode=vse.avatar_mode(),
+        prompt=vse.avatar_prompt(user_description, scene_action), mode=vse.avatar_mode(),
         existing_task_id=existing_task_id or "", on_task_id=on_task_id,
     )
     if isinstance(result, (bytes, bytearray)) and result:
@@ -12915,7 +12916,7 @@ async def _start_vocal_clip(
             await update.effective_message.reply_text(
                 f"🎤 AI-видеоклип принят: ~{target_duration} сек, {scene_count} сцен, героев: {performer_count}. "
                 f"{role_note} {'Использую выбранную аудиодорожку' if saved_source else 'Сначала Suno создаёт единый трек'}, "
-                f"затем {__import__('neyrobot_prod.vocal_scene_engine', fromlist=['engine_label']).engine_label()} создаёт видеоряд по портрету, а { 'HeyGen Precision' if lipsync_provider == 'heygen' else 'Kling' } делает lip-sync "
+                f"затем {__import__('neyrobot_prod.vocal_scene_engine', fromlist=['engine_label']).engine_label()} создаёт видеоряд по портрету, а " + ("пение и мимику строит прямо по вашему треку" if __import__('neyrobot_prod.vocal_scene_engine', fromlist=['vocal_scene_engine']).vocal_scene_engine() == "avatar" else f"{'HeyGen Precision' if lipsync_provider == 'heygen' else 'Kling'} делает lip-sync") + " "
                 f"в {len(planned_lipsync)} утверждённых face-visible интервалах."
             )
             await context.bot.send_chat_action(update.effective_chat.id, ChatAction.RECORD_VIDEO)
@@ -13073,6 +13074,8 @@ async def _start_vocal_clip(
                                     scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
                                     scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
                                     work_dir=finalize_td.name, idx=idx,
+                                    user_description=prompt,
+                                    scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
                                     existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"),
                                     on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
                                 )

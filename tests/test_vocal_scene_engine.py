@@ -51,6 +51,17 @@ class AvatarTest(unittest.TestCase):
         payload = engine.avatar_payload(image="https://x/f.jpg", sound_url="https://x/a.mp3", prompt="", mode="pro")
         self.assertEqual(payload["sound_file"], "https://x/a.mp3")
         self.assertIn("lip sync", payload["prompt"])
+
+    def test_avatar_prompt_defaults_to_serious_mood(self):
+        text = engine.avatar_prompt("грустная песня о службе, туман на рассвете", "walks through a misty field")
+        self.assertIn("no smiling", text)
+        self.assertIn("грустная песня", text)
+        self.assertIn("misty field", text)
+
+    def test_avatar_prompt_allows_joy_when_asked(self):
+        text = engine.avatar_prompt("весёлый праздничный клип", "")
+        self.assertNotIn("no smiling", text)
+        self.assertIn("joyful", text)
         with self.assertRaises(ValueError):
             engine.avatar_payload(image="https://x/f.jpg", sound_url="http://x/a.mp3", prompt="", mode="pro")
         with self.assertRaises(ValueError):
