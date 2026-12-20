@@ -149,23 +149,25 @@ DEFAULT_MOOD = (
 JOY_WORDS = ("весел", "радост", "счаст", "улыб", "смех", "праздн", "танц", "joy", "happy", "smil", "fun", "party", "celebrat")
 
 
+AVATAR_PROMPT_LIMIT = 700  # long Russian prompts coincided with Comet 500 "parse_response_failed"
+
+
 def avatar_prompt(user_description: str = "", scene_action: str = "", mood_text: str = "") -> str:
-    """Avatar direction with the song's mood profile (music_mood.avatar_lines).
-    Without a profile: smiles only when the user's description asks for joy."""
-    description = " ".join(str(user_description or "").split())[:900]
-    action = " ".join(str(scene_action or "").split())[:500]
+    """Short English avatar direction: singing, the song's mood (music_mood.avatar_lines) and a
+    brief action. The user's (Russian) description is not sent: the mood already carries it."""
+    action = " ".join(str(scene_action or "").split())
+    action = action.split("ACTION:", 1)[-1].strip()[:200] if action else ""
     if mood_text:
-        mood = " ".join(str(mood_text).split())[:500]
+        mood = " ".join(str(mood_text).split())[:300]
     else:
-        joyful = any(word in description.lower() for word in JOY_WORDS)
-        mood = ("EMOTION: follow the joyful mood of the description; smiles are allowed when they fit the words."
-                if joyful else DEFAULT_MOOD)
+        description = str(user_description or "").lower()
+        joyful = any(word in description for word in JOY_WORDS)
+        mood = ("EMOTION: joyful; smiles are allowed when they fit the words."
+                if joyful else "EMOTION: serious, restrained; no smiling, no grinning, no laughing.")
     parts = [AVATAR_PROMPT, mood]
     if action:
         parts.append(f"SCENE: {action}")
-    if description:
-        parts.append(f"CLIP DESCRIPTION FROM THE USER (mood and story): {description}")
-    return " ".join(parts)[:2480]
+    return " ".join(parts)[:AVATAR_PROMPT_LIMIT]
 
 
 def avatar_mode(env: Optional[dict] = None) -> str:
@@ -181,7 +183,7 @@ def avatar_payload(*, image: str, sound_url: str, prompt: str, mode: str) -> dic
         raise ValueError("Kling Avatar needs an HTTPS image URL")
     if not str(sound_url or "").startswith("https://"):
         raise ValueError("Kling Avatar needs an HTTPS audio URL")
-    text = (str(prompt or "").strip() or avatar_prompt())[:2480]
+    text = (str(prompt or "").strip() or avatar_prompt())[:AVATAR_PROMPT_LIMIT]
     return {"image": image, "prompt": text, "mode": mode if mode in ("std", "pro") else "pro",
             "sound_file": sound_url}
 

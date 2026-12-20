@@ -55,8 +55,15 @@ class AvatarTest(unittest.TestCase):
     def test_avatar_prompt_defaults_to_serious_mood(self):
         text = engine.avatar_prompt("грустная песня о службе, туман на рассвете", "walks through a misty field")
         self.assertIn("no smiling", text)
-        self.assertIn("грустная песня", text)
         self.assertIn("misty field", text)
+
+    def test_avatar_prompt_is_short_english_without_description(self):
+        text = engine.avatar_prompt("очень длинное описание " * 200, "SHOT 1 | TYPE: performance | ACTION: sings in a train",
+                                    "EMOTION: dramatic, energy medium; no smiling, no grinning, no laughing.")
+        self.assertLessEqual(len(text), engine.AVATAR_PROMPT_LIMIT)
+        self.assertNotIn("описание", text)
+        self.assertIn("sings in a train", text)
+        self.assertIn("EMOTION: dramatic", text)
 
     def test_mood_profile_overrides_keyword_guess(self):
         text = engine.avatar_prompt("весёлый клип", "", "EMOTION: sad, energy low; no smiling, no grinning, no laughing.")

@@ -13156,18 +13156,27 @@ async def _start_vocal_clip(
                             )
                             from neyrobot_prod import vocal_scene_engine as _vse
                             avatar_scene = None
+                            avatar_task_key = f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"
                             if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or scene_plan.scenes[idx - 1].has_lip_sync):
-                                avatar_scene = await _run_vocal_scene_kling_avatar(
-                                    image_url=continuation_url, safe_audio=safe_audio,
-                                    scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
-                                    scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
-                                    work_dir=finalize_td.name, idx=idx,
-                                    user_description=prompt,
-                                    mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(clip_mood),
-                                    scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
-                                    existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"),
-                                    on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
-                                )
+                                try:
+                                    avatar_scene = await _run_vocal_scene_kling_avatar(
+                                        image_url=continuation_url, safe_audio=safe_audio,
+                                        scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
+                                        scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
+                                        work_dir=finalize_td.name, idx=idx,
+                                        user_description=prompt,
+                                        mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(clip_mood),
+                                        scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
+                                        existing_task_id=(manifest.get("provider_tasks") or {}).get(avatar_task_key),
+                                        on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
+                                    )
+                                except Exception as avatar_exc:
+                                    # A refused create (no task id) cost nothing: render this shot with Kling 3.0
+                                    # and the separate lip-sync pass. A started avatar task is never replaced.
+                                    if (manifest.get("provider_tasks") or {}).get(avatar_task_key):
+                                        raise
+                                    log.warning("Kling Avatar refused scene %s before a task existed, using Kling 3.0 + lip-sync: %s", idx, avatar_exc)
+                                    avatar_scene = None
                             if avatar_scene:
                                 scene_video = avatar_scene
                                 avatar_scene_indexes.add(idx)
