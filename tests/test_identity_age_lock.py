@@ -8,8 +8,13 @@ class AgeLockTest(unittest.TestCase):
     def test_lock_wraps_both_ends(self):
         text = lock.lock("BRIEF")
         self.assertTrue(text.startswith(lock.AGE_LOCK))
-        self.assertTrue(text.endswith(lock.AGE_LOCK))
+        self.assertTrue(text.endswith(lock.CLOTHING_LOCK))
         self.assertIn("BRIEF", text)
+
+    def test_clothing_lock_at_both_ends(self):
+        text = lock.lock("BRIEF")
+        self.assertEqual(text.count(lock.CLOTHING_LOCK), 2)
+        self.assertIn("shoulder boards", lock.CLOTHING_LOCK)
 
     def test_lock_never_forbids_smoothing(self):
         for text in (lock.AGE_LOCK, lock.REFERENCE_VIEW_LOCK):

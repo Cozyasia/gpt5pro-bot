@@ -62,6 +62,9 @@ def timeline(duration_s: int, max_shots: int) -> list[tuple[float, float]]:
     return out
 
 
+SAME_WARDROBE = "same as reference"
+
+
 def build_request(*, music_brief: str, video_brief: str, duration_s: int,
                   spans: list[tuple[float, float]], vocal_start_s: Optional[float]) -> str:
     shot_lines = "\n".join(f"  shot {i}: {a:g}-{b:g} s" for i, (a, b) in enumerate(spans, start=1))
@@ -77,7 +80,9 @@ def build_request(*, music_brief: str, video_brief: str, duration_s: int,
         "'hidden' when the singer is seen from behind, silhouetted or too far to see the mouth. "
         "Alternate types; use performance where vocals are strong; open with a story shot when vocals start later. "
         "Write location, wardrobe, camera, action, start_state and end_state in English, short and concrete. "
-        "Wardrobe stays the same unless the briefs imply otherwise (e.g. a flashback in uniform).\n"
+        "You cannot see the reference photos, so never describe the outfit yourself: set wardrobe to exactly "
+        "'same as reference' in every shot. Only if the VIDEO BRIEF explicitly asks for other clothing, write that "
+        "clothing in the shots it applies to.\n"
         f"Duration: {int(duration_s)} s. Vocal start: {vocal_start_s if vocal_start_s is not None else 'unknown'} s.\n"
         f"Timeline (fixed, do not change):\n{shot_lines}\n"
         'Return ONE JSON object: {"shots": [{"shot": 1, "type": "performance|story", "face": "visible|hidden", "location": "...", '
@@ -108,7 +113,7 @@ def parse_shots(raw: str, count: int) -> list[dict]:
             "type": kind if kind in TYPES else "story",
             "face": "hidden" if face == "hidden" else "visible",
             "location": _text(shot.get("location"), 200),
-            "wardrobe": _text(shot.get("wardrobe"), 200),
+            "wardrobe": _text(shot.get("wardrobe"), 200) or SAME_WARDROBE,
             "camera": _text(shot.get("camera"), 200),
             "action": _text(shot.get("action"), 400),
             "start_state": _text(shot.get("start_state"), 300),

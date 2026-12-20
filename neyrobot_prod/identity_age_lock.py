@@ -22,6 +22,13 @@ AGE_LOCK = (
     "side light, deep shadows, heavy grain and gritty texture off the face. Other references never override age or skin."
 )
 
+CLOTHING_LOCK = (
+    "CLOTHING LOCK: the person wears exactly the outfit shown in BODY_FULL / SCENE_REFERENCE / FACE_FRONT. "
+    "A uniform stays that uniform: same jacket, shirt, tie, shoulder boards, rank stars, insignia and badges. "
+    "Change clothing only where the brief gives a WARDROBE other than 'same as reference'; a setting, mood or "
+    "weather never changes the outfit (no coats, jackets or costumes the references do not show)."
+)
+
 REFERENCE_VIEW_LOCK = (
     "Depict the same person at exactly the apparent age in the source, never older. "
     "Keep the skin exactly as smooth and even as in the source: add no wrinkles, folds, eye bags, pores or "
@@ -30,5 +37,5 @@ REFERENCE_VIEW_LOCK = (
 
 
 def lock(prompt: str) -> str:
-    """Wrap a prompt with the age lock at both ends."""
-    return f"{AGE_LOCK} {prompt} FINAL CHECK — {AGE_LOCK}"
+    """Wrap a prompt with the age and clothing locks at both ends."""
+    return f"{AGE_LOCK} {CLOTHING_LOCK} {prompt} FINAL CHECK — {AGE_LOCK} {CLOTHING_LOCK}"

@@ -71,6 +71,14 @@ class StorySingingTest(unittest.TestCase):
         self.assertIn("sings while moving", ms.shot_render_prompt(plan.scenes[0], 1, 3, "r"))
         self.assertIn("mouth not singing", ms.shot_render_prompt(plan.scenes[2], 3, 3, "r"))
 
+    def test_missing_wardrobe_means_same_as_reference(self):
+        raw = json.dumps({"shots": [{"type": "story", "location": "l", "action": "a"}]})
+        self.assertEqual(ms.parse_shots(raw, 1)[0]["wardrobe"], ms.SAME_WARDROBE)
+
+    def test_request_forbids_invented_outfits(self):
+        text = ms.build_request(music_brief="m", video_brief="v", duration_s=15, spans=ms.timeline(15, 9), vocal_start_s=0.0)
+        self.assertIn("never describe the outfit yourself", text)
+
     def test_missing_face_field_defaults_to_visible(self):
         raw = json.dumps({"shots": [{"type": "story", "location": "l", "action": "a"}]})
         self.assertEqual(ms.parse_shots(raw, 1)[0]["face"], "visible")
