@@ -13257,6 +13257,11 @@ async def _start_vocal_clip(
                                     refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"],
                                     next_prompt,
                                 )
+                                if reanchored:
+                                    reanchored = await asyncio.to_thread(
+                                        __import__('neyrobot_prod.music_video_shots', fromlist=['fit_image_to_aspect']).fit_image_to_aspect,
+                                        reanchored, aspect,
+                                    )
                             else:
                                 reanchored = await synth_fn(
                                     refs["face_front"], refs["face_3q"], refs["body_full"], None,

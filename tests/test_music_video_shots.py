@@ -81,5 +81,34 @@ class PromptTest(unittest.TestCase):
         self.assertFalse(ms.is_shot_plan(P()))
 
 
+class AspectTest(unittest.TestCase):
+    def _img(self, w, h):
+        from io import BytesIO
+        from PIL import Image
+        buf = BytesIO()
+        Image.new("RGB", (w, h), (90, 120, 150)).save(buf, format="PNG")
+        return buf.getvalue()
+
+    def _size(self, data):
+        from io import BytesIO
+        from PIL import Image
+        with Image.open(BytesIO(data)) as img:
+            return img.size
+
+    def test_landscape_keyframe_becomes_vertical(self):
+        w, h = self._size(ms.fit_image_to_aspect(self._img(1536, 864), "9:16"))
+        self.assertAlmostEqual(w / h, 9 / 16, delta=0.01)
+
+    def test_vertical_keyframe_keeps_ratio(self):
+        w, h = self._size(ms.fit_image_to_aspect(self._img(720, 1280), "9:16"))
+        self.assertAlmostEqual(w / h, 9 / 16, delta=0.01)
+
+    def test_prompt_forbids_collage(self):
+        class C:
+            action = "SHOT 2 | TYPE: story | LOCATION: x | CAMERA: y | ACTION: z"
+            start_state = "s"; end_state = "e"; world_state = ("LOCATION: x",)
+        self.assertIn("VERTICAL 9:16", ms.shot_render_prompt(C(), 2, 6, "r"))
+
+
 if __name__ == "__main__":
     unittest.main()

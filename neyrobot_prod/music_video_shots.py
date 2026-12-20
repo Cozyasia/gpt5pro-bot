@@ -190,5 +190,37 @@ def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
         f"WORLD: {' | '.join(contract.world_state)}. {framing} "
         f"ROLE: {role}. IDENTITY: FACE_FRONT=frontal face, FACE_3Q=turned-face geometry, BODY_FULL=body; "
         "keep the exact face, age, skin tone and hairline in every shot. "
-        "Photorealistic, cinematic music-video look; no text, no logos, no extra limbs, no duplicates."
+        "Photorealistic, cinematic music-video look; no text, no logos, no extra limbs, no duplicates. "
+        "ONE single full-frame VERTICAL 9:16 image (portrait orientation); never a collage, split screen, "
+        "triptych, panels, borders or letterbox."
     )
+
+
+def fit_image_to_aspect(image_bytes: bytes, aspect: str = "9:16", max_side: int = 1536) -> bytes:
+    """Center-crop a keyframe to the clip aspect. A landscape keyframe made Kling render 16:9 video
+    that the assembler padded with blurred copies (seen in a 30 s staging clip)."""
+    from io import BytesIO
+    from PIL import Image
+
+    w_ratio, h_ratio = (float(x) for x in str(aspect or "9:16").split(":"))
+    target = w_ratio / h_ratio
+    with Image.open(BytesIO(image_bytes)) as img:
+        img = img.convert("RGB")
+        width, height = img.size
+        current = width / height
+        if abs(current - target) < 0.01:
+            out = img
+        elif current > target:  # too wide: cut the sides
+            new_w = int(round(height * target))
+            left = (width - new_w) // 2
+            out = img.crop((left, 0, left + new_w, height))
+        else:  # too tall: cut top and bottom, keep the upper part where faces usually are
+            new_h = int(round(width / target))
+            top = max(0, (height - new_h) // 3)
+            out = img.crop((0, top, width, top + new_h))
+        if max(out.size) > max_side:
+            scale = max_side / max(out.size)
+            out = out.resize((int(out.size[0] * scale), int(out.size[1] * scale)), Image.LANCZOS)
+        buf = BytesIO()
+        out.save(buf, format="JPEG", quality=92)
+        return buf.getvalue()
