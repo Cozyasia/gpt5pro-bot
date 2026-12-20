@@ -12344,14 +12344,12 @@ async def _prepare_music_video_reference_review(
                 "refs": {"face_front": views["front"], "face_3q": views["profile"],
                          "body_full": views["body"], "scene_reference": refs["scene_reference"]},
                 "original_digests": digests,
+                "first_scene": first_scene, "redo_count": 0,
             }
             await message.reply_photo(
                 photo=InputFile(keyframe, filename="scene_start.png"),
                 caption="🎬 Начальный кадр сцены. Проверьте лицо, одежду и композицию перед запуском.",
-                reply_markup=InlineKeyboardMarkup([
-                    [InlineKeyboardButton("✅ Утвердить референс и запустить клип", callback_data=f"mvref:approve:{token}")],
-                    [InlineKeyboardButton("❌ Отменить", callback_data=f"mvref:cancel:{token}")],
-                ]),
+                reply_markup=_music_video_reference_kb(token, 0),
             )
             return True
         except Exception as exc:
@@ -12372,12 +12370,88 @@ async def _prepare_music_video_reference_review(
     )
 
 
+MUSIC_VIDEO_KEYFRAME_MAX_REDOS = 5
+
+
+def _music_video_reference_kb(token: str, redo_count: int) -> InlineKeyboardMarkup:
+    rows = [[InlineKeyboardButton("✅ Утвердить референс и запустить клип", callback_data=f"mvref:approve:{token}")]]
+    if redo_count < MUSIC_VIDEO_KEYFRAME_MAX_REDOS:
+        rows.append([InlineKeyboardButton("🔄 Перерисовать начальный кадр", callback_data=f"mvref:redo:{token}")])
+    rows.append([InlineKeyboardButton("❌ Отменить", callback_data=f"mvref:cancel:{token}")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _redo_music_video_reference_keyframe(update: Update, context: ContextTypes.DEFAULT_TYPE, review: dict):
+    """New start keyframe with the same approved views and scene. The current buttons stay valid
+    until the new keyframe exists; a 'redrawing' mark blocks a double tap from paying twice."""
+    query = update.callback_query
+    user_id = query.from_user.id
+    redo_count = int(review.get("redo_count") or 0)
+    if redo_count >= MUSIC_VIDEO_KEYFRAME_MAX_REDOS or not review.get("first_scene"):
+        await query.answer("Лимит перерисовок исчерпан", show_alert=True)
+        return
+    started = float(review.get("redrawing_since") or 0)
+    if started and time.time() - started < 600:
+        await query.answer("Уже рисую новый вариант, подождите")
+        return
+    old_token = review["token"]
+    review["redrawing_since"] = time.time()
+    context.user_data["music_video_reference_review"] = review
+    await query.answer("Перерисовываю кадр")
+
+    async def redraw():
+        try:
+            refs = review["refs"]
+            await query.message.reply_text(
+                f"🔄 Рисую другой вариант начального кадра ({redo_count + 1}/{MUSIC_VIDEO_KEYFRAME_MAX_REDOS}). Видео пока не запускаю."
+            )
+            keyframe = await _run_comet_music_video_identity_keyframe(
+                refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"],
+                review["first_scene"] + " Draw a NEW variant: a different natural expression, pose and camera angle "
+                "for the same scene; same person, same age.",
+            )
+            if not keyframe:
+                raise RuntimeError("keyframe redraw returned no image")
+            current = context.user_data.get("music_video_reference_review")
+            if not isinstance(current, dict) or current.get("token") != old_token:
+                raise RuntimeError("reference review changed during redraw")
+            new_token = uuid.uuid4().hex[:12]
+            updated = {**current, "token": new_token, "keyframe": keyframe, "redo_count": redo_count + 1}
+            updated.pop("redrawing_since", None)
+            context.user_data["music_video_reference_review"] = updated
+            context.user_data["music_video_reference_request"] = new_token
+            with contextlib.suppress(Exception):
+                await query.edit_message_reply_markup(reply_markup=None)
+            await query.message.reply_photo(
+                photo=InputFile(keyframe, filename="scene_start.png"),
+                caption="🎬 Новый вариант начального кадра. Проверьте лицо, одежду и композицию перед запуском.",
+                reply_markup=_music_video_reference_kb(new_token, redo_count + 1),
+            )
+            return True
+        except Exception:
+            log.exception("music video keyframe redraw failed")
+            current = context.user_data.get("music_video_reference_review")
+            if isinstance(current, dict) and current.get("token") == old_token:
+                current.pop("redrawing_since", None)
+            await query.message.reply_text("Не удалось перерисовать кадр. Предыдущий вариант остаётся в силе, кнопки под ним работают.")
+            return False
+
+    await _try_pay_then_do(
+        update, context, user_id, "img", AI_SELFIE_UNIT_COST_USD, redraw,
+        remember_kind="music_video_reference_redo", remember_payload={"from": old_token},
+        silent_failure=True,
+    )
+
+
 async def _on_music_video_reference_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     parts = (query.data or "").split(":")
     review = context.user_data.get("music_video_reference_review")
-    if len(parts) != 3 or parts[1] not in ("approve", "cancel") or not isinstance(review, dict) or parts[2] != review.get("token"):
+    if len(parts) != 3 or parts[1] not in ("approve", "cancel", "redo") or not isinstance(review, dict) or parts[2] != review.get("token"):
         await query.answer("Референс устарел")
+        return
+    if parts[1] == "redo":
+        await _redo_music_video_reference_keyframe(update, context, review)
         return
     context.user_data.pop("music_video_reference_review", None)
     context.user_data.pop("music_video_reference_request", None)
@@ -24449,7 +24523,7 @@ def build_application() -> "Application":
 
     # Music-video draft approval: consumed once before the generic callback router.
     app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel|retry):[0-9a-f]{12}$"), group=0)
-    app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel|redo):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)
