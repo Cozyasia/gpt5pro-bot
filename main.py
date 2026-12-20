@@ -13231,7 +13231,8 @@ async def _start_vocal_clip(
                             from neyrobot_prod import vocal_scene_engine as _vse
                             avatar_scene = None
                             avatar_task_key = f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"
-                            if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or scene_plan.scenes[idx - 1].has_lip_sync):
+                            _shot_mod = __import__('neyrobot_prod.music_video_shots', fromlist=['is_performance'])
+                            if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or _shot_mod.is_performance(scene_plan.scenes[idx - 1])):
                                 try:
                                     avatar_scene = await _run_vocal_scene_kling_avatar(
                                         image_url=continuation_url, safe_audio=safe_audio,
@@ -13262,6 +13263,10 @@ async def _start_vocal_clip(
                                         scene_prompt,
                                         bool(scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync),
                                         __import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(clip_mood),
+                                        story_singing=bool(
+                                            scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync
+                                            and not _shot_mod.is_performance(scene_plan.scenes[idx - 1])
+                                        ),
                                     ),
                                     scene_seconds=dur_s, aspect=aspect,
                                     work_dir=finalize_td.name, idx=idx,
@@ -13292,18 +13297,14 @@ async def _start_vocal_clip(
                         if scene_plan is not None:
                             contract = scene_plan.scenes[idx - 1]
                             vocal_intervals = clip_vocal_intervals
+                            from neyrobot_prod import music_video_shots as _shots_rt
+                            story_singing = _shots_rt.is_shot_plan(scene_plan) and not _shots_rt.is_performance(contract)
                             if contract.has_lip_sync and not ready_path and idx not in avatar_scene_indexes:
                                 await update.effective_message.reply_text(
                                     f"🎭 Сцена {idx}/{scene_count}: синхронизирую артикуляцию по вокалу; "
                                     "в паузах губы останутся закрытыми…"
                                 )
-                                scene_path = await _apply_kling_lipsync_to_scene_file(
-                                    update,
-                                    context,
-                                    safe_audio,
-                                    scene_path,
-                                    contract,
-                                    finalize_td.name,
+                                lipsync_kwargs = dict(
                                     on_provider_state=lambda key, value, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_{key}", value),
                                     vocal_intervals=vocal_intervals,
                                     provider=lipsync_provider,
@@ -13312,6 +13313,19 @@ async def _start_vocal_clip(
                                         f"clip_{clip_checkpoint_token}_scene_{idx}_lip_sync_task_id"
                                     ),
                                 )
+                                if story_singing:
+                                    # Best effort on moving story shots: a small or turned face may defeat lip-sync;
+                                    # then the shot keeps its footage instead of failing the whole paid clip.
+                                    try:
+                                        scene_path = await _apply_kling_lipsync_to_scene_file(
+                                            update, context, safe_audio, scene_path, contract, finalize_td.name, **lipsync_kwargs,
+                                        )
+                                    except Exception as story_lipsync_exc:
+                                        log.warning("story shot %s lip-sync skipped, keeping footage: %s", idx, story_lipsync_exc)
+                                else:
+                                    scene_path = await _apply_kling_lipsync_to_scene_file(
+                                        update, context, safe_audio, scene_path, contract, finalize_td.name, **lipsync_kwargs,
+                                    )
                             if not ready_path:
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
                                 checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_ready")

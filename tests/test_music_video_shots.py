@@ -5,10 +5,11 @@ from music_video_scene_plan import scene_plan_from_dict
 from neyrobot_prod import music_video_shots as ms
 
 
-def _model_answer(count, types=None):
+def _model_answer(count, types=None, faces=None):
     types = types or ["story", "performance"] * count
+    faces = faces or ["hidden"] * count
     return "noise " + json.dumps({"shots": [
-        {"shot": i + 1, "type": types[i], "location": f"place {i + 1}", "wardrobe": "officer uniform",
+        {"shot": i + 1, "type": types[i], "face": faces[i], "location": f"place {i + 1}", "wardrobe": "officer uniform",
          "camera": "slow dolly", "action": f"action {i + 1}", "start_state": "s", "end_state": "e"}
         for i in range(count)
     ]})
@@ -57,6 +58,22 @@ class PlanTest(unittest.TestCase):
     def test_wrong_shot_count_is_rejected(self):
         with self.assertRaises(ValueError):
             ms.parse_shots(_model_answer(4), 6)
+
+
+class StorySingingTest(unittest.TestCase):
+    def test_story_shot_with_visible_face_gets_lip_sync_but_not_avatar(self):
+        spans = ms.timeline(15, 9)
+        shots = ms.parse_shots(_model_answer(3, ["story", "performance", "story"], ["visible", "visible", "hidden"]), 3)
+        payload = ms.plan_payload(shots, spans, duration_s=15, aspect="9:16", vocal_start_s=0.0)
+        plan = scene_plan_from_dict(payload, expected_duration_s=15, expected_aspect="9:16")
+        self.assertEqual([s.has_lip_sync for s in plan.scenes], [True, True, False])
+        self.assertEqual([ms.is_performance(s) for s in plan.scenes], [False, True, False])
+        self.assertIn("sings while moving", ms.shot_render_prompt(plan.scenes[0], 1, 3, "r"))
+        self.assertIn("mouth not singing", ms.shot_render_prompt(plan.scenes[2], 3, 3, "r"))
+
+    def test_missing_face_field_defaults_to_visible(self):
+        raw = json.dumps({"shots": [{"type": "story", "location": "l", "action": "a"}]})
+        self.assertEqual(ms.parse_shots(raw, 1)[0]["face"], "visible")
 
 
 class PromptTest(unittest.TestCase):

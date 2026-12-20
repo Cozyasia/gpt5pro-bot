@@ -70,6 +70,11 @@ class AvatarTest(unittest.TestCase):
         self.assertIn("EMOTION: sad", text)
         self.assertNotIn("joyful", text)
 
+    def test_story_singing_framing_replaces_close_up_framing(self):
+        text = engine.kling_scene_prompt("base", True, "", story_singing=True)
+        self.assertIn("STORY SHOT WITH SINGING", text)
+        self.assertNotIn("LIP-SYNC FRAMING", text)
+
     def test_kling_prompt_carries_mood_first(self):
         text = engine.kling_scene_prompt("base", False, "MOOD: dramatic, energy high.")
         self.assertTrue(text.startswith("MOOD: dramatic"))

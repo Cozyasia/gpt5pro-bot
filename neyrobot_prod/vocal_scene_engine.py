@@ -122,13 +122,21 @@ PERFORMANCE_FRAMING = (
 )
 
 
-def kling_scene_prompt(base_prompt: str, has_lip_sync: bool, mood_text: str = "") -> str:
+STORY_SINGING_FRAMING = (
+    "STORY SHOT WITH SINGING: the singer keeps singing while moving; face visible frontally, three-quarter or in "
+    "profile; mouth never covered; keep the exact face and age of FACE_FRONT."
+)
+
+
+def kling_scene_prompt(base_prompt: str, has_lip_sync: bool, mood_text: str = "", story_singing: bool = False) -> str:
     """Kling follows 'narrative, not performance' literally and turns the face away;
     lip-sync needs a visible frontal face, so lip-sync scenes get explicit framing.
     The song's mood (music_mood.scene_lines) goes first too, so it survives the trim."""
     text = str(base_prompt or "").strip()
     head = []
-    if has_lip_sync:
+    if story_singing:
+        head.append(STORY_SINGING_FRAMING)
+    elif has_lip_sync:
         head.append(PERFORMANCE_FRAMING.strip())
     if mood_text:
         head.append(" ".join(str(mood_text).split())[:400])

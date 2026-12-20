@@ -72,13 +72,15 @@ def build_request(*, music_brief: str, video_brief: str, duration_s: int,
         "or flashbacks, and show the story of the song, as long as everything follows the user's briefs and the song's "
         "meaning. Do not add other named people, brands or text on screen. "
         "Two shot types: 'performance' = the singer sings to camera, medium close-up (chest up), face fully visible; "
-        "'story' = cinematic action with camera and body movement, mouth not singing. "
+        "'story' = cinematic action with camera and body movement; the singer may keep singing while moving. "
+        "For every shot set face: 'visible' when the face is seen frontally, three-quarter or in profile, "
+        "'hidden' when the singer is seen from behind, silhouetted or too far to see the mouth. "
         "Alternate types; use performance where vocals are strong; open with a story shot when vocals start later. "
         "Write location, wardrobe, camera, action, start_state and end_state in English, short and concrete. "
         "Wardrobe stays the same unless the briefs imply otherwise (e.g. a flashback in uniform).\n"
         f"Duration: {int(duration_s)} s. Vocal start: {vocal_start_s if vocal_start_s is not None else 'unknown'} s.\n"
         f"Timeline (fixed, do not change):\n{shot_lines}\n"
-        'Return ONE JSON object: {"shots": [{"shot": 1, "type": "performance|story", "location": "...", '
+        'Return ONE JSON object: {"shots": [{"shot": 1, "type": "performance|story", "face": "visible|hidden", "location": "...", '
         '"wardrobe": "...", "camera": "...", "action": "...", "start_state": "...", "end_state": "..."}]} '
         f"with exactly {len(spans)} shots.\n\n"
         f"MUSIC BRIEF:\n{(music_brief or '').strip()[:1500]}\n\nVIDEO BRIEF:\n{(video_brief or '').strip()[:2500]}"
@@ -101,8 +103,10 @@ def parse_shots(raw: str, count: int) -> list[dict]:
         if not isinstance(shot, dict):
             raise ValueError("each shot must be an object")
         kind = _text(shot.get("type"), 20).lower()
+        face = _text(shot.get("face"), 20).lower()
         item = {
             "type": kind if kind in TYPES else "story",
+            "face": "hidden" if face == "hidden" else "visible",
             "location": _text(shot.get("location"), 200),
             "wardrobe": _text(shot.get("wardrobe"), 200),
             "camera": _text(shot.get("camera"), 200),
@@ -138,7 +142,7 @@ def assign_performance(shots: list[dict], spans: list[tuple[float, float]], voca
 
 
 def action_line(index: int, shot: dict) -> str:
-    return (f"{SHOT_PREFIX}{index} | TYPE: {shot['type']} | LOCATION: {shot['location']} | "
+    return (f"{SHOT_PREFIX}{index} | TYPE: {shot['type']} | FACE: {shot.get('face', 'visible')} | LOCATION: {shot['location']} | "
             f"CAMERA: {shot['camera'] or 'steady'} | ACTION: {shot['action']}")
 
 
@@ -149,7 +153,8 @@ def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duratio
     scenes, done = [], []
     for i, (shot, (a, b)) in enumerate(zip(shots, spans), start=1):
         lip_start = lip_end = None
-        if shot["type"] == "performance":
+        # Performance shots sing via the avatar; story shots with a visible face sing via lip-sync.
+        if shot["type"] == "performance" or shot.get("face") == "visible":
             lip_start, lip_end = max(a, start), b
             if lip_end - lip_start < 2.0:
                 lip_start = lip_end = None
@@ -178,11 +183,13 @@ def is_shot_plan(plan) -> bool:
 def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
     """Per-shot direction for keyframe and video. Replaces the continuous-take locks."""
     performance = "TYPE: performance" in contract.action
-    framing = (
-        "FRAMING: medium close-up, chest up, the singer faces the camera, face and mouth clearly visible and lit."
-        if performance else
-        "FRAMING: cinematic story shot; real body and camera movement; the singer is recognisable; mouth not singing."
-    )
+    if performance:
+        framing = "FRAMING: medium close-up, chest up, the singer faces the camera, face and mouth clearly visible and lit."
+    elif getattr(contract, "has_lip_sync", False):
+        framing = ("FRAMING: cinematic story shot with real body and camera movement; the singer sings while moving; "
+                   "face visible frontally, three-quarter or in profile, mouth never covered.")
+    else:
+        framing = "FRAMING: cinematic story shot; real body and camera movement; mouth not singing."
     return (
         f"MUSIC VIDEO — SHOT {index}/{count}. A hard cut precedes this shot: it is a NEW composition, not a "
         "continuation of the previous frame. "
@@ -224,3 +231,11 @@ def fit_image_to_aspect(image_bytes: bytes, aspect: str = "9:16", max_side: int 
         buf = BytesIO()
         out.save(buf, format="JPEG", quality=92)
         return buf.getvalue()
+
+
+def is_performance(contract) -> bool:
+    """Close-up singing shot (avatar). Non-shot plans: any lip-sync scene counts as performance."""
+    action = str(getattr(contract, "action", ""))
+    if action.startswith(SHOT_PREFIX):
+        return "TYPE: performance" in action
+    return bool(getattr(contract, "has_lip_sync", False))
