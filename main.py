@@ -12780,6 +12780,59 @@ async def _resolve_vocal_clip_mood(manifest, checkpoint, *, lyrics, description,
     return profile
 
 
+async def _resolve_vocal_driver_audio(update, safe_audio: bytes, duration_s: float, *, user_id, token,
+                                      manifest: dict, provider_state) -> bytes:
+    """Vocal stem used only to drive mouths; the mixed safe_audio stays in the final mux.
+
+    Each Comet create request is sent at most once per clip (ids kept in the manifest);
+    any failure falls back to the mixed audio and never fails the paid clip."""
+    from neyrobot_prod import vocal_separation as vs
+    cached = _load_vocal_job_file_path(user_id, token, "driver_vocals", "mp3")
+    if cached:
+        return Path(cached).read_bytes()
+    if not COMET_API_KEY:
+        return safe_audio
+    tasks_saved = manifest.get("provider_tasks") or {}
+    tasks = {k: tasks_saved.get(f"clip_{token}_vocal_sep_{k}", "") for k in ("upload", "stem")}
+    headers = {"Authorization": f"Bearer {COMET_API_KEY}", "Accept": "application/json"}
+    try:
+        await update.effective_message.reply_text("🎙 Отделяю голос от музыки, чтобы губы двигались точнее…")
+        async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+            async def post(path, payload):
+                r = await client.post(f"{SUNO_BASE_URL}{path}", headers=headers, json=payload)
+                if r.status_code >= 400:
+                    log.warning("vocal separation %s -> HTTP %s: %s", path, r.status_code, _api_error_preview(r))
+                    return {}
+                return r.json() or {}
+
+            async def fetch(task_id):
+                r = await client.get(f"{SUNO_BASE_URL}{vs.FETCH_PATH.format(id=task_id)}", headers=headers)
+                return (r.json() or {}) if r.status_code < 400 else {"status": "pending"}
+
+            audio_url = _provider_input_url_from_bytes(safe_audio, "vocal_separation_input.mp3")
+            stem_url = await vs.separate_vocals(
+                post=post, fetch=fetch, audio_url=audio_url, tasks=tasks,
+                on_task=lambda key, value: provider_state(f"clip_{token}_vocal_sep_{key}", value), log=log,
+            )
+            if not stem_url:
+                raise RuntimeError("no vocal stem")
+            r = await client.get(stem_url)
+            r.raise_for_status()
+            stem = r.content
+        probe = globals().get("_vocal_audio_duration_seconds_sync")
+        stem_s = await asyncio.to_thread(probe, stem) if callable(probe) else 0.0
+        if not vs.duration_matches(float(duration_s), float(stem_s or 0.0)):
+            raise RuntimeError(f"stem duration {stem_s:.2f}s does not match clip {float(duration_s):.2f}s")
+        _save_vocal_job_file(user_id, token, "driver_vocals", "mp3", stem)
+        await update.effective_message.reply_text("🎙 Голос отделён — губы будут следовать только за вокалом.")
+        return stem
+    except Exception as exc:
+        log.warning("vocal separation skipped, lip-sync uses the mixed track: %s", exc)
+        with contextlib.suppress(Exception):
+            await update.effective_message.reply_text("🎙 Голос отделить не удалось — продолжаю с обычной дорожкой.")
+        return safe_audio
+
+
 async def _run_vocal_scene_kling_avatar(*, image_url, safe_audio, scene_start_s, scene_seconds, clip_vocal_intervals,
                                         work_dir, idx, existing_task_id="", on_task_id=None,
                                         user_description="", scene_action="", mood_text=""):
@@ -13196,6 +13249,12 @@ async def _start_vocal_clip(
             await update.effective_message.reply_text(
                 f"🎭 Настроение песни: {clip_mood.label_ru}, энергия {clip_mood.energy}. Под него подстрою мимику и камеру."
             )
+            driver_audio_source = safe_audio
+            if high_fidelity and planned_lipsync:
+                driver_audio_source = await _resolve_vocal_driver_audio(
+                    update, safe_audio, target_duration, user_id=user_id, token=clip_checkpoint_token,
+                    manifest=manifest, provider_state=provider_state,
+                )
             finalize_td = tempfile.TemporaryDirectory(prefix="neyro_vocal_finalize_")
             try:
                 segment_paths: list[str] = []
@@ -13235,7 +13294,7 @@ async def _start_vocal_clip(
                             if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or _shot_mod.is_performance(scene_plan.scenes[idx - 1])):
                                 try:
                                     avatar_scene = await _run_vocal_scene_kling_avatar(
-                                        image_url=continuation_url, safe_audio=safe_audio,
+                                        image_url=continuation_url, safe_audio=driver_audio_source,
                                         scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
                                         scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
                                         work_dir=finalize_td.name, idx=idx,
@@ -13318,13 +13377,13 @@ async def _start_vocal_clip(
                                     # then the shot keeps its footage instead of failing the whole paid clip.
                                     try:
                                         scene_path = await _apply_kling_lipsync_to_scene_file(
-                                            update, context, safe_audio, scene_path, contract, finalize_td.name, **lipsync_kwargs,
+                                            update, context, driver_audio_source, scene_path, contract, finalize_td.name, **lipsync_kwargs,
                                         )
                                     except Exception as story_lipsync_exc:
                                         log.warning("story shot %s lip-sync skipped, keeping footage: %s", idx, story_lipsync_exc)
                                 else:
                                     scene_path = await _apply_kling_lipsync_to_scene_file(
-                                        update, context, safe_audio, scene_path, contract, finalize_td.name, **lipsync_kwargs,
+                                        update, context, driver_audio_source, scene_path, contract, finalize_td.name, **lipsync_kwargs,
                                     )
                             if not ready_path:
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
