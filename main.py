@@ -13789,6 +13789,12 @@ async def _start_vocal_clip(
             try:
                 segment_paths: list[str] = []
                 avatar_scene_indexes: set[int] = set()
+                # Shots whose avatar was refused before a task existed: filmed as story shots without singing.
+                # A separate lip-sync pass on Kling footage looked clearly worse (staging 23.12, scene 1).
+                avatar_refused_indexes: set[int] = {
+                    int(key.rsplit("_", 1)[1]) for key in manifest
+                    if str(key).startswith("avatar_refused_") and str(key).rsplit("_", 1)[1].isdigit()
+                }  # survives a restart, so a resumed shot never gets the lip-sync pass
                 if high_fidelity:
                     await update.effective_message.reply_text(
                         "🎵 Песня готова. Рендерю cinematic-сцены и применяю lip-sync только к утверждённым вокальным интервалам."
@@ -13875,8 +13881,17 @@ async def _start_vocal_clip(
                                         raise
                                     if type(avatar_exc).__name__ == "ProviderCreateUncertain":
                                         raise
-                                    log.warning("Kling Avatar refused scene %s before a task existed, using Kling 3.0 + lip-sync: %s", idx, avatar_exc)
                                     avatar_scene = None
+                                    if scene_plan is not None and _shot_mod.is_shot_plan(scene_plan):
+                                        avatar_refused_indexes.add(idx)
+                                        checkpoint(**{f"avatar_refused_{idx}": True})
+                                        log.warning("Kling Avatar refused shot %s before a task existed, filming it without singing: %s", idx, avatar_exc)
+                                        await update.effective_message.reply_text(
+                                            f"⚠️ Сцена {idx}/{scene_count}: сервис пения сейчас не ответил. Снимаю её без пения, "
+                                            "песня звучит за кадром; лишних списаний нет."
+                                        )
+                                    else:
+                                        log.warning("Kling Avatar refused scene %s before a task existed, using Kling 3.0 + lip-sync: %s", idx, avatar_exc)
                             if avatar_scene:
                                 scene_video = avatar_scene
                                 avatar_scene_indexes.add(idx)
@@ -13886,11 +13901,13 @@ async def _start_vocal_clip(
                                     image_url=continuation_url,
                                     prompt=_vse.kling_scene_prompt(
                                         scene_prompt,
-                                        bool(scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync),
+                                        bool(scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync
+                                             and idx not in avatar_refused_indexes),
                                         __import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(_vocal_scene_mood(clip_mood, scene_plan, idx)),
                                         story_singing=bool(
-                                            scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync
-                                            and not _shot_mod.is_performance(scene_plan.scenes[idx - 1])
+                                            idx in avatar_refused_indexes or (
+                                                scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync
+                                                and not _shot_mod.is_performance(scene_plan.scenes[idx - 1]))
                                         ),
                                     ),
                                     scene_seconds=base_seconds, aspect=aspect,
@@ -13924,7 +13941,8 @@ async def _start_vocal_clip(
                             vocal_intervals = clip_vocal_intervals
                             from neyrobot_prod import music_video_shots as _shots_rt
                             story_singing = _shots_rt.is_shot_plan(scene_plan) and not _shots_rt.is_performance(contract)
-                            if contract.has_lip_sync and not ready_path and idx not in avatar_scene_indexes:
+                            if (contract.has_lip_sync and not ready_path and idx not in avatar_scene_indexes
+                                    and idx not in avatar_refused_indexes):
                                 await update.effective_message.reply_text(
                                     f"🎭 Сцена {idx}/{scene_count}: синхронизирую артикуляцию по вокалу; "
                                     "в паузах губы останутся закрытыми…"

@@ -83,6 +83,11 @@ class SemanticHooksTest(unittest.TestCase):
         self.assertIn("OPENAI_API_KEY", names)
         self.assertNotIn("_oai_text_client", names)
 
+    def test_refused_avatar_shot_gets_no_lip_sync_pass(self):
+        self.assertIn("and idx not in avatar_refused_indexes):", SOURCE)
+        self.assertIn('checkpoint(**{f"avatar_refused_{idx}": True})', SOURCE)
+        self.assertIn('str(key).startswith("avatar_refused_")', SOURCE)
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")

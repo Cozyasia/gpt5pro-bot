@@ -138,6 +138,24 @@ class SemanticDirectorTest(unittest.TestCase):
         for word in ("officer", "flag", "memorial", "oath", "salut"):
             self.assertNotIn(word, req)
 
+    def test_story_shots_get_a_real_camera_move(self):
+        self.assertEqual(shots_mod.story_camera("slow push-in", 1), shots_mod.CAMERA_MOVES[0])
+        self.assertEqual(shots_mod.story_camera("", 2), shots_mod.CAMERA_MOVES[1])
+        self.assertEqual(shots_mod.story_camera("whip pan to the window", 3), "whip pan to the window")
+        payload, _ = _plan(FakeAsk())
+        for scene in payload["scenes"]:
+            if "TYPE: story" in scene["action"]:
+                self.assertNotIn("CAMERA: slow push-in", scene["action"])
+
+    def test_avatar_gets_only_its_own_action(self):
+        from neyrobot_prod import vocal_scene_engine as vse
+        action = ("SHOT 2 | TYPE: performance | ACTION: sings at the desk | MOOD: sad, cold light | "
+                  "CUTAWAY: a hand raised to the head by the wall")
+        prompt = vse.avatar_prompt("", action, "")
+        self.assertIn("sings at the desk", prompt)
+        self.assertNotIn("hand raised", prompt)
+        self.assertIn("does not pull back", prompt)
+
     def test_cutaway_window_prefers_its_line(self):
         cuts = [2.0, 5.0, 8.0, 11.0, 14.0]
         self.assertEqual(ep.cutaway_window(0, 16, cuts, prefer_s=11.0)[0], 11.0)

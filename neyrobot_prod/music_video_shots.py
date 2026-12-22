@@ -286,8 +286,9 @@ def shot_render_prompt(contract, index: int, count: int, role: str, aspect: str 
     if performance:
         framing = "FRAMING: medium close-up, chest up, the singer faces the camera, face and mouth clearly visible and lit."
     else:
-        framing = ("FRAMING: cinematic story shot (medium or wide); real body and camera movement; "
-                   "the singer is NOT singing: lips closed, no talking.")
+        framing = ("FRAMING: cinematic story shot (medium or wide). He keeps moving through the WHOLE take "
+                   "(walking, turning, doing the action), and the camera moves with him as written in CAMERA; "
+                   "not a slow zoom onto a still person. The singer is NOT singing: lips closed, no talking.")
     return (
         f"MUSIC VIDEO — SHOT {index}/{count}. A hard cut precedes this shot: it is a NEW composition, not a "
         "continuation of the previous frame. "
@@ -400,7 +401,8 @@ def build_line_request(*, treatment: dict, blocks: list[dict], music_brief: str,
         "The person from the reference photos is the singer and appears in every shot with the same face and age. "
         "No other named people, brands or text on screen. Never write the lyrics into any field.\n"
         "Shot type is fixed per shot: 'performance' = the singer sings to camera, close or medium close-up, face "
-        "fully visible, attributes of his world clearly visible behind him; "
+        "fully visible, attributes of his world clearly visible behind him; he only sings, with relaxed hands "
+        "or small natural gestures - no held gesture or ritual pose while singing (rituals belong to story shots); "
         "'story' = the singer does NOT sing (lips closed) while the song continues as voice-over: a clear "
         "physical action in motion that belongs to his world (walking somewhere, doing his work, taking part in "
         "a ritual of that world) with a moving camera - never an empty shot where he only stands or looks. Crowds stay "
@@ -436,6 +438,25 @@ def _location_look(name: str, treatment: dict, fallback: str) -> tuple[str, str]
     return loc.get("name", ""), loc.get("look", fallback)
 
 
+# Story takes drifted into a slow push-in on a still hero (staging 23.12). Each story shot gets a real camera
+# move with the hero; the rotation keeps two story shots from moving alike.
+CAMERA_MOVES = (
+    "tracking shot alongside him at walking pace",
+    "the camera follows him from behind, then he turns his head",
+    "slow orbit around him while he moves",
+    "handheld camera walking with him, slightly ahead",
+    "low angle crane up as he moves forward",
+)
+_STILL_CAMERA = ("push", "dolly in", "zoom", "static", "steady", "slow move in")
+
+
+def story_camera(camera: str, index: int) -> str:
+    text = " ".join(str(camera or "").split())
+    if not text or any(word in text.lower() for word in _STILL_CAMERA):
+        return CAMERA_MOVES[(index - 1) % len(CAMERA_MOVES)]
+    return text
+
+
 def refine_line_shot(shot: dict, raw: dict, blk: dict, treatment: dict) -> dict:
     """Semantic fields of one shot, validated against its block; the rule's type wins."""
     from neyrobot_prod import music_mood as mm
@@ -467,6 +488,8 @@ def refine_line_shot(shot: dict, raw: dict, blk: dict, treatment: dict) -> dict:
     })
     if not shot["camera"] and blk.get("camera"):
         shot["camera"] = blk["camera"]
+    if shot["type"] == "story":
+        shot["camera"] = story_camera(shot["camera"], blk["shot"])
     return shot
 
 

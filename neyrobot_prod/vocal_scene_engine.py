@@ -153,7 +153,8 @@ def kling_scene_prompt(base_prompt: str, has_lip_sync: bool, mood_text: str = ""
 AVATAR_PROMPT = (
     "The singer performs the song to camera: accurate lip sync to the vocal, natural breathing, "
     "mouth closed during instrumental pauses. Keep the exact face, age, skin tone, hairline, wardrobe "
-    "and background of the reference image. Steady camera. " + NO_TEXT
+    "and background of the reference image. Steady medium close-up, the camera does not pull back. Hands "
+    "relaxed or small natural gestures; no held pose or ritual gesture while singing. " + NO_TEXT
 )
 
 # Avatar models smile by default; a serious ballad then looks absurd. Restrained is the safe default.
@@ -171,7 +172,9 @@ def avatar_prompt(user_description: str = "", scene_action: str = "", mood_text:
     """Short English avatar direction: singing, the song's mood (music_mood.avatar_lines) and a
     brief action. The user's (Russian) description is not sent: the mood already carries it."""
     action = " ".join(str(scene_action or "").split())
-    action = action.split("ACTION:", 1)[-1].strip()[:200] if action else ""
+    # Only the shot's own ACTION: the rest of the line (MOOD, CUTAWAY) belongs to other takes. On staging
+    # (23.12) the cutaway's gesture reached the avatar, which held it while singing and pulled back.
+    action = action.split("ACTION:", 1)[-1].split(" | ", 1)[0].strip()[:200] if action else ""
     if mood_text:
         mood = " ".join(str(mood_text).split())[:300]
     else:
