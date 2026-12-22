@@ -13397,12 +13397,19 @@ async def _start_vocal_clip(
                                         scene_path = await _apply_kling_lipsync_to_scene_file(
                                             update, context, driver_audio_source, scene_path, contract, finalize_td.name, **lipsync_kwargs,
                                         )
+                                        log.info("story shot %s lip-sync pass done provider=%s vocal_stem=%s", idx,
+                                                 lipsync_provider, driver_audio_source is not safe_audio)
                                     except Exception as story_lipsync_exc:
                                         log.warning("story shot %s lip-sync skipped, keeping footage: %s", idx, story_lipsync_exc)
                                 else:
                                     scene_path = await _apply_kling_lipsync_to_scene_file(
                                         update, context, driver_audio_source, scene_path, contract, finalize_td.name, **lipsync_kwargs,
                                     )
+                                    log.info("scene %s lip-sync pass done provider=%s vocal_stem=%s", idx,
+                                             lipsync_provider, driver_audio_source is not safe_audio)
+                            elif not ready_path:
+                                log.info("scene %s rendered without lip-sync pass (avatar=%s, planned=%s)", idx,
+                                         idx in avatar_scene_indexes, contract.has_lip_sync)
                             if not ready_path:
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
                                 checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_ready")
