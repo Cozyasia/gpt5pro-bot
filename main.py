@@ -12550,7 +12550,199 @@ async def _on_music_video_segment_callback(update: Update, context: ContextTypes
         f"✅ Подтверждён отрывок {_format_music_video_timecode(float(pending['start_s']))}–"
         f"{_format_music_video_timecode(float(pending['start_s']) + int(pending['duration_s']))}. Подготовлю референс на утверждение."
     )
-    await _prepare_music_video_reference_review(update, context, pending, float(pending["start_s"]))
+    await _music_video_semantic_stage(update, context, pending, float(pending["start_s"]))
+
+
+# ───────── Semantic directing (spec «смысловая режиссура», 22.12) ─────────
+# After the excerpt is confirmed and before the paid opening frame: the bot reads the
+# excerpt's lyrics with timings, proposes an idea for one-button approval, then plans
+# shots on the song's lines. Text-model calls only, not billed to the user. Any
+# failure keeps the plan the user already approved, so a clip never fails here.
+MUSIC_VIDEO_SEMANTIC_ENABLED = os.getenv("MUSIC_VIDEO_SEMANTIC", "1").strip() != "0"
+
+
+def _music_video_song_map_sync(excerpt: bytes, duration_s: float):
+    from neyrobot_prod import song_map as sm
+    bio = BytesIO(excerpt)
+    bio.name = "excerpt.mp3"
+    response = _oai_stt_client().audio.transcriptions.create(
+        model=OPENAI_STT_MODEL, file=bio, response_format="verbose_json",
+        timestamp_granularities=["word", "segment"],
+    )
+    dump = getattr(response, "model_dump", None)
+    payload = response if isinstance(response, dict) else (dump() if callable(dump) else {
+        "words": getattr(response, "words", None) or [], "segments": getattr(response, "segments", None) or [],
+    })
+    samples = None
+    try:
+        samples = sm.mix_pcm(excerpt, _ffmpeg_exe())
+    except Exception as exc:
+        log.warning("music video song map loudness failed: %s", exc)
+    return sm.build(payload, duration_s, samples)
+
+
+def _music_video_semantic_kb(token: str, variant: int) -> InlineKeyboardMarkup:
+    from neyrobot_prod import treatment as tr
+    rows = [[InlineKeyboardButton("✅ Подходит", callback_data=f"mvsem:ok:{token}")]]
+    if variant < tr.MAX_IDEAS:
+        rows.append([InlineKeyboardButton("🔄 Другая идея", callback_data=f"mvsem:alt:{token}")])
+    rows.append([InlineKeyboardButton("✏️ Поправить текст (по желанию)", callback_data=f"mvsem:text:{token}")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _music_video_semantic_idea(message, context, state: dict, user_id: int) -> bool:
+    """Ask for a treatment and show it for approval; False = could not write one."""
+    from neyrobot_prod import song_map as sm
+    from neyrobot_prod import treatment as tr
+    song = sm.SongMap.from_dict(state["song"])
+    music_brief, video_brief = _music_video_split_briefs(str(state["pending"]["prompt"]))
+    try:
+        raw = await ask_openai_text(
+            tr.build_request(song, music_brief=music_brief, video_brief=video_brief, previous=state["ideas"]),
+            user_id=user_id, chat_id=message.chat_id,
+            extra_system="You are a music-video director. Return one JSON object and no prose.",
+        )
+        treatment = tr.parse(raw, song)
+    except Exception as exc:
+        log.warning("music video treatment failed: %s", exc)
+        return False
+    state["treatment"] = treatment
+    state["ideas"] = list(state["ideas"]) + [treatment["logline_ru"]]
+    state["variant"] = len(state["ideas"])
+    context.user_data["music_video_semantic"] = state
+    log.info("music video treatment variant=%d locations=%d lines=%d", state["variant"],
+             len(treatment["locations"]), len(treatment["lines"]))
+    await message.reply_text(tr.message_html(treatment, song, variant=state["variant"]), parse_mode="HTML",
+                             reply_markup=_music_video_semantic_kb(state["token"], state["variant"]))
+    return True
+
+
+async def _music_video_semantic_stage(update, context, pending: dict, start_s: float) -> None:
+    from neyrobot_prod import music_video_shots as shots_mod
+    from neyrobot_prod import semantic_director as sd
+    plan = pending["scene_plan"]
+    message = update.effective_message
+    eligible = (MUSIC_VIDEO_SEMANTIC_ENABLED and shots_mod.shots_enabled()
+                and int(plan.duration_s) >= shots_mod.MIN_DURATION_S and plan.vocal_start_s is not None)
+    if not eligible:
+        await _prepare_music_video_reference_review(update, context, pending, start_s)
+        return
+    user_id = update.effective_user.id
+    song = None
+    try:
+        await message.reply_text("🎧 Слушаю отрывок и придумываю идею клипа по смыслу песни…")
+        source = _load_vocal_artifact(user_id, str(pending.get("source_token") or ""), "audio")
+        excerpt = await _extract_audio_segment_bytes(source, start_s, int(plan.duration_s)) if source else b""
+        if excerpt:
+            song = await asyncio.to_thread(_music_video_song_map_sync, excerpt, float(plan.duration_s))
+    except Exception as exc:
+        log.warning("music video song map failed: %s", exc)
+    if song is not None:
+        log.info("music video song map lines=%d sections=%s peak=%s bpm=%s", len(song.lines),
+                 [f"{x.kind}@{x.start:.1f}" for x in song.sections], song.peak_s, song.bpm)
+    if song is None or not sd.usable(song):
+        await message.reply_text("В отрывке почти нет разборчивых слов, поэтому снимаю по утверждённому сценарию.")
+        await _prepare_music_video_reference_review(update, context, pending, start_s)
+        return
+    state = {"token": uuid.uuid4().hex[:12], "pending": pending, "start_s": start_s,
+             "song": song.to_dict(), "ideas": [], "variant": 0, "busy": False}
+    if not await _music_video_semantic_idea(message, context, state, user_id):
+        context.user_data.pop("music_video_semantic", None)
+        await message.reply_text("Не получилось придумать идею по тексту, поэтому снимаю по утверждённому сценарию.")
+        await _prepare_music_video_reference_review(update, context, pending, start_s)
+
+
+async def _music_video_semantic_build(update, context, state: dict) -> None:
+    """Line-based plan from the approved idea, then the usual opening-frame review."""
+    from neyrobot_prod import semantic_director as sd
+    from neyrobot_prod import song_map as sm
+    pending, start_s = state["pending"], float(state["start_s"])
+    old_plan = pending["scene_plan"]
+    message = update.effective_message
+    user_id, chat_id = update.effective_user.id, message.chat_id
+    music_brief, video_brief = _music_video_split_briefs(str(pending["prompt"]))
+
+    async def ask(prompt, system):
+        return await ask_openai_text(prompt, user_id=user_id, chat_id=chat_id, extra_system=system)
+
+    await message.reply_text("📝 Раскладываю идею по строкам песни и проверяю смысл каждого кадра…")
+    try:
+        require = any(scene.has_lip_sync for scene in old_plan.scenes)
+        payload, report = await sd.plan(
+            song=sm.SongMap.from_dict(state["song"]), treatment=state["treatment"],
+            music_brief=music_brief, video_brief=video_brief, aspect=old_plan.aspect,
+            require_lip_sync=require, ask=ask, max_blocks=PHOTO_CLIP_MAX_SCENES,
+        )
+        new_plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=int(old_plan.duration_s),
+                                        expected_aspect=old_plan.aspect, require_lip_sync=require)
+        log.info("music video semantic plan %s", json.dumps(report, ensure_ascii=False))
+        pending["scene_plan"] = new_plan
+        await message.reply_text(f"✅ Раскадровка готова: {len(new_plan.scenes)} сцен, склейки на строках песни.")
+    except Exception as exc:
+        log.warning("music video semantic plan failed, keeping the approved plan: %s", exc)
+        await message.reply_text("Не получилось разложить идею по строкам, поэтому снимаю по утверждённому сценарию.")
+    await _prepare_music_video_reference_review(update, context, pending, start_s)
+
+
+async def _on_music_video_semantic_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    state = context.user_data.get("music_video_semantic")
+    if len(parts) != 3 or not isinstance(state, dict) or parts[2] != state.get("token"):
+        await query.answer("Идея устарела")
+        return
+    if state.get("busy"):
+        await query.answer("Уже работаю над этим")
+        return
+    action = parts[1]
+    if action in ("ok", "alt"):  # «Поправить текст» keeps the buttons: the user may change their mind
+        with contextlib.suppress(BadRequest):
+            await query.edit_message_reply_markup(reply_markup=None)
+    if action == "ok":
+        context.user_data.pop("music_video_semantic", None)  # a double tap cannot plan twice
+        context.user_data.pop("awaiting_music_video_lyrics_fix", None)
+        with contextlib.suppress(BadRequest):
+            await query.answer("Идея принята")
+        await _music_video_semantic_build(update, context, state)
+        return
+    if action == "alt":
+        state["busy"] = True
+        with contextlib.suppress(BadRequest):
+            await query.answer("Придумываю другую идею")
+        try:
+            ok = await _music_video_semantic_idea(query.message, context, state, query.from_user.id)
+        finally:
+            state["busy"] = False
+        if not ok:
+            await query.message.reply_text("Не получилось придумать другую идею. Выберите одну из предыдущих кнопок.",
+                                           reply_markup=_music_video_semantic_kb(state["token"], 99))
+        return
+    if action == "text":
+        context.user_data["awaiting_music_video_lyrics_fix"] = True
+        with contextlib.suppress(BadRequest):
+            await query.answer("Жду текст")
+        await query.message.reply_text(
+            "✏️ Пришлите текст отрывка одним сообщением, лучше по строке на строку песни. "
+            "Мелкие неточности не важны, главное, чтобы был понятен смысл."
+        )
+        return
+    await query.answer("Неизвестное действие")
+
+
+async def _on_music_video_lyrics_fix(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+    from neyrobot_prod import song_map as sm
+    context.user_data.pop("awaiting_music_video_lyrics_fix", None)
+    state = context.user_data.get("music_video_semantic")
+    if not isinstance(state, dict) or not (text or "").strip():
+        await update.effective_message.reply_text("Идея клипа устарела. Выберите отрывок заново.")
+        return
+    state["song"] = sm.apply_corrected_text(sm.SongMap.from_dict(state["song"]), text).to_dict()
+    state["ideas"] = state["ideas"][:-1]  # the corrected text replaces the current idea, not a new variant
+    await update.effective_message.reply_text("Принял текст, пересобираю идею по нему…")
+    if not await _music_video_semantic_idea(update.effective_message, context, state, update.effective_user.id):
+        await update.effective_message.reply_text("Не получилось пересобрать идею. Можно нажать «Подходит» у прежней.",
+                                                  reply_markup=_music_video_semantic_kb(state["token"], 99))
+
 
 def _music_video_audio_job_kb(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[
@@ -12778,6 +12970,13 @@ async def _on_vocal_artifact_callback(update: Update, context: ContextTypes.DEFA
             await q.message.reply_text(
                 "Telegram снова прервал отправку. Готовый клип сохранён; повторите отправку этой кнопкой позднее."
             )
+
+
+def _vocal_scene_mood(clip_mood, scene_plan, idx: int):
+    """The clip's mood with the scene's own emotion when the semantic plan set one."""
+    from neyrobot_prod import music_mood as mm
+    contract = scene_plan.scenes[idx - 1] if scene_plan is not None and 0 < idx <= len(scene_plan.scenes) else None
+    return mm.for_scene(clip_mood, contract)
 
 
 async def _resolve_vocal_clip_mood(manifest, checkpoint, *, lyrics, description, user_id, chat_id):
@@ -13393,7 +13592,7 @@ async def _start_vocal_clip(
                             _blk = scene_plan.scenes[idx - 1]
                             _blk_a, _blk_b = float(_blk.start_s), float(_blk.end_s)
                             if _ms_blk.is_performance(_blk) and _vse_blk.vocal_scene_engine() == "avatar":
-                                block_window = _ep.cutaway_window(_blk_a, _blk_b, edit_cuts)
+                                block_window = _ep.cutaway_window(_blk_a, _blk_b, edit_cuts, prefer_s=_ms_blk.cutaway_at(_blk))
                             elif not _ms_blk.is_performance(_blk):
                                 block_split = _ep.story_split(_blk_a, _blk_b, edit_cuts)
                                 if block_split is not None:
@@ -13411,7 +13610,7 @@ async def _start_vocal_clip(
                                     user_id=user_id, token=clip_checkpoint_token, manifest=manifest,
                                     provider_state=provider_state, load_job_file_path=load_job_file_path,
                                     save_job_path=save_job_path,
-                                    mood_text=__import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(clip_mood),
+                                    mood_text=__import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(_vocal_scene_mood(clip_mood, scene_plan, idx)),
                                 ))
                         if ready_path:
                             scene_path = ready_path
@@ -13439,7 +13638,7 @@ async def _start_vocal_clip(
                                         scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
                                         work_dir=finalize_td.name, idx=idx,
                                         user_description=prompt,
-                                        mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(clip_mood),
+                                        mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(_vocal_scene_mood(clip_mood, scene_plan, idx)),
                                         scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
                                         existing_task_id=(manifest.get("provider_tasks") or {}).get(avatar_task_key),
                                         on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
@@ -13464,7 +13663,7 @@ async def _start_vocal_clip(
                                     prompt=_vse.kling_scene_prompt(
                                         scene_prompt,
                                         bool(scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync),
-                                        __import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(clip_mood),
+                                        __import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(_vocal_scene_mood(clip_mood, scene_plan, idx)),
                                         story_singing=bool(
                                             scene_plan is not None and scene_plan.scenes[idx - 1].has_lip_sync
                                             and not _shot_mod.is_performance(scene_plan.scenes[idx - 1])
@@ -24025,6 +24224,8 @@ async def on_media_workflow_text(update: Update, context: ContextTypes.DEFAULT_T
 # ───────── Приоритетный роутер AI-видеоклипа ─────────
 def _music_video_text_state(context: ContextTypes.DEFAULT_TYPE, user_id: int | None = None) -> str:
     """Активный этап PHOTO -> SONG -> VIDEO. Он всегда выше generic media/capability intents."""
+    if context.user_data.get("awaiting_music_video_lyrics_fix"):
+        return "lyrics_fix"
     if context.user_data.get("music_video_auto_prompt_active"):
         return "video_auto"
     if context.user_data.get("awaiting_music_video_segment_start"):
@@ -24061,6 +24262,10 @@ async def on_music_video_text_priority(update: Update, context: ContextTypes.DEF
     stage = _music_video_text_state(context, uid)
     if not stage:
         return
+
+    if stage == "lyrics_fix":
+        await _on_music_video_lyrics_fix(update, context, (update.effective_message.text or "").strip())
+        raise ApplicationHandlerStop
 
     if uid and stage not in {"segment_start", "audio_job"} and not _get_cached_photo(uid):
         await update.effective_message.reply_text(
@@ -24810,6 +25015,7 @@ def build_application() -> "Application":
     # Music-video draft approval: consumed once before the generic callback router.
     app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel|retry):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel|redo):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_semantic_callback, pattern=r"^mvsem:(?:ok|alt|text):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)

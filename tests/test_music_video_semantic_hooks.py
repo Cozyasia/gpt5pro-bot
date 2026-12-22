@@ -1,0 +1,52 @@
+"""main.py hooks of the semantic directing stage, taken from the source without importing main."""
+import ast
+import pathlib
+import re
+import unittest
+from types import SimpleNamespace
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+SOURCE = (pathlib.Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+TREE = ast.parse(SOURCE)
+
+
+def _function(name, namespace):
+    node = next(n for n in TREE.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name)
+    exec(compile(ast.Module([node], []), "main.py", "exec"), namespace)
+    return namespace[name]
+
+
+class SemanticHooksTest(unittest.TestCase):
+    def test_lyrics_fix_owns_text_first(self):
+        state = _function("_music_video_text_state", {"ContextTypes": SimpleNamespace(DEFAULT_TYPE=object)})
+        ctx = SimpleNamespace(user_data={"awaiting_music_video_lyrics_fix": True, "music_video_draft_edit": "x"})
+        self.assertEqual(state(ctx), "lyrics_fix")
+        self.assertEqual(state(SimpleNamespace(user_data={})), "")
+
+    def test_buttons_match_registered_pattern(self):
+        kb = _function("_music_video_semantic_kb", {"InlineKeyboardButton": InlineKeyboardButton,
+                                                    "InlineKeyboardMarkup": InlineKeyboardMarkup})
+        pattern = re.search(r'_on_music_video_semantic_callback, pattern=r"([^"]+)"', SOURCE).group(1)
+        first = [b.callback_data for row in kb("0123456789ab", 1).inline_keyboard for b in row]
+        self.assertEqual(len(first), 3)
+        self.assertTrue(all(re.match(pattern, data) for data in first))
+        last = [b.callback_data for row in kb("0123456789ab", 3).inline_keyboard for b in row]
+        self.assertNotIn("mvsem:alt:0123456789ab", last)  # at most three ideas
+
+    def test_segment_confirm_goes_through_semantic_stage(self):
+        callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
+                        and n.name == "_on_music_video_segment_callback")
+        calls = {c.func.id for c in ast.walk(callback) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        self.assertIn("_music_video_semantic_stage", calls)
+        self.assertNotIn("_prepare_music_video_reference_review", calls)
+
+    def test_semantic_stage_always_ends_in_reference_review(self):
+        for name in ("_music_video_semantic_stage", "_music_video_semantic_build"):
+            fn = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
+            calls = [c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)]
+            self.assertIn("_prepare_music_video_reference_review", calls, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
