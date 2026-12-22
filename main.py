@@ -12804,7 +12804,8 @@ async def _resolve_vocal_driver_audio(update, safe_audio: bytes, duration_s: flo
     from neyrobot_prod import vocal_separation_local as vsl
     cached = _load_vocal_job_file_path(user_id, token, "driver_vocals", "mp3")
     if cached:
-        return Path(cached).read_bytes()
+        with open(cached, "rb") as fh:
+            return fh.read()
     if not vsl.available():
         log.warning("local vocal separation unavailable (model or onnxruntime missing)")
         return safe_audio
@@ -12831,7 +12832,8 @@ async def _resolve_vocal_driver_audio(update, safe_audio: bytes, duration_s: flo
                     tail = (err or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
                     raise RuntimeError(f"separation exited {proc.returncode}: {tail[0][:200]}")
                 log.info("local vocal separation took=%.1fs", time.monotonic() - started)
-            stem = Path(dst).read_bytes()
+            with open(dst, "rb") as fh:
+                stem = fh.read()
         probe = globals().get("_vocal_audio_duration_seconds_sync")
         stem_s = await asyncio.to_thread(probe, stem) if callable(probe) else 0.0
         if not vs.duration_matches(float(duration_s), float(stem_s or 0.0)):
