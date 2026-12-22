@@ -88,11 +88,13 @@ def retime_bounds(bounds, cuts, duration_s: float) -> list[float]:
 
 
 def cutaway_window(start_s: float, end_s: float, cuts, min_head: float = 2.5, min_tail: float = 2.0,
-                   min_len: float = 1.8, max_len: float = STORY_TAKE_S):
+                   min_len: float = 1.8, max_len: float = STORY_TAKE_S, prefer_s=None):
     """(insert_start, insert_end) in clip time over a phrase, or None.
 
     The insert either sits between two phrases inside the scene (the performance resumes
     after it) or runs to the scene's end (the scene closes on the story beat).
+    prefer_s: the start of the line the insert illustrates (semantic plan); the insert
+    starts as close to it as the constraints allow.
     """
     starts = [c for c in cuts if start_s + min_head <= c <= end_s - min_len]
     best = None
@@ -103,7 +105,10 @@ def cutaway_window(start_s: float, end_s: float, cuts, min_head: float = 2.5, mi
             if not (min_len <= length <= max_len):
                 continue
             to_end = abs(e - end_s) < 1e-6
-            score = abs((s + e) / 2 - (start_s + end_s) / 2) + (0.5 if to_end else 0.0)
+            if prefer_s is not None:
+                score = abs(s - float(prefer_s)) + (0.2 if to_end else 0.0)
+            else:
+                score = abs((s + e) / 2 - (start_s + end_s) / 2) + (0.5 if to_end else 0.0)
             if best is None or score < best[0]:
                 best = (score, s, e)
     return (best[1], best[2]) if best else None

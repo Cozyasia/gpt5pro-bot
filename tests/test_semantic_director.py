@@ -1,0 +1,116 @@
+import asyncio
+import json
+import unittest
+
+from music_video_scene_plan import scene_plan_from_dict
+from neyrobot_prod import edit_plan as ep
+from neyrobot_prod import music_mood as mm
+from neyrobot_prod import music_video_shots as shots_mod
+from neyrobot_prod import semantic_director as sd
+from neyrobot_prod import shot_review as review
+from neyrobot_prod import song_map as sm
+from neyrobot_prod import treatment as tr
+from tests.test_song_map import PAYLOAD
+from tests.test_treatment import RAW as TREATMENT_RAW
+
+SONG = sm.build(PAYLOAD, 30)
+TREATMENT = tr.parse(TREATMENT_RAW, SONG)
+
+
+def _shot_list(n, copy_lyrics=False):
+    shots = []
+    for i in range(1, n + 1):
+        shots.append({
+            "shot": i, "type": "story", "face": "hidden" if i == 1 else "visible",
+            "location_name": "night street" if i % 2 else "rooftop",
+            "location": "", "wardrobe": "same as reference", "camera": "slow push-in",
+            "action": ("he whispers ты моя звезда над городом" if copy_lyrics and i == 2 else f"action {i}"),
+            "cutaway": f"detail {i}", "cutaway_line": "L1", "lyric_refs": ["L99"], "why": f"why {i}",
+            "emotion": "sad", "start_state": "s", "end_state": "e",
+        })
+    return json.dumps({"shots": shots}, ensure_ascii=False)
+
+
+class FakeAsk:
+    def __init__(self, critic="{}", copy_lyrics=False, fail_critic=False):
+        self.calls, self.critic, self.copy, self.fail = [], critic, copy_lyrics, fail_critic
+
+    async def __call__(self, prompt, system):
+        self.calls.append(system)
+        if "editor" in system:
+            if self.fail:
+                raise TimeoutError
+            return self.critic
+        count = prompt.count("\n  shot ")
+        return _shot_list(count, self.copy)
+
+
+def _plan(ask):
+    return asyncio.run(sd.plan(song=SONG, treatment=TREATMENT, music_brief="поп", video_brief="ночь",
+                               aspect="9:16", require_lip_sync=True, ask=ask, max_blocks=9))
+
+
+class SemanticDirectorTest(unittest.TestCase):
+    def test_plan_is_valid_and_follows_lines(self):
+        ask = FakeAsk()
+        payload, report = _plan(ask)
+        plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=30,
+                                    expected_aspect="9:16", require_lip_sync=True)
+        self.assertEqual(len(ask.calls), 2)  # shot list + exactly one critic pass
+        self.assertEqual([s.start_s for s in plan.scenes], report["bounds"][:-1])
+        # the chorus (L3..L5, 8-14.5 s) is one performance scene on the chorus location
+        chorus = [s for s in report["shots"] if s["section"] == "chorus"]
+        self.assertTrue(chorus and all(s["type"] == "performance" and s["location"] == "rooftop" for s in chorus))
+        self.assertTrue(any(s.has_lip_sync for s in plan.scenes))
+        for shot in report["shots"]:
+            self.assertNotIn("L99", shot["lines"] or [])
+        # shot 1 shows the face even though the model hid it
+        self.assertIn("FACE: visible", plan.scenes[0].action)
+        # the insert sits on a line after the first one of its scene
+        for scene in plan.scenes:
+            at = shots_mod.cutaway_at(scene)
+            if at is not None:
+                self.assertTrue(scene.start_s < at < scene.end_s)
+        self.assertEqual(shots_mod.mood_of(plan.scenes[0]), "sad")
+        self.assertNotIn("CUTAWAY_AT", shots_mod.shot_render_prompt(plan.scenes[0], 1, len(plan.scenes), "singer"))
+
+    def test_lyrics_never_reach_prompts(self):
+        payload, report = _plan(FakeAsk(copy_lyrics=True))
+        text = json.dumps(payload, ensure_ascii=False)
+        self.assertNotIn("звезда над городом", text)
+        self.assertTrue(any("lyrics removed" in p for p in report["problems"]))
+
+    def test_critic_rewrites_weak_shot_and_failure_is_skipped(self):
+        critic = json.dumps({"shots": [{"shot": 2, "score": 2, "issue": "literal",
+                                        "rewrite": {"action": "she lets a paper star fly off the roof"}},
+                                       {"shot": 1, "score": 5, "rewrite": {"action": "ignored"}}]})
+        payload, report = _plan(FakeAsk(critic=critic))
+        self.assertIn("paper star", payload["scenes"][1]["action"])
+        self.assertNotIn("ignored", payload["scenes"][0]["action"])
+        self.assertEqual({r["shot"]: r["rewritten"] for r in report["scores"]}, {2: True, 1: False})
+        payload, report = _plan(FakeAsk(fail_critic=True))
+        self.assertTrue(any("critic skipped" in p for p in report["problems"]))
+
+    def test_report_has_no_lyrics(self):
+        _, report = _plan(FakeAsk())
+        self.assertNotIn("звезда", json.dumps(report, ensure_ascii=False))
+
+    def test_unusable_song(self):
+        self.assertFalse(sd.usable(sm.build({"segments": [{"start": 1, "end": 3, "text": "о"}]}, 30)))
+        self.assertTrue(sd.usable(SONG))
+
+    def test_cutaway_window_prefers_its_line(self):
+        cuts = [2.0, 5.0, 8.0, 11.0, 14.0]
+        self.assertEqual(ep.cutaway_window(0, 16, cuts, prefer_s=11.0)[0], 11.0)
+        self.assertEqual(ep.cutaway_window(0, 16, cuts)[0], ep.cutaway_window(0, 16, cuts, prefer_s=None)[0])
+
+    def test_copied_lyrics_detects_four_words(self):
+        self.assertTrue(review.copied_lyrics("Ты, моя звезда над морем", SONG))
+        self.assertFalse(review.copied_lyrics("моя звезда", SONG))
+
+    def test_mood_emotions_are_known(self):
+        self.assertIn("sad", mm.EMOTIONS)
+
+
+if __name__ == "__main__":
+    unittest.main()

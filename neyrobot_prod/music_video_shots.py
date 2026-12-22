@@ -159,9 +159,36 @@ def assign_performance(shots: list[dict], spans: list[tuple[float, float]], voca
 
 
 def action_line(index: int, shot: dict) -> str:
+    # CUTAWAY stays last: cutaway_of reads everything after it.
     return (f"{SHOT_PREFIX}{index} | TYPE: {shot['type']} | FACE: {shot.get('face', 'visible')} | LOCATION: {shot['location']} | "
             f"CAMERA: {shot['camera'] or 'steady'} | ACTION: {shot['action']}"
+            + (f" | MOOD: {shot['mood']}" if shot.get("mood") else "")
             + (f" | CUTAWAY: {shot['cutaway']}" if shot.get("cutaway") else ""))
+
+
+CUTAWAY_AT = "CUTAWAY_AT: "  # world_state marker: clip time of the line the insert illustrates
+
+
+def cutaway_at(contract) -> Optional[float]:
+    for item in getattr(contract, "world_state", ()) or ():
+        if str(item).startswith(CUTAWAY_AT):
+            try:
+                return float(str(item)[len(CUTAWAY_AT):])
+            except ValueError:
+                return None
+    return None
+
+
+def mood_of(contract) -> str:
+    """The shot's own emotion word (semantic plan), or ''."""
+    action = str(getattr(contract, "action", "") or "")
+    if " | MOOD: " not in action:
+        return ""
+    return action.split(" | MOOD: ", 1)[1].split(" | ", 1)[0].split(",", 1)[0].strip().lower()
+
+
+def _world(contract) -> str:
+    return " | ".join(str(w) for w in (getattr(contract, "world_state", ()) or ()) if not str(w).startswith(CUTAWAY_AT))
 
 
 DEFAULT_CUTAWAY = ("a medium-wide view of the singer in the same place: a slow walk or a look into the distance, "
@@ -190,7 +217,7 @@ def cutaway_render_prompt(contract, index: int, role: str, second_angle: bool) -
         f"MUSIC VIDEO — SHOT {index} {beat}. Same location as the shot: {location_of(contract)}. "
         f"ACTION: {cutaway_of(contract)}. FRAMING: medium or wide, a different camera angle from the main shot; "
         "the singer is NOT singing: lips closed, no talking. "
-        f"WORLD: {' | '.join(getattr(contract, 'world_state', ()) or ())}. ROLE: {role}. "
+        f"WORLD: {_world(contract)}. ROLE: {role}. "
         "IDENTITY: keep the exact face, young age, face fullness, soft jawline, smooth skin, skin tone, hairline and "
         f"outfit of FACE_FRONT / BODY_FULL. {SINGLE_TAKE} "
         "Photorealistic, cinematic music-video look; no text, no subtitles, no captions, no logos, no watermark. "
@@ -214,6 +241,8 @@ def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duratio
         world = [f"LOCATION: {shot['location']}"]
         if shot["wardrobe"]:
             world.append(f"WARDROBE: {shot['wardrobe']}")
+        if shot.get("cutaway_at") is not None and a < float(shot["cutaway_at"]) < b:
+            world.append(f"{CUTAWAY_AT}{float(shot['cutaway_at']):.2f}")
         scenes.append({
             "index": i, "start_s": a, "end_s": b,
             "action": action_line(i, shot),
@@ -245,7 +274,7 @@ def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
         f"MUSIC VIDEO — SHOT {index}/{count}. A hard cut precedes this shot: it is a NEW composition, not a "
         "continuation of the previous frame. "
         f"{contract.action}. START: {contract.start_state}. END: {contract.end_state}. "
-        f"WORLD: {' | '.join(contract.world_state)}. {framing} "
+        f"WORLD: {_world(contract)}. {framing} "
         f"ROLE: {role}. IDENTITY: FACE_FRONT=frontal face, FACE_3Q=turned-face geometry, BODY_FULL=body; "
         "keep the exact face, young age, face fullness, soft jawline, smooth skin, skin tone and hairline of "
         "FACE_FRONT in every shot; relaxed face, lips closed in the still frame, bright soft light on the face. "
@@ -293,3 +322,139 @@ def is_performance(contract) -> bool:
     if action.startswith(SHOT_PREFIX):
         return "TYPE: performance" in action
     return bool(getattr(contract, "has_lip_sync", False))
+
+
+# ---------- semantic plan: shots on the song's lines (spec «смысловая режиссура», 22.12) ----------
+
+def _majority(values, default):
+    values = [v for v in values if v]
+    return max(set(values), key=values.count) if values else default
+
+
+def line_blocks(song, bounds, treatment: dict) -> list[dict]:
+    """One block per scene: its lines, section, loudness, the rule's shot type, location and light."""
+    from neyrobot_prod import song_map as sm
+    meta = treatment.get("lines") or {}
+    locations = treatment.get("locations") or []
+    blocks = []
+    for i, (a, b) in enumerate(zip(bounds, bounds[1:]), start=1):
+        lines = sm.lines_between(song, a, b)
+        section = _majority([ln.section for ln in lines], "instrumental")
+        energy = sm.energy_level(song, a, b)
+        # The rule, not chance: chorus and loud sung lines are sung to camera; verse tells the story;
+        # a block without words is atmosphere.
+        kind = "performance" if lines and (section == "chorus" or (energy == "high" and section != "verse")) else "story"
+        location = next((loc for loc in locations if section in loc.get("sections", ())), None)
+        blocks.append({
+            "shot": i, "start": float(a), "end": float(b), "section": section, "energy": energy, "type": kind,
+            "lines": [{"id": ln.id, "start": ln.start, "end": ln.end, "text": ln.text,
+                       "meaning": (meta.get(ln.id) or {}).get("meaning", ""),
+                       "emotion": (meta.get(ln.id) or {}).get("emotion", "")} for ln in lines],
+            "location": (location or {}).get("name", ""),
+            "light": (treatment.get("light") or {}).get(section, ""),
+            "camera": (treatment.get("camera") or {}).get(energy, ""),
+        })
+    return blocks
+
+
+def build_line_request(*, treatment: dict, blocks: list[dict], music_brief: str, video_brief: str,
+                       duration_s: float, vocal_start_s: Optional[float]) -> str:
+    locs = "\n".join(f"  - {loc['name']}: {loc['look']} (meaning: {loc.get('meaning', '')}; sections: "
+                     f"{', '.join(loc.get('sections', ())) or 'any'})" for loc in treatment["locations"])
+    rows = []
+    for blk in blocks:
+        lines = "; ".join(f"{ln['id']} \"{ln['text']}\" = {ln['meaning'] or '?'} ({ln['emotion'] or '?'})"
+                          for ln in blk["lines"]) or "no words (music only)"
+        rows.append(f"  shot {blk['shot']}: {blk['start']:.2f}-{blk['end']:.2f} s, {blk['section']}, loudness "
+                    f"{blk['energy']}, type {blk['type']}, suggested location {blk['location'] or 'free'}, "
+                    f"light {blk['light'] or 'free'}, camera {blk['camera'] or 'free'}; lines: {lines}")
+    return (
+        "You are the director of a music video. The idea is approved; now write the SHOT LIST. Each shot is one "
+        "scene in ONE location and covers the song lines listed for it: the shot must show what THOSE lines mean "
+        "and feel, as the treatment intends (meaning, not literal words). "
+        "The person from the reference photos is the singer and appears in every shot with the same face and age. "
+        "No other named people, brands or text on screen. Never write the lyrics into any field.\n"
+        "Shot type is fixed per shot: 'performance' = the singer sings to camera, medium close-up, face fully "
+        "visible; 'story' = cinematic action, the singer does NOT sing (lips closed).\n"
+        "Every shot has a 'cutaway': a short second beat in the SAME location (a gesture, a detail, a look, a "
+        "walk), lips closed, that illustrates ONE line of the shot named in cutaway_line (prefer a line after "
+        "the first). location_name is EXACTLY one of the treatment locations; a chorus always uses the chorus "
+        "location. One action and one simple camera move per shot, something an AI video model can film in one "
+        "take. start_state and end_state are in the same location. Shot 1 shows the singer's face (face "
+        "'visible'). Set wardrobe to exactly 'same as reference' unless the VIDEO BRIEF asks for other clothing. "
+        "'why' = one English sentence: why this image for these lines. emotion is one of: sad, nostalgic, "
+        "dramatic, neutral, joyful, playful, defiant.\n"
+        f"Treatment idea: {treatment.get('logline_ru', '')} Arc: {treatment.get('arc_ru', '')}\n"
+        f"Locations:\n{locs}\nMotifs: {', '.join(treatment.get('motifs') or ()) or 'none'}. "
+        f"Forbidden: {', '.join(treatment.get('forbidden') or ()) or 'nothing extra'}.\n"
+        f"Duration: {duration_s:g} s. Vocal start: {vocal_start_s if vocal_start_s is not None else 'unknown'} s.\n"
+        f"Shots (timeline fixed):\n" + "\n".join(rows) + "\n"
+        'Return ONE JSON object: {"shots": [{"shot": 1, "type": "performance|story", "face": "visible|hidden", '
+        '"location_name": "...", "location": "extra detail of the place, may be empty", "wardrobe": "...", '
+        '"camera": "...", "action": "...", "cutaway": "...", "cutaway_line": "L2", "lyric_refs": ["L1", "L2"], '
+        '"why": "...", "emotion": "...", "start_state": "...", "end_state": "..."}]} '
+        f"with exactly {len(blocks)} shots, all text in English.\n\n"
+        f"MUSIC BRIEF:\n{(music_brief or '').strip()[:1200]}\n\nVIDEO BRIEF:\n{(video_brief or '').strip()[:2500]}"
+    )
+
+
+def _location_look(name: str, treatment: dict, fallback: str) -> tuple[str, str]:
+    key = str(name or "").strip().lower()
+    for loc in treatment.get("locations") or []:
+        if loc["name"].lower() == key:
+            return loc["name"], loc["look"]
+    loc = (treatment.get("locations") or [{}])[0]
+    return loc.get("name", ""), loc.get("look", fallback)
+
+
+def refine_line_shot(shot: dict, raw: dict, blk: dict, treatment: dict) -> dict:
+    """Semantic fields of one shot, validated against its block; the rule's type wins."""
+    from neyrobot_prod import music_mood as mm
+    ids = [ln["id"] for ln in blk["lines"]]
+    name = raw.get("location_name") or blk["location"]
+    name, look = _location_look(name, treatment, shot["location"])
+    detail = _text(raw.get("location"), 120)
+    if blk["section"] == "chorus" and blk["location"]:  # every chorus in the same place
+        name, look = _location_look(blk["location"], treatment, shot["location"])
+        detail = ""
+    refs = [r for r in (raw.get("lyric_refs") or []) if r in ids] or ids
+    line = raw.get("cutaway_line") if raw.get("cutaway_line") in ids else (ids[len(ids) // 2] if ids else None)
+    if line == (ids[0] if ids else None) and len(ids) > 1:
+        line = ids[1]  # the insert cannot open the scene
+    cut_line = next((ln for ln in blk["lines"] if ln["id"] == line), None)
+    emotion = _text(raw.get("emotion"), 20).lower()
+    if emotion not in mm.EMOTIONS:
+        emotion = _majority([ln["emotion"] for ln in blk["lines"]], "")
+    shot.update({
+        "type": blk["type"],
+        "location_name": name,
+        "location": _text(f"{look}; {detail}" if detail else look, 300),
+        "lyric_refs": refs,
+        "cutaway_line": line,
+        "cutaway_at": (cut_line["start"] - 0.12) if cut_line else None,
+        "why": _text(raw.get("why"), 240) or _text("; ".join(ln["meaning"] for ln in blk["lines"] if ln["meaning"]), 240),
+        "mood": ", ".join(x for x in (emotion, blk.get("light")) if x),
+        "section": blk["section"],
+    })
+    if not shot["camera"] and blk.get("camera"):
+        shot["camera"] = blk["camera"]
+    return shot
+
+
+def parse_line_shots(raw: str, blocks: list[dict], treatment: dict) -> list[dict]:
+    shots = parse_shots(_with_location_names(raw, treatment), len(blocks))
+    raw_shots = json.loads(re.search(r"\{.*\}", str(raw), re.S).group(0))["shots"]
+    return [refine_line_shot(shot, r if isinstance(r, dict) else {}, blk, treatment)
+            for shot, r, blk in zip(shots, raw_shots, blocks)]
+
+
+def _with_location_names(raw: str, treatment: dict) -> str:
+    """parse_shots needs a location; a shot that only names its treatment location gets its look."""
+    match = re.search(r"\{.*\}", str(raw or ""), re.S)
+    if not match:
+        raise ValueError("no JSON object in shot list")
+    data = json.loads(match.group(0))
+    for shot in data.get("shots") or []:
+        if isinstance(shot, dict) and not _text(shot.get("location")):
+            shot["location"] = _location_look(shot.get("location_name"), treatment, "the treatment location")[1]
+    return json.dumps(data, ensure_ascii=False)
