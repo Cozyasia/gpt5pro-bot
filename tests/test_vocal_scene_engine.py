@@ -70,10 +70,16 @@ class AvatarTest(unittest.TestCase):
         self.assertIn("EMOTION: sad", text)
         self.assertNotIn("joyful", text)
 
-    def test_story_singing_framing_replaces_close_up_framing(self):
+    def test_story_framing_keeps_lips_closed(self):
         text = engine.kling_scene_prompt("base", True, "", story_singing=True)
-        self.assertIn("STORY SHOT WITH SINGING", text)
+        self.assertIn("not singing, lips closed", text)
         self.assertNotIn("LIP-SYNC FRAMING", text)
+
+    def test_no_text_in_kling_and_avatar_requests(self):
+        payload = engine.kling_v3_payload(image_url="https://x/i.png", prompt="p", scene_seconds=5, aspect="9:16", mode="pro")
+        self.assertIn("subtitles", payload["negative_prompt"])
+        self.assertIn("morphing", payload["negative_prompt"])
+        self.assertIn("no subtitles", engine.avatar_prompt("", "SHOT 1 | ACTION: sings", ""))
 
     def test_kling_prompt_carries_mood_first(self):
         text = engine.kling_scene_prompt("base", False, "MOOD: dramatic, energy high.")

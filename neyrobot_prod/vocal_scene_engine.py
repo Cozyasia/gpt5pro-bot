@@ -47,6 +47,12 @@ def kling_billed_seconds(scene_seconds: float) -> int:
     raise ValueError(f"Kling scene longer than {ALLOWED_SECONDS[-1]} s is not supported: {seconds}")
 
 
+# Staging 22.12: an avatar shot carried burned-in pseudo-subtitles, a Kling shot morphed one room into another.
+NEGATIVE_PROMPT = ("text, subtitles, captions, letters, words, watermark, logo, signage text, scene transition, "
+                   "morphing, dissolve, location change, split screen, extra people")
+NO_TEXT = "No text of any kind in the frame: no subtitles, captions, lyrics, letters, logos or watermarks."
+
+
 def kling_v3_payload(*, image_url: str, prompt: str, scene_seconds: float, aspect: str, mode: str) -> dict:
     if not str(image_url or "").startswith("https://"):
         raise ValueError("Kling needs an HTTPS image URL")
@@ -63,6 +69,7 @@ def kling_v3_payload(*, image_url: str, prompt: str, scene_seconds: float, aspec
         "duration": str(kling_billed_seconds(scene_seconds)),
         "aspect_ratio": aspect or "9:16",
         "sound": "off",  # the song is muxed later; lip-sync runs on mute footage
+        "negative_prompt": NEGATIVE_PROMPT,
     }
 
 
@@ -122,9 +129,9 @@ PERFORMANCE_FRAMING = (
 )
 
 
-STORY_SINGING_FRAMING = (
-    "STORY SHOT WITH SINGING: the singer keeps singing while moving; face visible frontally, three-quarter or in "
-    "profile; mouth never covered; keep the exact face and age of FACE_FRONT."
+STORY_FRAMING = (
+    "STORY SHOT: the singer is not singing, lips closed; one continuous take in one location, no transition "
+    "to another place; keep the exact face and age of FACE_FRONT."
 )
 
 
@@ -134,8 +141,8 @@ def kling_scene_prompt(base_prompt: str, has_lip_sync: bool, mood_text: str = ""
     The song's mood (music_mood.scene_lines) goes first too, so it survives the trim."""
     text = str(base_prompt or "").strip()
     head = []
-    if story_singing:
-        head.append(STORY_SINGING_FRAMING)
+    if story_singing:  # legacy name: a story shot (never sings since 22.12)
+        head.append(STORY_FRAMING)
     elif has_lip_sync:
         head.append(PERFORMANCE_FRAMING.strip())
     if mood_text:
@@ -146,7 +153,7 @@ def kling_scene_prompt(base_prompt: str, has_lip_sync: bool, mood_text: str = ""
 AVATAR_PROMPT = (
     "The singer performs the song to camera: accurate lip sync to the vocal, natural breathing, "
     "mouth closed during instrumental pauses. Keep the exact face, age, skin tone, hairline, wardrobe "
-    "and background of the reference image. Steady camera."
+    "and background of the reference image. Steady camera. " + NO_TEXT
 )
 
 # Avatar models smile by default; a serious ballad then looks absurd. Restrained is the safe default.

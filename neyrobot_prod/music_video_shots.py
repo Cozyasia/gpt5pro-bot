@@ -63,6 +63,8 @@ def timeline(duration_s: int, max_shots: int) -> list[tuple[float, float]]:
 
 
 SAME_WARDROBE = "same as reference"
+SINGLE_TAKE = ("ONE continuous take in this ONE location from the first to the last frame: no cut, no transition, "
+               "no morphing or dissolving into another place; the background stays the same place.")
 FIRST_SHOT_FACE = "The singer faces the camera, face fully visible and lit (never from behind)."
 
 
@@ -83,6 +85,8 @@ def build_request(*, music_brief: str, video_brief: str, duration_s: int,
         "never a back view or silhouette. "
         "Alternate types; use performance where vocals are strong; open with a story shot when vocals start later. "
         "Write location, wardrobe, camera, action, start_state and end_state in English, short and concrete. "
+        "start_state and end_state of a shot are in the SAME location (a hard cut, not the shot, changes the place); "
+        "one action and one simple camera move per shot. "
         "You cannot see the reference photos, so never describe the outfit yourself: set wardrobe to exactly "
         "'same as reference' in every shot. Only if the VIDEO BRIEF explicitly asks for other clothing, write that "
         "clothing in the shots it applies to.\n"
@@ -166,8 +170,9 @@ def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duratio
     scenes, done = [], []
     for i, (shot, (a, b)) in enumerate(zip(shots, spans), start=1):
         lip_start = lip_end = None
-        # Performance shots sing via the avatar; story shots with a visible face sing via lip-sync.
-        if shot["type"] == "performance" or shot.get("face") == "visible":
+        # Only performance close-ups sing (avatar). Story shots keep the mouth closed: lip-sync on a
+        # small, moving face gave a frozen open mouth on staging (22.12, shot 4).
+        if shot["type"] == "performance":
             lip_start, lip_end = max(a, start), b
             if lip_end - lip_start < 2.0:
                 lip_start = lip_end = None
@@ -198,11 +203,9 @@ def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
     performance = "TYPE: performance" in contract.action
     if performance:
         framing = "FRAMING: medium close-up, chest up, the singer faces the camera, face and mouth clearly visible and lit."
-    elif getattr(contract, "has_lip_sync", False):
-        framing = ("FRAMING: cinematic story shot with real body and camera movement; the singer sings while moving; "
-                   "face visible frontally, three-quarter or in profile, mouth never covered.")
     else:
-        framing = "FRAMING: cinematic story shot; real body and camera movement; mouth not singing."
+        framing = ("FRAMING: cinematic story shot (medium or wide); real body and camera movement; "
+                   "the singer is NOT singing: lips closed, no talking.")
     return (
         f"MUSIC VIDEO — SHOT {index}/{count}. A hard cut precedes this shot: it is a NEW composition, not a "
         "continuation of the previous frame. "
@@ -211,7 +214,9 @@ def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
         f"ROLE: {role}. IDENTITY: FACE_FRONT=frontal face, FACE_3Q=turned-face geometry, BODY_FULL=body; "
         "keep the exact face, young age, face fullness, soft jawline, smooth skin, skin tone and hairline of "
         "FACE_FRONT in every shot; relaxed face, lips closed in the still frame, bright soft light on the face. "
-        "Photorealistic, cinematic music-video look; no text, no logos, no extra limbs, no duplicates. "
+        f"{SINGLE_TAKE} "
+        "Photorealistic, cinematic music-video look; no text, no subtitles, no captions, no logos, no watermark, "
+        "no extra limbs, no duplicates. "
         "ONE single full-frame VERTICAL 9:16 image (portrait orientation); never a collage, split screen, "
         "triptych, panels, borders or letterbox."
     )
