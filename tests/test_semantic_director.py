@@ -131,6 +131,13 @@ class SemanticDirectorTest(unittest.TestCase):
         self.assertFalse(sd.usable(sm.build({"segments": [{"start": 1, "end": 3, "text": "о"}]}, 30)))
         self.assertTrue(sd.usable(SONG))
 
+    def test_director_prompts_hand_out_no_song_specific_answer(self):
+        blocks = shots_mod.line_blocks(SONG, sm.block_bounds(SONG), TREATMENT)
+        req = shots_mod.build_line_request(treatment={**TREATMENT, "world": {}}, blocks=blocks, music_brief="",
+                                           video_brief="", duration_s=30, vocal_start_s=0.5).lower()
+        for word in ("officer", "flag", "memorial", "oath", "salut"):
+            self.assertNotIn(word, req)
+
     def test_cutaway_window_prefers_its_line(self):
         cuts = [2.0, 5.0, 8.0, 11.0, 14.0]
         self.assertEqual(ep.cutaway_window(0, 16, cuts, prefer_s=11.0)[0], 11.0)

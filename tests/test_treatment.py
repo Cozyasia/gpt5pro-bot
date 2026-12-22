@@ -67,6 +67,8 @@ class TreatmentTest(unittest.TestCase):
         self.assertIn("CONCRETE, not abstract", req)
         self.assertIn("horizon", req)  # named as a forbidden abstract place
         self.assertIn("could fit almost any song", req)
+        # the example must not hand the director one song's answer (it echoed a user's own idea on 23.12)
+        self.assertNotIn("officer", req.lower())
         self.assertIn("USER'S OWN IDEA", req)
         self.assertIn("аллея памяти", req)
         self.assertNotIn("USER'S OWN IDEA", tr.build_request(SONG, music_brief="", video_brief=""))

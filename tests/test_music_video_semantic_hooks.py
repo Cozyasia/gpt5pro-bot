@@ -70,6 +70,19 @@ class SemanticHooksTest(unittest.TestCase):
         wishes = _function("_music_video_user_wishes", {"re": re})
         self.assertEqual(wishes("Формат кадра: 9:16.\nДлительность клипа: 30 секунд.\nкабинет с флагом"), "кабинет с флагом")
 
+    def test_director_calls_carry_no_chat_memory(self):
+        for name in ("_music_video_semantic_idea", "_music_video_semantic_build"):
+            fn = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
+            for call in ast.walk(fn):
+                if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "ask_openai_text":
+                    self.assertFalse({k.arg for k in call.keywords} & {"user_id", "chat_id"}, name)
+
+    def test_photo_description_uses_the_working_endpoint(self):
+        fn = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == "_music_video_hero_profile_sync")
+        names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+        self.assertIn("OPENAI_API_KEY", names)
+        self.assertNotIn("_oai_text_client", names)
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")

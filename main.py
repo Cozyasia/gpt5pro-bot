@@ -12711,18 +12711,26 @@ def _music_video_song_map_sync(excerpt: bytes, duration_s: float):
 
 
 def _music_video_hero_profile_sync(image: bytes) -> dict:
-    """What the photo says about the hero (clothing, role); one vision request, never logged."""
+    """What the photo says about the hero (clothing, role); one vision request, never logged.
+
+    Same endpoint and key as ask_openai_text: the SDK client answered 401 on staging (23.12)."""
     from neyrobot_prod import hero_profile as hp
     mime = "image/png" if image[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
-    resp = _oai_text_client().chat.completions.create(
-        model=_pick_vision_model(),
-        messages=[{"role": "user", "content": [
+    if OPENAI_API_KEY.startswith("sk-or-") or (TEXT_PROVIDER or "").strip().lower() == "openrouter":
+        base_url = "https://openrouter.ai/api/v1"
+    else:
+        base_url = (OPENAI_BASE_URL or "").strip() or "https://api.openai.com/v1"
+    resp = httpx.post(
+        base_url.rstrip("/") + "/chat/completions",
+        headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"},
+        json={"model": _pick_vision_model(), "temperature": 0.2, "messages": [{"role": "user", "content": [
             {"type": "text", "text": hp.PROMPT},
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
-        ]}],
-        temperature=0.2,
+        ]}]},
+        timeout=60.0,
     )
-    return hp.parse(resp.choices[0].message.content or "")
+    resp.raise_for_status()
+    return hp.parse(resp.json()["choices"][0]["message"]["content"] or "")
 
 
 async def _music_video_hero_profile(context, user_id: int) -> dict:
@@ -12782,9 +12790,8 @@ async def _music_video_semantic_idea(message, context, state: dict, user_id: int
             tr.build_request(song, music_brief=music_brief, video_brief=state.get("wishes", ""),
                              previous=state["ideas"], user_idea=state.get("user_idea", ""),
                              full_lyrics=state.get("full_lyrics", ""), hero=state.get("hero") or {}),
-            user_id=user_id, chat_id=message.chat_id,
             extra_system="You are a music-video director. Return one JSON object and no prose.",
-        )
+        )  # no user_id/chat_id: the bot's chat memory must not leak into the idea
         treatment = tr.parse(raw, song)
     except Exception as exc:
         log.warning("music video treatment failed: %s", exc)
@@ -12850,14 +12857,13 @@ async def _music_video_semantic_build(update, context, state: dict) -> None:
     pending, start_s = state["pending"], float(state["start_s"])
     old_plan = pending["scene_plan"]
     message = update.effective_message
-    user_id, chat_id = update.effective_user.id, message.chat_id
     music_brief, _video_brief = _music_video_split_briefs(str(pending["prompt"]))
     video_brief = state.get("wishes", "")
     if state.get("user_idea"):
         video_brief = f"{video_brief}\nUSER'S OWN IDEA (binding): {state['user_idea']}".strip()
 
-    async def ask(prompt, system):
-        return await ask_openai_text(prompt, user_id=user_id, chat_id=chat_id, extra_system=system)
+    async def ask(prompt, system):  # no chat memory in the director's calls
+        return await ask_openai_text(prompt, extra_system=system)
 
     await message.reply_text("📝 Раскладываю идею по строкам песни и проверяю смысл каждого кадра…")
     try:
