@@ -29,23 +29,27 @@ class DriverAudioTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.update = MagicMock()
         self.update.effective_message.reply_text = AsyncMock()
-        self.saved = {}
+        self.store = tempfile.mkdtemp()
 
     async def _run(self, code=0, stem_seconds=30.0):
         async def fake_exec(*args, **kwargs):
             return FakeProc(args[4], b"STEM", code)
 
+        # The real job-file store: it accepts only json/mp4/bin, which an "mp3" stem broke on staging.
         with patch.object(vsl, "available", return_value=True), \
-             patch.object(main, "_load_vocal_job_file_path", return_value=None), \
-             patch.object(main, "_save_vocal_job_file", side_effect=lambda *a: self.saved.setdefault("stem", a[4])), \
+             patch.object(main, "VOCAL_CLIP_ARTIFACT_DIR", self.store), \
              patch.object(main, "_vocal_audio_duration_seconds_sync", return_value=stem_seconds, create=True), \
              patch.object(asyncio, "create_subprocess_exec", side_effect=fake_exec):
             return await main._resolve_vocal_driver_audio(
-                self.update, b"MIX", 30.0, user_id=1, token="t", manifest={}, provider_state=lambda *a: None)
+                self.update, b"MIX", 30.0, user_id=1, token="0123456789ab", manifest={}, provider_state=lambda *a: None)
 
-    async def test_uses_stem_from_child_process(self):
+    async def test_uses_stem_from_child_process_and_caches_it(self):
         self.assertEqual(await self._run(), b"STEM")
-        self.assertEqual(self.saved["stem"], b"STEM")
+        with patch.object(main, "VOCAL_CLIP_ARTIFACT_DIR", self.store):
+            cached = main._load_vocal_job_file_path(1, "0123456789ab", "driver_vocals", "bin")
+        self.assertIsNotNone(cached)
+        with open(cached, "rb") as fh:
+            self.assertEqual(fh.read(), b"STEM")
 
     async def test_child_failure_falls_back_to_mix(self):
         self.assertEqual(await self._run(code=1), b"MIX")
@@ -60,7 +64,7 @@ class DriverAudioTest(unittest.IsolatedAsyncioTestCase):
             with patch.object(main, "_load_vocal_job_file_path", return_value=fh.name), \
                  patch.object(asyncio, "create_subprocess_exec") as spawn:
                 out = await main._resolve_vocal_driver_audio(
-                    self.update, b"MIX", 30.0, user_id=1, token="t", manifest={}, provider_state=lambda *a: None)
+                    self.update, b"MIX", 30.0, user_id=1, token="0123456789ab", manifest={}, provider_state=lambda *a: None)
             self.assertEqual(out, b"CACHED")
             spawn.assert_not_called()
         finally:

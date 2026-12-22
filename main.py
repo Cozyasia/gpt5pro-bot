@@ -12802,7 +12802,7 @@ async def _resolve_vocal_driver_audio(update, safe_audio: bytes, duration_s: flo
     keeps memory within the 2 GB instance. Any failure falls back to the mixed audio."""
     from neyrobot_prod import vocal_separation as vs
     from neyrobot_prod import vocal_separation_local as vsl
-    cached = _load_vocal_job_file_path(user_id, token, "driver_vocals", "mp3")
+    cached = _load_vocal_job_file_path(user_id, token, "driver_vocals", "bin")
     if cached:
         with open(cached, "rb") as fh:
             return fh.read()
@@ -12838,7 +12838,7 @@ async def _resolve_vocal_driver_audio(update, safe_audio: bytes, duration_s: flo
         stem_s = await asyncio.to_thread(probe, stem) if callable(probe) else 0.0
         if not vs.duration_matches(float(duration_s), float(stem_s or 0.0)):
             raise RuntimeError(f"stem duration {float(stem_s or 0.0):.2f}s does not match clip {float(duration_s):.2f}s")
-        _save_vocal_job_file(user_id, token, "driver_vocals", "mp3", stem)
+        _save_vocal_job_file(user_id, token, "driver_vocals", "bin", stem)
         await update.effective_message.reply_text("🎙 Голос отделён — губы будут следовать только за вокалом.")
         return stem
     except Exception as exc:
@@ -24336,8 +24336,31 @@ async def _marketplace_voice_priority(update, context):
     raise ApplicationHandlerStop()
 
 
+async def _recover_undelivered_vocal_clips(app) -> None:
+    """After a restart, send the retry-delivery button for clips whose upload was cut off."""
+    from neyrobot_prod import vocal_delivery_recovery as vdr
+    try:
+        pending = await asyncio.to_thread(vdr.find_undelivered, VOCAL_CLIP_ARTIFACT_DIR)
+    except Exception as exc:
+        log.warning("vocal delivery recovery scan failed: %s", exc)
+        return
+    for user_id, token in pending:
+        try:
+            await app.bot.send_message(
+                chat_id=user_id, text=vdr.MESSAGE,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton(
+                    "📥 Получить готовый клип", callback_data=f"mvfile:video:{token}")]]),
+            )
+            vdr.mark_notified(VOCAL_CLIP_ARTIFACT_DIR, user_id, token)
+            log.info("vocal delivery recovery offered clip user=%s token=%s", user_id, token)
+        except Exception as exc:
+            log.warning("vocal delivery recovery could not notify user=%s: %s", user_id, exc)
+
+
 async def _post_init_bot_profile(app):
     """Обновляет профиль и системную кнопку меню Telegram после запуска."""
+    with contextlib.suppress(Exception):
+        await _recover_undelivered_vocal_clips(app)
     if AUTO_SET_BOT_PROFILE:
         try:
             if BOT_PUBLIC_NAME:
