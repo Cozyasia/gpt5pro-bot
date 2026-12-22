@@ -156,6 +156,17 @@ class SemanticDirectorTest(unittest.TestCase):
         self.assertNotIn("hand raised", prompt)
         self.assertIn("does not pull back", prompt)
 
+    def test_three_shots_in_one_place_get_moved(self):
+        payload, report = _plan(FakeAsk())
+        shots = [{"location_name": "night street", "location": "street", "face": "visible", "lyric_refs": ["L1"],
+                  "why": "w", "action": "a", "cutaway": "", "start_state": "", "end_state": "", "type": "story"}
+                 for _ in range(3)]
+        blocks = [{"section": "verse", "lines": [{"id": "L1"}], "start": i * 8.0, "end": i * 8.0 + 8, "shot": i + 1}
+                  for i in range(3)]
+        problems = review.apply_rules(shots, blocks, SONG, TREATMENT)
+        self.assertEqual(shots[1]["location_name"], "rooftop")
+        self.assertTrue(any("moved to rooftop" in p for p in problems))
+
     def test_cutaway_window_prefers_its_line(self):
         cuts = [2.0, 5.0, 8.0, 11.0, 14.0]
         self.assertEqual(ep.cutaway_window(0, 16, cuts, prefer_s=11.0)[0], 11.0)

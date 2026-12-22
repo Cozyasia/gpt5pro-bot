@@ -12720,17 +12720,26 @@ def _music_video_hero_profile_sync(image: bytes) -> dict:
         base_url = "https://openrouter.ai/api/v1"
     else:
         base_url = (OPENAI_BASE_URL or "").strip() or "https://api.openai.com/v1"
-    resp = httpx.post(
-        base_url.rstrip("/") + "/chat/completions",
-        headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"},
-        json={"model": _pick_vision_model(), "temperature": 0.2, "messages": [{"role": "user", "content": [
-            {"type": "text", "text": hp.PROMPT},
-            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
-        ]}]},
-        timeout=60.0,
-    )
-    resp.raise_for_status()
-    return hp.parse(resp.json()["choices"][0]["message"]["content"] or "")
+    content = [
+        {"type": "text", "text": hp.PROMPT},
+        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
+    ]
+    last_exc = None
+    # The vision model got 401 on staging (23.12, not allowed for this key); the text model is tried next.
+    for model in dict.fromkeys([_pick_vision_model(), OPENAI_MODEL]):
+        try:
+            resp = httpx.post(
+                base_url.rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"},
+                json={"model": model, "temperature": 0.2, "messages": [{"role": "user", "content": content}]},
+                timeout=60.0,
+            )
+            resp.raise_for_status()
+            return hp.parse(resp.json()["choices"][0]["message"]["content"] or "")
+        except Exception as exc:
+            last_exc = exc
+            log.info("music video hero profile model failed (%s): %s", type(exc).__name__, getattr(exc, "response", None) and exc.response.status_code)
+    raise last_exc or RuntimeError("no vision model")
 
 
 async def _music_video_hero_profile(context, user_id: int) -> dict:

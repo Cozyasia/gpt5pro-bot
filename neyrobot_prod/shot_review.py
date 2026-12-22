@@ -69,11 +69,21 @@ def apply_rules(shots: list[dict], blocks: list[dict], song: sm.SongMap, treatme
             if grams:
                 shot[field] = _scrub(shot[field], grams)
                 problems.append(f"shot {i}: lyrics removed from {field}")
+    locations = treatment.get("locations") or []
     for i in range(2, len(shots)):
         trio = shots[i - 2:i + 1]
         if (len({s.get("location_name") for s in trio}) == 1
                 and not all(b["section"] == "chorus" for b in blocks[i - 2:i + 1])):
-            problems.append(f"shots {i - 1}-{i + 1}: same location three times")
+            # Three shots in one room looked monotone (staging 23.12): the middle non-chorus shot moves to
+            # another treatment location, preferring one its neighbours do not use.
+            middle = i - 1 if blocks[i - 1]["section"] != "chorus" else (i if blocks[i]["section"] != "chorus" else i - 2)
+            used = {s.get("location_name") for s in shots[max(0, middle - 1):middle + 2]}
+            other = next((loc for loc in locations if loc["name"] not in used), None)
+            if other:
+                shots[middle]["location_name"], shots[middle]["location"] = other["name"], other["look"]
+                problems.append(f"shot {middle + 1}: moved to {other['name']} (same location three times)")
+            else:
+                problems.append(f"shots {i - 1}-{i + 1}: same location three times")
     if song.peak_s is not None:
         peak = next((k for k, b in enumerate(blocks) if b["start"] <= song.peak_s < b["end"]), None)
         if peak is not None and shots[peak]["type"] != "performance" and blocks[peak]["lines"]:

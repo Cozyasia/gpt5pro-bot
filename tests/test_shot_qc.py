@@ -53,5 +53,25 @@ class ShotQcTest(unittest.TestCase):
         self.assertIn("location_change", shot_qc.check(self.morph)["problems"])
 
 
+class SubtitleDetectionTest(unittest.TestCase):
+    @staticmethod
+    def _frame(with_text):
+        import numpy as np, cv2
+        rng = np.random.default_rng(1)
+        f = (rng.integers(40, 120, (640, 360, 3))).astype("uint8")
+        cv2.rectangle(f, (40, 60), (160, 200), (235, 235, 235), -1)  # a bright window is not text
+        if with_text:
+            for k in range(2):
+                y = 330 + k * 26
+                cv2.putText(f, "SING ALONG LYRICS", (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (0, 0, 0), 5, cv2.LINE_AA)
+                cv2.putText(f, "SING ALONG LYRICS", (20, y), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (245, 245, 245), 1, cv2.LINE_AA)
+        return f
+
+    def test_burned_in_captions_from_the_first_frame(self):
+        from neyrobot_prod import shot_qc as q
+        self.assertTrue(q.subtitles([self._frame(True) for _ in range(6)]))
+        self.assertFalse(q.subtitles([self._frame(False) for _ in range(6)]))
+
+
 if __name__ == "__main__":
     unittest.main()

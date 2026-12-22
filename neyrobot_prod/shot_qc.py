@@ -88,6 +88,37 @@ def text_line(frames: list[np.ndarray], min_share: float = 0.4) -> bool:
     return False
 
 
+def _subtitle_glyphs_in_row(frame: np.ndarray) -> int:
+    """Largest number of subtitle-like glyphs in one row band: white strokes with a dark outline,
+    spread over a third of the width. Kling Avatar drew pseudo-lyrics across the chest (staging 23.12)
+    from the very first frame, which text_line (new text vs the first frame) cannot see."""
+    width = frame.shape[1]
+    b, g, r = cv2.split(frame.astype(np.int16))
+    mn = np.minimum(np.minimum(b, g), r)
+    mx = np.maximum(np.maximum(b, g), r)
+    white = ((mn > 185) & (mx - mn < 45)).astype(np.uint8)
+    outlined = white & cv2.dilate((mx < 70).astype(np.uint8), np.ones((3, 3), np.uint8))
+    n, _lab, stats, _c = cv2.connectedComponentsWithStats(cv2.dilate(white, np.ones((2, 2), np.uint8)), connectivity=8)
+    glyphs = []
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if 4 <= h <= 22 and 2 <= w <= 30 and 10 <= area <= 260 and outlined[y:y + h, x:x + w].sum() >= 0.25 * area:
+            glyphs.append((x, y, w, h))
+    best = 0
+    for top in range(0, frame.shape[0], 4):
+        band = [gl for gl in glyphs if top <= gl[1] + gl[3] / 2 < top + 20]
+        if len(band) >= 7:
+            xs = sorted(gl[0] for gl in band)
+            if xs[-1] - xs[0] >= 0.35 * width:
+                best = max(best, len(band))
+    return best
+
+
+def subtitles(frames: list[np.ndarray], min_frames: int = 3) -> bool:
+    """Burned-in captions in at least min_frames sampled frames (2 fps, 360 px wide)."""
+    return sum(1 for f in frames if _subtitle_glyphs_in_row(f)) >= min_frames
+
+
 def _hist(frame: np.ndarray) -> np.ndarray:
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     hist = cv2.calcHist([hsv], [0, 1], None, [24, 16], [0, 180, 0, 256])
@@ -121,7 +152,7 @@ def check(path: str, *, need_face: bool = False, morph_threshold: float = MORPH_
     """{'ok': bool, 'problems': [...], 'drift': float} for one shot file."""
     frames = sample_frames(path)
     problems = []
-    if text_line(frames):
+    if text_line(frames) or subtitles(frames):
         problems.append("text")
     drift = location_change(frames)
     if drift > morph_threshold:
