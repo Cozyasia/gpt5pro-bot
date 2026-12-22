@@ -126,6 +126,11 @@ class SemanticHooksTest(unittest.TestCase):
         self.assertIn('remember_kind="vocal_clip_scene_redo"', SOURCE)
         self.assertIn("_cc.block_cost_usd(", SOURCE)
 
+    def test_tiny_face_shot_is_filmed_without_singing(self):
+        self.assertTrue('idx not in avatar_refused_indexes\n' in SOURCE)
+        self.assertTrue("on_share=lambda share, i=idx + 1: sing_floor(i, share)" in SOURCE)
+        self.assertTrue("sing_floor(1, await asyncio.to_thread(_qc_floor.face_share, scene_img_bytes))" in SOURCE)
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")

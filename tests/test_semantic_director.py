@@ -177,6 +177,10 @@ class SemanticDirectorTest(unittest.TestCase):
         self.assertTrue(shots_mod.needs_closer(0.19, "9:16"))
         self.assertFalse(shots_mod.needs_closer(0.26, "9:16"))
         self.assertTrue(shots_mod.needs_closer(0.26, "16:9"))
+        # hard floor: under it the shot is filmed without singing
+        self.assertFalse(shots_mod.can_sing(0.13, "9:16"))
+        self.assertTrue(shots_mod.can_sing(0.15, "9:16"))
+        self.assertFalse(shots_mod.can_sing(0.18, "16:9"))
         payload, _ = _plan(FakeAsk())
         plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=30,
                                     expected_aspect="9:16", require_lip_sync=True)

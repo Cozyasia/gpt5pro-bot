@@ -12485,10 +12485,14 @@ async def _prepare_music_video_reference_review(
             closer_hint = ""
             try:
                 from neyrobot_prod import music_video_shots as _ms_kf, shot_qc as _qc_kf
-                if (_ms_kf.is_shot_plan(plan) and _ms_kf.is_performance(plan.scenes[0])
-                        and _ms_kf.needs_closer(await asyncio.to_thread(_qc_kf.face_share, keyframe), plan.aspect)):
-                    closer_hint = ("\n\nВ этой сцене герой поёт, а лицо мелковато для пения. "
-                                   "Нажмите «Перерисовать», и я нарисую крупнее.")
+                if _ms_kf.is_shot_plan(plan) and _ms_kf.is_performance(plan.scenes[0]):
+                    _share = await asyncio.to_thread(_qc_kf.face_share, keyframe)
+                    if not _ms_kf.can_sing(_share, plan.aspect):
+                        closer_hint = ("\n\nЛицо слишком мелкое для пения: с этим кадром первая сцена будет без пения. "
+                                       "Нажмите «Перерисовать», и я нарисую крупнее.")
+                    elif _ms_kf.needs_closer(_share, plan.aspect):
+                        closer_hint = ("\n\nВ этой сцене герой поёт, а лицо мелковато для пения. "
+                                       "Нажмите «Перерисовать», и я нарисую крупнее.")
             except Exception:
                 log.info("opening frame face check skipped", exc_info=True)
             if (_music_video_identity_pack(user_id) != refs
@@ -13426,7 +13430,7 @@ def _retime_shot_plan_on_phrases(plan, audio_bytes: bytes, duration_s: float):
 
 
 async def _music_video_closer_for_singing(frame: bytes, contract, idx: int, aspect: str, refs: dict, synth_fn,
-                                         prompt: str) -> bytes:
+                                         prompt: str, on_share=None) -> bytes:
     """A sung shot is the closest of the clip: a keyframe with a small face is redrawn once, closer.
 
     Staging 23.12: the sung shot came out wider (guitar in frame) than the silent one. Only an image
@@ -13436,6 +13440,8 @@ async def _music_video_closer_for_singing(frame: bytes, contract, idx: int, aspe
         return frame
     share = await asyncio.to_thread(qc.face_share, frame)
     if not ms.needs_closer(share, aspect):
+        if on_share:
+            on_share(share)
         return frame
     try:
         closer = await synth_fn(refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"],
@@ -13445,9 +13451,11 @@ async def _music_video_closer_for_singing(frame: bytes, contract, idx: int, aspe
             new_share = await asyncio.to_thread(qc.face_share, closer)
             log.info("music video sung shot %s keyframe redrawn closer face=%.3f->%.3f", idx, share, new_share)
             if new_share > share:
-                return closer
+                share, frame = new_share, closer
     except Exception as exc:
         log.warning("music video closer keyframe for shot %s failed, keeping the first: %s", idx, exc)
+    if on_share:
+        on_share(share)
     return frame
 
 
@@ -13489,6 +13497,11 @@ async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, sec
     except Exception as exc:
         log.warning("music video block %s extra skipped, keeping the main take: %r", idx, exc)
         return None
+
+
+def _shot_mod_floor_is_performance(scene_plan, index: int) -> bool:
+    from neyrobot_prod import music_video_shots as ms
+    return bool(scene_plan is not None and ms.is_shot_plan(scene_plan) and ms.is_performance(scene_plan.scenes[index - 1]))
 
 
 def _drop_vocal_scene_checkpoints(manifest: dict, user_id: int, clip_token: str, scene: int) -> None:
@@ -13945,6 +13958,23 @@ async def _start_vocal_clip(
                     )
                     aspect = _music_video_aspect(prompt)
                     continuation_bytes, continuation_url = scene_img_bytes, keyframe_url
+
+                    def sing_floor(i: int, share: float) -> None:
+                        """A sung shot whose face stays under the hard floor is filmed without singing."""
+                        from neyrobot_prod import music_video_shots as _ms_floor
+                        if i in avatar_refused_indexes or _ms_floor.can_sing(share, aspect):
+                            return
+                        avatar_refused_indexes.add(i)
+                        checkpoint(**{f"avatar_refused_{clip_checkpoint_token}_{i}": True})
+                        log.info("music video shot %s face %.3f under the singing floor: filmed without singing", i, share)
+                        asyncio.create_task(update.effective_message.reply_text(
+                            f"ℹ️ Сцена {i}/{scene_count}: лицо в кадре слишком мелкое для пения, "
+                            "снимаю её без пения, песня звучит за кадром."))
+
+                    if shot_mode and _shot_mod_floor_is_performance(scene_plan, 1) and not load_job_file_path(
+                            user_id, clip_checkpoint_token, "scene_01_ready", "mp4"):
+                        from neyrobot_prod import shot_qc as _qc_floor
+                        sing_floor(1, await asyncio.to_thread(_qc_floor.face_share, scene_img_bytes))
                     for idx in range(1, scene_count + 1):
                         dur_s = (
                             float(scene_plan.scenes[idx - 1].duration_s) if shot_mode else
@@ -14004,7 +14034,8 @@ async def _start_vocal_clip(
                             avatar_scene = None
                             avatar_task_key = f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"
                             _shot_mod = __import__('neyrobot_prod.music_video_shots', fromlist=['is_performance'])
-                            if _vse.vocal_scene_engine() == "avatar" and (scene_plan is None or _shot_mod.is_performance(scene_plan.scenes[idx - 1])):
+                            if (_vse.vocal_scene_engine() == "avatar" and idx not in avatar_refused_indexes
+                                    and (scene_plan is None or _shot_mod.is_performance(scene_plan.scenes[idx - 1]))):
                                 try:
                                     avatar_scene = await _run_vocal_scene_kling_avatar(
                                         image_url=continuation_url, safe_audio=driver_audio_source,
@@ -14180,7 +14211,8 @@ async def _start_vocal_clip(
                                         reanchored, aspect,
                                     )
                                     reanchored = await _music_video_closer_for_singing(
-                                        reanchored, scene_plan.scenes[idx], idx + 1, aspect, refs, synth_fn, next_prompt)
+                                        reanchored, scene_plan.scenes[idx], idx + 1, aspect, refs, synth_fn, next_prompt,
+                                        on_share=lambda share, i=idx + 1: sing_floor(i, share))
                             else:
                                 reanchored = await synth_fn(
                                     refs["face_front"], refs["face_3q"], refs["body_full"], None,

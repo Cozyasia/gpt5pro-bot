@@ -199,6 +199,15 @@ CLOSER = (" CLOSER: a true close-up, head and shoulders fill the frame, the face
           "frame height; nothing else competes with the face.")
 
 
+# Below this the mouth is unreadable on a phone (staging: 9-14 % on the memorial walk): the shot is filmed
+# without singing, the song goes on as voice-over.
+MIN_SING_FACE_HARD = {"9:16": 0.14, "1:1": 0.17, "16:9": 0.20}
+
+
+def can_sing(share: float, aspect: str = "9:16") -> bool:
+    return float(share) >= MIN_SING_FACE_HARD.get(aspect, 0.14)
+
+
 def needs_closer(share: float, aspect: str = "9:16") -> bool:
     """True when a sung shot's keyframe shows the face too small (0 = no face found: redraw too)."""
     return float(share) < MIN_SING_FACE.get(aspect, 0.22)
