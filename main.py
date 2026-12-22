@@ -13143,6 +13143,7 @@ async def _start_vocal_clip(
         return
 
     async def _job():
+        nonlocal scene_plan  # the phrase-cut edit plan retimes it inside the job
         scene_img_bytes = img_bytes
         _vocal_clip_background_jobs.add(job_key)
         song_token = source_token or uuid.uuid4().hex[:12]
