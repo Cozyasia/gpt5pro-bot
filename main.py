@@ -12996,6 +12996,11 @@ async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, sec
         if not video:
             return None
         path = await asyncio.to_thread(_write_video_segment_file, work_dir, 100 + idx, video)
+        from neyrobot_prod import shot_qc
+        qc = await asyncio.to_thread(shot_qc.check, path)
+        log.info("music video block %s extra qc=%s", idx, qc)
+        if not qc["ok"]:
+            return None  # a flawed insert is dropped for free; the block keeps its main take
         return await asyncio.to_thread(save_job_path, user_id, token, name, "mp4", path)
     except Exception as exc:
         log.warning("music video block %s extra skipped, keeping the main take: %r", idx, exc)
@@ -13515,6 +13520,20 @@ async def _start_vocal_clip(
                             elif not ready_path:
                                 log.info("scene %s rendered without lip-sync pass (avatar=%s, planned=%s)", idx,
                                          idx in avatar_scene_indexes, contract.has_lip_sync)
+                            if shot_mode and not ready_path:
+                                from neyrobot_prod import shot_qc as _qc
+                                base_qc = await asyncio.to_thread(_qc.check, scene_path, need_face=idx in avatar_scene_indexes)
+                                log.info("scene %s main take qc=%s", idx, base_qc)
+                                if not base_qc["ok"]:
+                                    labels = {"text": "надпись в кадре", "location_change": "смена локации внутри плана",
+                                              "no_face": "лицо не видно"}
+                                    with contextlib.suppress(Exception):
+                                        await update.effective_message.reply_text(
+                                            f"⚠️ Сцена {idx}/{scene_count}: автопроверка заметила "
+                                            + ", ".join(labels.get(p, p) for p in base_qc["problems"])
+                                            + ". Сцену не перегенерирую автоматически, чтобы не списывать повторно."
+                                        )
+                                    checkpoint(**{f"qc_scene_{idx}": base_qc["problems"]})
                             if shot_mode and not ready_path and (block_window or block_split is not None):
                                 from neyrobot_prod import block_edit as _be
                                 extra_path = await block_extra_task if block_extra_task else None

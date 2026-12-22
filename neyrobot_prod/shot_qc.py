@@ -1,0 +1,131 @@
+"""Free automatic checks of one rendered shot (OpenCV, no provider calls).
+
+Spec rule 10: defects must not reach the user. Tuned on the 60 s staging clip
+(22.12): shot 1 carried burned-in pseudo-subtitles, shot 2 morphed a corridor
+into another hall.
+
+* text_line: a static, high-contrast horizontal text band that the first
+  frame does not have (subtitles, captions, logos added by the model);
+* location_change: the background colour distribution at the end of the
+  take is far from the start (a morph into another place);
+* face_visible: a frontal face in the middle of a take that must show one.
+"""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+SAMPLE_FPS = 2.0
+# Staging 22.12: the corridor-to-hall morph scored 0.465, clean shots 0.23-0.32.
+MORPH_THRESHOLD = 0.40
+
+
+def sample_frames(path: str, fps: float = SAMPLE_FPS, width: int = 360) -> list[np.ndarray]:
+    cap = cv2.VideoCapture(path)
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 24.0
+    step = max(1, int(round(src_fps / fps)))
+    frames, i = [], 0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if i % step == 0:
+            h, w = frame.shape[:2]
+            frames.append(cv2.resize(frame, (width, int(h * width / w)), interpolation=cv2.INTER_AREA))
+        i += 1
+    cap.release()
+    return frames
+
+
+def _text_boxes(frame: np.ndarray) -> list[tuple[int, int, int, int]]:
+    """Horizontal bands of dense, sharp vertical strokes: how rendered text looks."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    grad = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    _, bw = cv2.threshold(grad, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+    bw = cv2.morphologyEx(bw, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (max(9, w // 30), 3)))
+    contours, _ = cv2.findContours(bw, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    words = sorted(cv2.boundingRect(c) for c in contours)
+    words = [b for b in words if 0.012 * h <= b[3] <= 0.05 * h and b[2] >= 1.5 * b[3]]
+    lines: list[list[int]] = []  # words on one baseline with small gaps form one line
+    for x, y, bw_, bh in words:
+        for line in lines:
+            lx, ly, lw, lh = line
+            same_row = min(ly + lh, y + bh) - max(ly, y) >= 0.5 * min(lh, bh)
+            if same_row and x - (lx + lw) <= 0.08 * w:
+                nx, ny = min(lx, x), min(ly, y)
+                line[:] = [nx, ny, max(lx + lw, x + bw_) - nx, max(ly + lh, y + bh) - ny]
+                break
+        else:
+            lines.append([x, y, bw_, bh])
+    boxes = []
+    for x, y, bw_, bh in lines:
+        if not (0.012 * h <= bh <= 0.06 * h and 0.25 * w <= bw_ <= 0.95 * w and bw_ >= 6 * bh):
+            continue
+        roi = grad[y:y + bh, x:x + bw_]
+        strokes = np.abs(np.diff(roi.astype(np.int16), axis=1)) > 40
+        if strokes.mean() > 0.12:  # many sharp vertical edges per pixel: letters, not a horizon
+            boxes.append((x, y, bw_, bh))
+    return boxes
+
+
+def _same_band(a, b, tol: float) -> bool:
+    return abs(a[1] - b[1]) <= tol and abs((a[0] + a[2] / 2) - (b[0] + b[2] / 2)) <= 4 * tol
+
+
+def text_line(frames: list[np.ndarray], min_share: float = 0.4) -> bool:
+    """True when a text band persists at one place in most frames but not in the first."""
+    if len(frames) < 3:
+        return False
+    tol = frames[0].shape[0] * 0.02
+    first = _text_boxes(frames[0])
+    boxes = [_text_boxes(f) for f in frames[1:]]
+    candidates = [b for bs in boxes for b in bs if not any(_same_band(b, f, tol) for f in first)]
+    for cand in candidates:
+        hits = sum(1 for bs in boxes if any(_same_band(cand, b, tol) for b in bs))
+        if hits / len(boxes) >= min_share:
+            return True
+    return False
+
+
+def _hist(frame: np.ndarray) -> np.ndarray:
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], None, [24, 16], [0, 180, 0, 256])
+    return cv2.normalize(hist, hist).flatten()
+
+
+def location_change(frames: list[np.ndarray]) -> float:
+    """Largest colour-distribution distance from the first frame (Bhattacharyya, 0..1)."""
+    if len(frames) < 3:
+        return 0.0
+    ref = _hist(frames[0])
+    return max(float(cv2.compareHist(ref, _hist(f), cv2.HISTCMP_BHATTACHARYYA)) for f in frames[1:])
+
+
+_FACE = None
+
+
+def face_visible(frames: list[np.ndarray]) -> bool:
+    global _FACE
+    if _FACE is None:
+        _FACE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    probe = frames[len(frames) // 2: len(frames) // 2 + 3] or frames
+    for frame in probe:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if len(_FACE.detectMultiScale(gray, 1.1, 5, minSize=(frame.shape[1] // 10, frame.shape[1] // 10))):
+            return True
+    return False
+
+
+def check(path: str, *, need_face: bool = False, morph_threshold: float = MORPH_THRESHOLD) -> dict:
+    """{'ok': bool, 'problems': [...], 'drift': float} for one shot file."""
+    frames = sample_frames(path)
+    problems = []
+    if text_line(frames):
+        problems.append("text")
+    drift = location_change(frames)
+    if drift > morph_threshold:
+        problems.append("location_change")
+    if need_face and frames and not face_visible(frames):
+        problems.append("no_face")
+    return {"ok": not problems, "problems": problems, "drift": round(drift, 3)}
