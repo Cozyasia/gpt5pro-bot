@@ -12789,49 +12789,53 @@ async def _resolve_vocal_clip_mood(manifest, checkpoint, *, lyrics, description,
     return profile
 
 
+_VOCAL_SEPARATION_LOCK = asyncio.Lock()
+VOCAL_SEPARATION_TIMEOUT_S = 300
+
+
 async def _resolve_vocal_driver_audio(update, safe_audio: bytes, duration_s: float, *, user_id, token,
                                       manifest: dict, provider_state) -> bytes:
     """Vocal stem used only to drive mouths; the mixed safe_audio stays in the final mux.
 
-    Each Comet create request is sent at most once per clip (ids kept in the manifest);
-    any failure falls back to the mixed audio and never fails the paid clip."""
+    Made on our own server (MDX-Net ONNX in a child process): Suno refused known songs as
+    "matching an existing recording". Free, no provider request. One separation at a time
+    keeps memory within the 2 GB instance. Any failure falls back to the mixed audio."""
     from neyrobot_prod import vocal_separation as vs
+    from neyrobot_prod import vocal_separation_local as vsl
     cached = _load_vocal_job_file_path(user_id, token, "driver_vocals", "mp3")
     if cached:
         return Path(cached).read_bytes()
-    if not COMET_API_KEY:
+    if not vsl.available():
+        log.warning("local vocal separation unavailable (model or onnxruntime missing)")
         return safe_audio
-    tasks_saved = manifest.get("provider_tasks") or {}
-    tasks = {k: tasks_saved.get(f"clip_{token}_vocal_sep_{k}", "") for k in ("upload", "stem")}
-    headers = {"Authorization": f"Bearer {COMET_API_KEY}", "Accept": "application/json"}
     try:
         await update.effective_message.reply_text("🎙 Отделяю голос от музыки, чтобы губы двигались точнее…")
-        async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
-            async def post(path, payload):
-                r = await client.post(f"{SUNO_BASE_URL}{path}", headers=headers, json=payload)
-                if r.status_code >= 400:
-                    log.warning("vocal separation %s -> HTTP %s: %s", path, r.status_code, _api_error_preview(r))
-                    return {}
-                return r.json() or {}
-
-            async def fetch(task_id):
-                r = await client.get(f"{SUNO_BASE_URL}{vs.FETCH_PATH.format(id=task_id)}", headers=headers)
-                return (r.json() or {}) if r.status_code < 400 else {"status": "pending"}
-
-            audio_url = _provider_input_url_from_bytes(safe_audio, "vocal_separation_input.mp3")
-            stem_url = await vs.separate_vocals(
-                post=post, fetch=fetch, audio_url=audio_url, tasks=tasks,
-                on_task=lambda key, value: provider_state(f"clip_{token}_vocal_sep_{key}", value), log=log,
-            )
-            if not stem_url:
-                raise RuntimeError("no vocal stem")
-            r = await client.get(stem_url)
-            r.raise_for_status()
-            stem = r.content
+        with tempfile.TemporaryDirectory(prefix="neyro_vocal_sep_") as work:
+            src, dst = os.path.join(work, "mix.mp3"), os.path.join(work, "vocals.mp3")
+            with open(src, "wb") as fh:
+                fh.write(safe_audio)
+            async with _VOCAL_SEPARATION_LOCK:
+                started = time.monotonic()
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable, "-m", "neyrobot_prod.vocal_separation_local", src, dst, _ffmpeg_exe(),
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                )
+                try:
+                    _, err = await asyncio.wait_for(proc.communicate(), timeout=VOCAL_SEPARATION_TIMEOUT_S)
+                except asyncio.TimeoutError:
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+                    await proc.wait()
+                    raise RuntimeError(f"separation took longer than {VOCAL_SEPARATION_TIMEOUT_S}s")
+                if proc.returncode != 0 or not os.path.isfile(dst):
+                    tail = (err or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
+                    raise RuntimeError(f"separation exited {proc.returncode}: {tail[0][:200]}")
+                log.info("local vocal separation took=%.1fs", time.monotonic() - started)
+            stem = Path(dst).read_bytes()
         probe = globals().get("_vocal_audio_duration_seconds_sync")
         stem_s = await asyncio.to_thread(probe, stem) if callable(probe) else 0.0
         if not vs.duration_matches(float(duration_s), float(stem_s or 0.0)):
-            raise RuntimeError(f"stem duration {stem_s:.2f}s does not match clip {float(duration_s):.2f}s")
+            raise RuntimeError(f"stem duration {float(stem_s or 0.0):.2f}s does not match clip {float(duration_s):.2f}s")
         _save_vocal_job_file(user_id, token, "driver_vocals", "mp3", stem)
         await update.effective_message.reply_text("🎙 Голос отделён — губы будут следовать только за вокалом.")
         return stem

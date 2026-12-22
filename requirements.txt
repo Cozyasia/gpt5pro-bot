@@ -24,6 +24,9 @@ Pillow==10.4.0
 # removed CascadeClassifier in this environment and broke selfie face detection.
 opencv-python-headless==4.10.0.84
 rembg==2.0.67
+# CPU inference for the local vocal separation model (lip-sync driver audio).
+# Local rembg stays off (BG_DISABLE_LOCAL_REMBG defaults to 1), so this does not change the photo flow.
+onnxruntime==1.32.0
 
 # Presentation and PDF generation
 python-pptx==1.0.2
