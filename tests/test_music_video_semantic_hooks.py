@@ -88,6 +88,12 @@ class SemanticHooksTest(unittest.TestCase):
         self.assertIn('checkpoint(**{f"avatar_refused_{idx}": True})', SOURCE)
         self.assertIn('str(key).startswith("avatar_refused_")', SOURCE)
 
+    def test_sung_keyframes_are_checked_for_closeness(self):
+        self.assertIn("reanchored = await _music_video_closer_for_singing(", SOURCE)
+        fn = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_music_video_closer_for_singing")
+        calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "synth_fn"]
+        self.assertEqual(len(calls), 1)  # at most one redraw, images only
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")

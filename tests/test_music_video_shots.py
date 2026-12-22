@@ -86,7 +86,7 @@ class PromptTest(unittest.TestCase):
         plan = scene_plan_from_dict(payload, expected_duration_s=15, expected_aspect="9:16")
         text = ms.shot_render_prompt(plan.scenes[1], 2, 3, "single lead protagonist")
         self.assertIn("hard cut", text)
-        self.assertIn("chest up", text)
+        self.assertIn("CLOSE-UP, head and shoulders", text)
         self.assertNotIn("no teleportation", text)
 
     def test_request_lists_fixed_timeline(self):

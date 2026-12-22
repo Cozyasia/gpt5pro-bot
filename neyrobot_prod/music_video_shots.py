@@ -193,6 +193,17 @@ def mood_of(contract) -> str:
     return action.split(" | MOOD: ", 1)[1].split(" | ", 1)[0].split(",", 1)[0].strip().lower()
 
 
+# A sung shot is the closest of the clip: below this face height / frame height its keyframe is redrawn once.
+MIN_SING_FACE = {"9:16": 0.22, "1:1": 0.26, "16:9": 0.30}
+CLOSER = (" CLOSER: a true close-up, head and shoulders fill the frame, the face takes about a third of the "
+          "frame height; nothing else competes with the face.")
+
+
+def needs_closer(share: float, aspect: str = "9:16") -> bool:
+    """True when a sung shot's keyframe shows the face too small (0 = no face found: redraw too)."""
+    return float(share) < MIN_SING_FACE.get(aspect, 0.22)
+
+
 def orientation(aspect: str = "9:16") -> str:
     """Image-format sentence for keyframe prompts (the user picks 9:16, 16:9 or 1:1)."""
     if aspect == "16:9":
@@ -284,9 +295,12 @@ def shot_render_prompt(contract, index: int, count: int, role: str, aspect: str 
     """Per-shot direction for keyframe and video. Replaces the continuous-take locks."""
     performance = "TYPE: performance" in contract.action
     if performance:
-        framing = "FRAMING: medium close-up, chest up, the singer faces the camera, face and mouth clearly visible and lit."
+        framing = ("FRAMING: CLOSE-UP, head and shoulders, the face fills about a third of the frame height "
+                   "(the closest shot of the clip); frontal or three-quarter, face and mouth clearly visible and lit. "
+                   "An instrument may show only at the frame edge.")
     else:
-        framing = ("FRAMING: cinematic story shot (medium or wide). He keeps moving through the WHOLE take "
+        framing = ("FRAMING: cinematic story shot, medium or wide - never a face close-up (close-ups are for the "
+                   "sung shots). He keeps moving through the WHOLE take "
                    "(walking, turning, doing the action), and the camera moves with him as written in CAMERA; "
                    "not a slow zoom onto a still person. The singer is NOT singing: lips closed, no talking.")
     return (
@@ -401,9 +415,12 @@ def build_line_request(*, treatment: dict, blocks: list[dict], music_brief: str,
         "The person from the reference photos is the singer and appears in every shot with the same face and age. "
         "No other named people, brands or text on screen. Never write the lyrics into any field.\n"
         "Shot type is fixed per shot: 'performance' = the singer sings to camera, close or medium close-up, face "
-        "fully visible, attributes of his world clearly visible behind him; he only sings, with relaxed hands "
-        "or small natural gestures - no held gesture or ritual pose while singing (rituals belong to story shots); "
-        "'story' = the singer does NOT sing (lips closed) while the song continues as voice-over: a clear "
+        "fully visible, attributes of his world clearly visible behind him; it is always the CLOSEST shot of the "
+        "clip (head and shoulders); he only sings, with relaxed hands or small natural gestures, or sings while "
+        "playing an instrument of his world with the instrument at the frame edge - no held gesture or ritual pose "
+        "while singing (rituals belong to story shots); "
+        "'story' = medium or wide, never a face close-up; the singer does NOT sing (lips closed) while the song "
+        "continues as voice-over: a clear "
         "physical action in motion that belongs to his world (walking somewhere, doing his work, taking part in "
         "a ritual of that world) with a moving camera - never an empty shot where he only stands or looks. Crowds stay "
         "blurred and still behind him.\n"

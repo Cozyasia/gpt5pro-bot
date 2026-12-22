@@ -12482,6 +12482,15 @@ async def _prepare_music_video_reference_review(
             # The approved frame starts scene 1: a landscape frame made the avatar render 16:9 video that
             # the assembler padded with a blurred copy (staging 23.12). Fit it like every other shot.
             keyframe = await asyncio.to_thread(_music_video_fit_keyframe, keyframe, plan.aspect)
+            closer_hint = ""
+            try:
+                from neyrobot_prod import music_video_shots as _ms_kf, shot_qc as _qc_kf
+                if (_ms_kf.is_shot_plan(plan) and _ms_kf.is_performance(plan.scenes[0])
+                        and _ms_kf.needs_closer(await asyncio.to_thread(_qc_kf.face_share, keyframe), plan.aspect)):
+                    closer_hint = ("\n\nВ этой сцене герой поёт, а лицо мелковато для пения. "
+                                   "Нажмите «Перерисовать», и я нарисую крупнее.")
+            except Exception:
+                log.info("opening frame face check skipped", exc_info=True)
             if (_music_video_identity_pack(user_id) != refs
                     or context.user_data.get("music_video_reference_request") != token):
                 raise RuntimeError("Сценарий изменился. Начните выбор заново.")
@@ -12500,7 +12509,7 @@ async def _prepare_music_video_reference_review(
             }
             await message.reply_photo(
                 photo=InputFile(keyframe, filename="scene_start.png"),
-                caption="🎬 Начальный кадр сцены. Проверьте лицо, одежду и композицию перед запуском.",
+                caption="🎬 Начальный кадр сцены. Проверьте лицо, одежду и композицию перед запуском." + closer_hint,
                 reply_markup=_music_video_reference_kb(token, 0),
             )
             return True
@@ -12560,7 +12569,10 @@ async def _redo_music_video_reference_keyframe(update: Update, context: ContextT
             keyframe = await _run_comet_music_video_identity_keyframe(
                 refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"],
                 review["first_scene"] + " Draw a NEW variant: a different natural expression, pose and camera angle "
-                "for the same scene; same person, same age.",
+                "for the same scene; same person, same age."
+                + (__import__('neyrobot_prod.music_video_shots', fromlist=['CLOSER']).CLOSER
+                   if __import__('neyrobot_prod.music_video_shots', fromlist=['is_performance']).is_performance(
+                       review["scene_plan"].scenes[0]) else ""),
             )
             if not keyframe:
                 raise RuntimeError("keyframe redraw returned no image")
@@ -13413,6 +13425,32 @@ def _retime_shot_plan_on_phrases(plan, audio_bytes: bytes, duration_s: float):
     return retimed, cuts
 
 
+async def _music_video_closer_for_singing(frame: bytes, contract, idx: int, aspect: str, refs: dict, synth_fn,
+                                         prompt: str) -> bytes:
+    """A sung shot is the closest of the clip: a keyframe with a small face is redrawn once, closer.
+
+    Staging 23.12: the sung shot came out wider (guitar in frame) than the silent one. Only an image
+    redraw (part of the clip's keyframe budget), before any video request."""
+    from neyrobot_prod import music_video_shots as ms, shot_qc as qc
+    if not ms.is_performance(contract):
+        return frame
+    share = await asyncio.to_thread(qc.face_share, frame)
+    if not ms.needs_closer(share, aspect):
+        return frame
+    try:
+        closer = await synth_fn(refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"],
+                                prompt + ms.CLOSER)
+        if closer:
+            closer = await asyncio.to_thread(ms.fit_image_to_aspect, closer, aspect)
+            new_share = await asyncio.to_thread(qc.face_share, closer)
+            log.info("music video sung shot %s keyframe redrawn closer face=%.3f->%.3f", idx, share, new_share)
+            if new_share > share:
+                return closer
+    except Exception as exc:
+        log.warning("music video closer keyframe for shot %s failed, keeping the first: %s", idx, exc)
+    return frame
+
+
 async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, seconds, second_angle, work_dir,
                                    user_id, token, manifest, provider_state, load_job_file_path, save_job_path,
                                    mood_text=""):
@@ -14041,6 +14079,8 @@ async def _start_vocal_clip(
                                         __import__('neyrobot_prod.music_video_shots', fromlist=['fit_image_to_aspect']).fit_image_to_aspect,
                                         reanchored, aspect,
                                     )
+                                    reanchored = await _music_video_closer_for_singing(
+                                        reanchored, scene_plan.scenes[idx], idx + 1, aspect, refs, synth_fn, next_prompt)
                             else:
                                 reanchored = await synth_fn(
                                     refs["face_front"], refs["face_3q"], refs["body_full"], None,

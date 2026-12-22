@@ -167,6 +167,24 @@ class SemanticDirectorTest(unittest.TestCase):
         self.assertEqual(shots[1]["location_name"], "rooftop")
         self.assertTrue(any("moved to rooftop" in p for p in problems))
 
+    def test_sung_shot_must_be_the_closest(self):
+        import cv2, numpy as np
+        from neyrobot_prod import shot_qc as qc
+        blank = cv2.imencode(".jpg", np.full((640, 360, 3), 128, np.uint8))[1].tobytes()
+        self.assertEqual(qc.face_share(blank), 0.0)
+        self.assertEqual(qc.face_share(b"not an image"), 0.0)
+        self.assertTrue(shots_mod.needs_closer(0.0))
+        self.assertTrue(shots_mod.needs_closer(0.19, "9:16"))
+        self.assertFalse(shots_mod.needs_closer(0.26, "9:16"))
+        self.assertTrue(shots_mod.needs_closer(0.26, "16:9"))
+        payload, _ = _plan(FakeAsk())
+        plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=30,
+                                    expected_aspect="9:16", require_lip_sync=True)
+        sung = next(sc for sc in plan.scenes if shots_mod.is_performance(sc))
+        story = next(sc for sc in plan.scenes if not shots_mod.is_performance(sc))
+        self.assertIn("CLOSE-UP", shots_mod.shot_render_prompt(sung, 1, 4, "singer"))
+        self.assertIn("never a face close-up", shots_mod.shot_render_prompt(story, 2, 4, "singer"))
+
     def test_cutaway_window_prefers_its_line(self):
         cuts = [2.0, 5.0, 8.0, 11.0, 14.0]
         self.assertEqual(ep.cutaway_window(0, 16, cuts, prefer_s=11.0)[0], 11.0)

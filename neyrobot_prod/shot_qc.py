@@ -148,6 +148,33 @@ def face_visible(frames: list[np.ndarray]) -> bool:
     return False
 
 
+_PROFILE = None
+
+
+def face_share(image: bytes) -> float:
+    """Height of the largest face (frontal or profile, either side) / image height; 0 when none.
+
+    Staging 23.12: the sung shot was framed wider (a guitar in frame) than the silent one."""
+    global _FACE, _PROFILE
+    if _FACE is None:
+        _FACE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+    if _PROFILE is None:
+        _PROFILE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
+    frame = cv2.imdecode(np.frombuffer(image, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return 0.0
+    scale = 640 / max(frame.shape[:2])
+    if scale < 1:
+        frame = cv2.resize(frame, (int(frame.shape[1] * scale), int(frame.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    best = 0.0
+    for cascade in (_FACE, _PROFILE):
+        for img in (gray, cv2.flip(gray, 1)):
+            for (_x, _y, _w, h) in cascade.detectMultiScale(img, 1.1, 5, minSize=(frame.shape[1] // 14,) * 2):
+                best = max(best, h / frame.shape[0])
+    return round(best, 3)
+
+
 def check(path: str, *, need_face: bool = False, morph_threshold: float = MORPH_THRESHOLD) -> dict:
     """{'ok': bool, 'problems': [...], 'drift': float} for one shot file."""
     frames = sample_frames(path)
