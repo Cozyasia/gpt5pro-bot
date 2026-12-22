@@ -12306,6 +12306,15 @@ async def _run_comet_music_video_reference_view(portrait: bytes, view: str) -> b
         return image
 
 
+def _music_video_fit_keyframe(image: bytes, aspect: str) -> bytes:
+    from neyrobot_prod import music_video_shots as ms
+    try:
+        return ms.fit_image_to_aspect(image, aspect)
+    except Exception as exc:  # an unreadable image stays as it was; the assembler still fits the video
+        log.warning("music video keyframe aspect fit failed: %s", exc)
+        return image
+
+
 async def _prepare_music_video_reference_review(
     update: Update, context: ContextTypes.DEFAULT_TYPE, pending: dict, start_s: float,
 ) -> None:
@@ -12354,6 +12363,9 @@ async def _prepare_music_video_reference_review(
             )
             if not keyframe:
                 raise RuntimeError("Не удалось подготовить начальный кадр сцены.")
+            # The approved frame starts scene 1: a landscape frame made the avatar render 16:9 video that
+            # the assembler padded with a blurred copy (staging 23.12). Fit it like every other shot.
+            keyframe = await asyncio.to_thread(_music_video_fit_keyframe, keyframe, plan.aspect)
             if (_music_video_identity_pack(user_id) != refs
                     or context.user_data.get("music_video_reference_request") != token):
                 raise RuntimeError("Сценарий изменился. Начните выбор заново.")
@@ -12436,6 +12448,7 @@ async def _redo_music_video_reference_keyframe(update: Update, context: ContextT
             )
             if not keyframe:
                 raise RuntimeError("keyframe redraw returned no image")
+            keyframe = await asyncio.to_thread(_music_video_fit_keyframe, keyframe, review["scene_plan"].aspect)
             current = context.user_data.get("music_video_reference_review")
             if not isinstance(current, dict) or current.get("token") != old_token:
                 raise RuntimeError("reference review changed during redraw")

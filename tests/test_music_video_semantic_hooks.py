@@ -40,6 +40,12 @@ class SemanticHooksTest(unittest.TestCase):
         calls = {c.func.id for c in ast.walk(on_text) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
         self.assertIn("_on_music_video_lyrics_fix", calls)
 
+    def test_opening_frame_is_fitted_to_the_clip_aspect(self):
+        for name in ("_prepare_music_video_reference_review", "_redo_music_video_reference_keyframe"):
+            fn = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == name)
+            names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+            self.assertIn("_music_video_fit_keyframe", names, name)
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")
