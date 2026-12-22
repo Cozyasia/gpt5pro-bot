@@ -20,16 +20,21 @@ from neyrobot_prod import song_map as sm
 MAX_IDEAS = 3
 MAX_LOCATIONS = 5
 SECTION_KINDS = tuple(k for k in sm.KINDS if k != "instrumental")
+SECTION_RU = {"intro": "вступление", "verse": "куплет", "prechorus": "перед припевом", "chorus": "припев",
+              "bridge": "бридж", "outro": "финал", "instrumental": "проигрыш"}
 
 
 def _text(value, limit=300) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def build_request(song: sm.SongMap, *, music_brief: str, video_brief: str, previous: list[str] = ()) -> str:
+def build_request(song: sm.SongMap, *, music_brief: str, video_brief: str, previous: list[str] = (),
+                  user_idea: str = "") -> str:
     sections = ", ".join(f"{s.kind} {s.start:.0f}-{s.end:.0f}s" for s in song.sections) or "unknown"
     avoid = ("\nIdeas already shown to the user (write a clearly DIFFERENT idea): "
              + " | ".join(_text(p, 200) for p in previous)) if previous else ""
+    idea = (f"\nTHE USER'S OWN IDEA (binding: keep its places, actions, order and symbols; only lay it out over "
+            f"the song and add concrete details):\n{_text(user_idea, 1500)}") if user_idea.strip() else ""
     return (
         "You are the director of a music video. Read the lyrics of the excerpt below (recognised by speech "
         "recognition, small errors are possible) and write the TREATMENT of the clip: what it is about and how "
@@ -39,19 +44,27 @@ def build_request(song: sm.SongMap, *, music_brief: str, video_brief: str, previ
         "it leaves open.\n"
         "- The singer is the person from the reference photos and is the hero of every scene. No other named "
         "people, no brands, no text or captions on screen.\n"
-        "- Images serve the MEANING and EMOTION of the lines, not their literal words: at most a third of the "
-        "images may illustrate words directly; prefer metaphor, memory, situation. Avoid clichés (roses, rain on "
-        "glass, running through a field for no reason).\n"
-        "- 1-5 locations (3-4 is usual), each ONE simple real place an AI video model can film in one take; each "
-        "location has a meaning and the song sections where it appears. Every chorus uses the SAME location and "
-        "the same motif.\n"
+        "- CONCRETE, not abstract. First decide the world of the song: who the hero is (role, profession, era) "
+        "and where his story happens, as the lyrics and genre imply (e.g. a song about officers -> an officer's "
+        "study with a flag, a memorial alley, an oath ceremony on a parade ground). Every location is a real, "
+        "recognisable place with telling details and props from that world; a viewer must understand it at a "
+        "glance. Never use abstract or mood-only places (\"space of memory\", \"horizon\", \"cold room\", "
+        "\"void\", \"field at dawn\" without a story reason).\n"
+        "- The idea is a short STORY told in pictures: what the hero does, where, and how it changes along the "
+        "song, so it can be imagined at once. Say it plainly, without abstract words.\n"
+        "- Images serve the meaning and emotion of the lines inside that concrete world; do not copy every word "
+        "literally. Avoid clichés (roses, rain on glass, running through a field for no reason).\n"
+        "- 1-5 locations (3-4 is usual), each ONE place an AI video model can film in one take (no big crowd "
+        "acting, no text, no readable signs); each location has the song sections where it appears. Every chorus "
+        "uses the SAME location and the same motif.\n"
         "- The visual climax falls at the loudness peak.\n"
         f"Excerpt: {song.duration:.0f} s. Sections (from repetition and pauses, you may correct them per line): "
         f"{sections}. Loudness peak: {song.peak_s if song.peak_s is not None else 'unknown'} s. "
-        f"Tempo: {song.bpm or 'unknown'} BPM.{avoid}\n"
+        f"Tempo: {song.bpm or 'unknown'} BPM.{avoid}{idea}\n"
         "Return ONE JSON object, no prose:\n"
         '{"logline_ru": "idea in one Russian sentence", "arc_ru": "the hero\'s change in one Russian sentence", '
-        '"locations": [{"name": "short English id", "name_ru": "2-4 Russian words", "look": "concrete English '
+        '"locations": [{"name": "short English id", "name_ru": "2-4 Russian words", "scene_ru": "what we see '
+        'there, one short concrete Russian sentence", "look": "concrete English '
         'description of the place, light and time of day", "meaning": "what it stands for", "sections": ["verse"]}], '
         '"motifs": ["English"], "light": {"verse": "English", "chorus": "English"}, '
         '"camera": {"low": "English", "medium": "English", "high": "English"}, "forbidden": ["English"], '
@@ -76,6 +89,7 @@ def parse(raw: str, song: sm.SongMap) -> dict:
         if name and look:
             sections = [s for s in (item.get("sections") or []) if s in sm.KINDS]
             locations.append({"name": name, "name_ru": _text(item.get("name_ru"), 60) or name, "look": look,
+                              "scene_ru": _text(item.get("scene_ru"), 200),
                               "meaning": _text(item.get("meaning"), 200), "sections": sections})
     if not locations:
         raise ValueError("treatment needs at least one location")
@@ -121,12 +135,17 @@ def labels(treatment: dict) -> dict:
 def message_html(treatment: dict, song: sm.SongMap, *, variant: int) -> str:
     """Idea for approval (Telegram HTML); the lyrics are collapsed and optional to read."""
     esc = html.escape
-    places = "\n".join(f"• {esc(loc['name_ru'])}" for loc in treatment["locations"])
+    def _place(loc):
+        parts = ", ".join(SECTION_RU[k] for k in loc.get("sections", ()) if k in SECTION_RU)
+        line = f"• <b>{esc(loc['name_ru'])}</b>" + (f" ({esc(parts)})" if parts else "")
+        return line + (f"\n  {esc(loc['scene_ru'])}" if loc.get("scene_ru") else "")
+
+    places = "\n".join(_place(loc) for loc in treatment["locations"])
     lyrics = "\n".join(esc(ln.text) for ln in song.lines)
     head = "🎬 <b>Идея клипа</b>" + (f" (вариант {variant})" if variant > 1 else "")
     arc = f"\n{esc(treatment['arc_ru'])}" if treatment.get("arc_ru") else ""
     return (
         f"{head}\n{esc(treatment['logline_ru'])}{arc}\n\n📍 <b>Локации</b>\n{places}\n\n"
         f"<blockquote expandable>🎤 Как я расслышал текст (читать не обязательно):\n{lyrics}</blockquote>\n"
-        "Если идея подходит, нажмите «Подходит». Видео пока не запускаю."
+        "Если идея подходит, нажмите «Подходит». Можно попросить другую или написать свою. Видео пока не запускаю."
     )

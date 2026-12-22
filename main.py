@@ -12586,6 +12586,7 @@ def _music_video_semantic_kb(token: str, variant: int) -> InlineKeyboardMarkup:
     rows = [[InlineKeyboardButton("✅ Подходит", callback_data=f"mvsem:ok:{token}")]]
     if variant < tr.MAX_IDEAS:
         rows.append([InlineKeyboardButton("🔄 Другая идея", callback_data=f"mvsem:alt:{token}")])
+    rows.append([InlineKeyboardButton("✍️ Своя идея", callback_data=f"mvsem:own:{token}")])
     rows.append([InlineKeyboardButton("✏️ Поправить текст (по желанию)", callback_data=f"mvsem:text:{token}")])
     return InlineKeyboardMarkup(rows)
 
@@ -12598,7 +12599,8 @@ async def _music_video_semantic_idea(message, context, state: dict, user_id: int
     music_brief, video_brief = _music_video_split_briefs(str(state["pending"]["prompt"]))
     try:
         raw = await ask_openai_text(
-            tr.build_request(song, music_brief=music_brief, video_brief=video_brief, previous=state["ideas"]),
+            tr.build_request(song, music_brief=music_brief, video_brief=video_brief, previous=state["ideas"],
+                             user_idea=state.get("user_idea", "")),
             user_id=user_id, chat_id=message.chat_id,
             extra_system="You are a music-video director. Return one JSON object and no prose.",
         )
@@ -12661,6 +12663,8 @@ async def _music_video_semantic_build(update, context, state: dict) -> None:
     message = update.effective_message
     user_id, chat_id = update.effective_user.id, message.chat_id
     music_brief, video_brief = _music_video_split_briefs(str(pending["prompt"]))
+    if state.get("user_idea"):
+        video_brief = f"{video_brief}\nUSER'S OWN IDEA (binding): {state['user_idea']}".strip()
 
     async def ask(prompt, system):
         return await ask_openai_text(prompt, user_id=user_id, chat_id=chat_id, extra_system=system)
@@ -12717,8 +12721,18 @@ async def _on_music_video_semantic_callback(update: Update, context: ContextType
             await query.message.reply_text("Не получилось придумать другую идею. Выберите одну из предыдущих кнопок.",
                                            reply_markup=_music_video_semantic_kb(state["token"], 99))
         return
+    if action == "own":
+        context.user_data["awaiting_music_video_lyrics_fix"] = "idea"
+        with contextlib.suppress(BadRequest):
+            await query.answer("Жду вашу идею")
+        await query.message.reply_text(
+            "✍️ Опишите идею текстом или голосом: кто герой, где он и что происходит по ходу песни. Например: "
+            "«кабинет начальника с флагом, он встаёт, начинается песня; потом идёт по аллее памяти; в финале присяга». "
+            "Я возьму это за основу и разложу по строкам."
+        )
+        return
     if action == "text":
-        context.user_data["awaiting_music_video_lyrics_fix"] = True
+        context.user_data["awaiting_music_video_lyrics_fix"] = "lyrics"
         with contextlib.suppress(BadRequest):
             await query.answer("Жду текст")
         await query.message.reply_text(
@@ -12731,10 +12745,18 @@ async def _on_music_video_semantic_callback(update: Update, context: ContextType
 
 async def _on_music_video_lyrics_fix(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
     from neyrobot_prod import song_map as sm
-    context.user_data.pop("awaiting_music_video_lyrics_fix", None)
+    mode = context.user_data.pop("awaiting_music_video_lyrics_fix", None)
     state = context.user_data.get("music_video_semantic")
     if not isinstance(state, dict) or not (text or "").strip():
         await update.effective_message.reply_text("Идея клипа устарела. Выберите отрывок заново.")
+        return
+    if mode == "idea":
+        state["user_idea"] = " ".join(text.split())[:1500]
+        await update.effective_message.reply_text("Принял вашу идею, раскладываю её по песне…")
+        if not await _music_video_semantic_idea(update.effective_message, context, state, update.effective_user.id):
+            await update.effective_message.reply_text(
+                "Не получилось собрать идею. Попробуйте описать её ещё раз или нажмите «Подходит» у прежней.",
+                reply_markup=_music_video_semantic_kb(state["token"], 99))
         return
     state["song"] = sm.apply_corrected_text(sm.SongMap.from_dict(state["song"]), text).to_dict()
     state["ideas"] = state["ideas"][:-1]  # the corrected text replaces the current idea, not a new variant
@@ -21139,6 +21161,10 @@ async def on_text(
         )
         return
 
+    if context.user_data.get("awaiting_music_video_lyrics_fix"):  # voice notes arrive here as manual_text
+        await _on_music_video_lyrics_fix(update, context, text)
+        return
+
     if context.user_data.get("awaiting_music_video_segment_start"):
         start_s = _parse_music_video_timecode(text)
         if start_s is None:
@@ -25015,7 +25041,7 @@ def build_application() -> "Application":
     # Music-video draft approval: consumed once before the generic callback router.
     app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel|retry):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel|redo):[0-9a-f]{12}$"), group=0)
-    app.add_handler(CallbackQueryHandler(_on_music_video_semantic_callback, pattern=r"^mvsem:(?:ok|alt|text):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_semantic_callback, pattern=r"^mvsem:(?:ok|alt|own|text):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)

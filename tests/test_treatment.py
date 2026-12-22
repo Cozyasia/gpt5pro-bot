@@ -11,7 +11,8 @@ RAW = json.dumps({
     "logline_ru": "Последняя ночь в городе перед расставанием.",
     "arc_ru": "От воспоминаний к принятию.",
     "locations": [
-        {"name": "night street", "name_ru": "Ночная улица", "look": "empty wet street, sodium lamps, night",
+        {"name": "night street", "name_ru": "Ночная улица", "scene_ru": "Он идёт один под фонарями.",
+         "look": "empty wet street, sodium lamps, night",
          "meaning": "loneliness", "sections": ["verse"]},
         {"name": "rooftop", "name_ru": "Крыша", "look": "rooftop over the city at night, city lights",
          "meaning": "the star above the city", "sections": ["chorus", "bogus"]},
@@ -45,6 +46,14 @@ class TreatmentTest(unittest.TestCase):
         self.assertNotIn("x", t["light"])
         self.assertEqual(tr.labels(t), {"L1": "verse", "L3": "chorus"})
 
+    def test_request_demands_concrete_world_and_binds_user_idea(self):
+        req = tr.build_request(SONG, music_brief="", video_brief="", user_idea="кабинет с флагом, аллея памяти")
+        self.assertIn("CONCRETE, not abstract", req)
+        self.assertIn("horizon", req)  # named as a forbidden abstract place
+        self.assertIn("USER'S OWN IDEA", req)
+        self.assertIn("аллея памяти", req)
+        self.assertNotIn("USER'S OWN IDEA", tr.build_request(SONG, music_brief="", video_brief=""))
+
     def test_parse_rejects_without_location_or_idea(self):
         with self.assertRaises(ValueError):
             tr.parse(json.dumps({"logline_ru": "x", "locations": []}), SONG)
@@ -62,6 +71,9 @@ class TreatmentTest(unittest.TestCase):
         self.assertIn("ты моя звезда над городом", msg)
         self.assertIn("вариант 2", msg)
         self.assertIn("Ночная улица", msg)
+        self.assertIn("(куплет)", msg)
+        self.assertIn("Он идёт один под фонарями.", msg)
+        self.assertIn("написать свою", msg)
 
 
 if __name__ == "__main__":

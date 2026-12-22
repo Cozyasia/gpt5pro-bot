@@ -29,10 +29,16 @@ class SemanticHooksTest(unittest.TestCase):
                                                     "InlineKeyboardMarkup": InlineKeyboardMarkup})
         pattern = re.search(r'_on_music_video_semantic_callback, pattern=r"([^"]+)"', SOURCE).group(1)
         first = [b.callback_data for row in kb("0123456789ab", 1).inline_keyboard for b in row]
-        self.assertEqual(len(first), 3)
+        self.assertEqual(len(first), 4)
+        self.assertIn("mvsem:own:0123456789ab", first)
         self.assertTrue(all(re.match(pattern, data) for data in first))
         last = [b.callback_data for row in kb("0123456789ab", 3).inline_keyboard for b in row]
         self.assertNotIn("mvsem:alt:0123456789ab", last)  # at most three ideas
+
+    def test_voice_and_text_reach_the_idea_input(self):
+        on_text = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "on_text")
+        calls = {c.func.id for c in ast.walk(on_text) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        self.assertIn("_on_music_video_lyrics_fix", calls)
 
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
