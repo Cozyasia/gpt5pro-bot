@@ -121,3 +121,18 @@ def scene_lines(profile: MoodProfile) -> str:
     if profile.camera:
         parts.append(f"CAMERA: {profile.camera}")
     return " ".join(parts)
+
+
+def for_scene(profile: MoodProfile, contract) -> MoodProfile:
+    """The clip's mood with this scene's own emotion (semantic plan: '| MOOD: <emotion>, <light>').
+
+    A verse and a chorus can feel different; the smile rule follows the scene's emotion,
+    energy and expression stay the clip's."""
+    from dataclasses import replace
+    action = str(getattr(contract, "action", "") or "")
+    if " | MOOD: " not in action:
+        return profile
+    emotion = action.split(" | MOOD: ", 1)[1].split(" | ", 1)[0].split(",", 1)[0].strip().lower()
+    if emotion not in EMOTIONS or emotion == profile.emotion:
+        return profile
+    return replace(profile, emotion=emotion, smile=_SMILE_DEFAULT[emotion], expression="")
