@@ -4190,7 +4190,19 @@ def _clip_wants_vocals(prompt: str) -> bool:
     return bool(re.search(r"(вокал|поет|поют|пою|поем|поешь|петь|песня|песню|припев|куплет|lip[ -]?sync|sing|singer|duet|дуэт|мужск(?:ой|им) голос|женск(?:ий|им) голос)", t, re.I))
 
 
+MUSIC_VIDEO_ASPECTS = ("9:16", "16:9", "1:1")  # what Kling 3.0 renders directly; the user picks one
+
+
+def _music_video_replace_aspect_field(video_brief: str, aspect: str) -> str:
+    """The user's format choice as an explicit line; it wins over any ratio mentioned in the text."""
+    text = re.sub(r"(?im)^\s*Формат кадра:.*$\n?", "", (video_brief or "")).strip()
+    return f"Формат кадра: {aspect}.\n{text}".strip()
+
+
 def _music_video_aspect(prompt: str) -> str:
+    explicit = re.search(r"(?im)^\s*Формат кадра:\s*(9:16|16:9|1:1)", prompt or "")
+    if explicit:
+        return explicit.group(1)
     match = re.search(r"(?<!\d)(9|16|1|4|3)\s*[:/]\s*(16|9|1|5|4|3)(?!\d)", prompt or "")
     aspect = f"{match.group(1)}:{match.group(2)}" if match else "9:16"
     return aspect if aspect in {"9:16", "16:9", "1:1", "4:5", "3:4", "4:3"} else "9:16"
@@ -4541,7 +4553,51 @@ def _music_video_review_messages(
     return chunk_review_messages(full, limit=3900)
 
 
+def _music_video_user_wishes(video_brief: str) -> str:
+    """The user's own words in a video brief, without the system lines (duration, format)."""
+    keep = [row for row in (video_brief or "").splitlines()
+            if row.strip() and not re.match(r"(?i)\s*(длительность клипа|формат кадра|вертикальный формат)", row)]
+    return "\n".join(keep).strip()
+
+
+def _music_video_semantic_draft_kb(token: str, aspect: str, *, duration_locked: bool) -> InlineKeyboardMarkup:
+    labels = {"9:16": "📱 9:16", "16:9": "🖥 16:9", "1:1": "⬛ 1:1"}
+    codes = {"9:16": "ar916", "16:9": "ar169", "1:1": "ar11"}
+    rows = [[InlineKeyboardButton(("✅ " if a == aspect else "") + labels[a], callback_data=f"mv:{codes[a]}:{token}")
+             for a in MUSIC_VIDEO_ASPECTS]]
+    if not duration_locked:
+        rows.append([InlineKeyboardButton(f"{sec} сек", callback_data=f"mv:dur{sec}:{token}") for sec in (15, 30, 60)])
+    rows.extend([
+        [InlineKeyboardButton("✅ Дальше: выбрать отрывок песни", callback_data=f"mv:approve:{token}")],
+        [InlineKeyboardButton("✍️ Написать пожелания к видео", callback_data=f"mv:rewrite:{token}")],
+        [InlineKeyboardButton("🎙 Пожелания голосом", callback_data=f"mv:voice:{token}")],
+    ])
+    return InlineKeyboardMarkup(rows)
+
+
+def _music_video_semantic_review_text(draft: dict) -> str:
+    wishes = "" if draft.get("wishes_auto") else _music_video_user_wishes(draft.get("video_brief", ""))
+    aspect = draft["scene_plan"].aspect
+    return (
+        f"🎬 Клип с вокалом · {int(draft['duration'])} сек · формат {aspect}\n\n"
+        "Пожелания к видео: " + (wishes[:700] if wishes else "нет, режиссёр решит сам по смыслу песни и вашему фото.")
+        + "\n\nДальше выберете отрывок песни, и я предложу идею клипа: кто герой, что происходит и где. "
+        "Её вы утвердите одной кнопкой." + str(draft.get("source_note") or "")
+    )
+
+
 async def _send_music_video_review(message, draft: dict, *, supersede: bool = False) -> None:
+    if draft.get("semantic"):
+        # One director (spec v3): no scene list here - the idea comes after the song is heard.
+        if supersede:
+            with contextlib.suppress(Exception):
+                await message.edit_text("♻️ Настройки клипа обновлены, актуальная версия ниже.")
+        await message.reply_text(
+            _music_video_semantic_review_text(draft),
+            reply_markup=_music_video_semantic_draft_kb(
+                draft["token"], draft["scene_plan"].aspect, duration_locked=bool(draft.get("duration_locked"))),
+        )
+        return
     if supersede:
         with contextlib.suppress(Exception):
             await message.edit_text("♻️ Эта версия сценария заменена. Актуальный полный ScenePlan опубликован ниже.")
@@ -4680,6 +4736,10 @@ async def _stage_music_video_draft(
         "force_vocal_lipsync": force_vocal_lipsync,
         "scene_plan": scene_plan,
         "scene_plan_fingerprint": scene_plan.fingerprint,
+        "semantic": bool(
+            globals().get("MUSIC_VIDEO_SEMANTIC_ENABLED") and force_vocal_lipsync and int(duration) >= 11
+        ),
+        "wishes_auto": bool(context.user_data.get("music_video_brief_auto")),
     }
     with contextlib.suppress(Exception):
         _mode_track_set(
@@ -4711,6 +4771,30 @@ async def _on_music_video_draft_callback(update: Update, context: ContextTypes.D
         await q.answer("Сценарий устарел")
         return
     action = parts[1]
+    if action in ("ar916", "ar169", "ar11"):
+        aspect = {"ar916": "9:16", "ar169": "16:9", "ar11": "1:1"}[action]
+        if aspect == draft["scene_plan"].aspect:
+            await q.answer(f"Формат уже {aspect}")
+            return
+        music_brief, video_brief = _music_video_split_briefs(draft["prompt"])
+        video_brief = _music_video_replace_aspect_field(video_brief, aspect)
+        combined = _music_video_join_briefs(music_brief, video_brief)
+        try:
+            scene_plan = await _compile_music_video_scene_plan(
+                music_brief, video_brief, int(draft["duration"]), _music_video_aspect(combined),
+                user_id=q.from_user.id, chat_id=q.message.chat_id,
+                force_vocal_lipsync=bool(draft.get("force_vocal_lipsync")),
+            )
+        except Exception:
+            log.exception("music video aspect change failed")
+            await q.answer("Не удалось сменить формат")
+            return
+        draft.update(prompt=combined, music_brief=music_brief, video_brief=video_brief, scene_plan=scene_plan,
+                     scene_plan_fingerprint=scene_plan.fingerprint)
+        context.user_data["music_video_draft"] = draft
+        await q.answer(f"Формат: {aspect}")
+        await _send_music_video_review(q.message, draft, supersede=True)
+        return
     if action in ("dur10", "dur15", "dur30", "dur60", "dur90"):
         seconds = int(action[3:])
         if seconds == int(draft.get("duration") or 0):
@@ -4721,7 +4805,11 @@ async def _on_music_video_draft_callback(update: Update, context: ContextTypes.D
             await q.answer(f"Длительность выбрана: {seconds} сек")
             try:
                 await q.message.edit_reply_markup(
-                    reply_markup=_music_video_approval_kb(draft["token"], duration_locked=True)
+                    reply_markup=(
+                        _music_video_semantic_draft_kb(draft["token"], draft["scene_plan"].aspect, duration_locked=True)
+                        if draft.get("semantic") else
+                        _music_video_approval_kb(draft["token"], duration_locked=True)
+                    )
                 )
             except BadRequest as exc:
                 if "Message is not modified" not in str(exc):
@@ -4766,7 +4854,11 @@ async def _on_music_video_draft_callback(update: Update, context: ContextTypes.D
     if action == "voice":
         context.user_data["music_video_draft_edit"] = "voice_rewrite"
         await q.answer("Жду голосовое")
-        await q.message.reply_text("🎙 Отправьте голосовое сообщение с тем, что хотите услышать и увидеть. Я превращу его в структурированный промпт и пришлю на одно утверждение.")
+        await q.message.reply_text(
+            "🎙 Расскажите голосом, что хотите увидеть в клипе: герой, места, действия. Я передам это режиссёру."
+            if draft.get("semantic") else
+            "🎙 Отправьте голосовое сообщение с тем, что хотите услышать и увидеть. Я превращу его в структурированный промпт и пришлю на одно утверждение."
+        )
         return
     if action == "auto":
         seconds = int(draft.get("duration") or _photo_clip_target_duration(draft["prompt"]))
@@ -5103,8 +5195,8 @@ def _vocal_clip_duration_kb(token: str) -> InlineKeyboardMarkup:
 
 def _vocal_clip_video_choice_kb(token: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("✨ Сделать видеоряд по песне", callback_data=f"mvsrc:auto:{token}")],
-        [InlineKeyboardButton("✍️ Описать видеоряд вручную", callback_data=f"mvsrc:manual:{token}")],
+        [InlineKeyboardButton("✨ Режиссёр решит сам по песне и фото", callback_data=f"mvsrc:auto:{token}")],
+        [InlineKeyboardButton("✍️ Написать свои пожелания к видео", callback_data=f"mvsrc:manual:{token}")],
         [InlineKeyboardButton("⏱ Изменить длительность", callback_data=f"mvsrc:duration:{token}")],
     ])
 
@@ -5223,6 +5315,7 @@ async def _on_vocal_clip_video_source_callback(
     selected_duration_s = int(selected_duration_s)
 
     if action == "manual":
+        context.user_data.pop("music_video_brief_auto", None)
         context.user_data["awaiting_music_video_video_choice"] = False
         context.user_data["awaiting_music_video_video_brief"] = True
         with contextlib.suppress(Exception):
@@ -5265,6 +5358,28 @@ async def _on_vocal_clip_video_source_callback(
             )
             return
 
+        if globals().get("MUSIC_VIDEO_SEMANTIC_ENABLED") and int(selected_duration_s) >= 11:
+            # Spec v3, one director: keep the whole song's text for the treatment and invent no scenes now
+            # (the old auto-scenario asked for "generic" images and its places were then kept as binding).
+            context.user_data["music_video_full_lyrics"] = {token: transcript[:14000]}
+            context.user_data["music_video_brief_auto"] = True
+            music_brief = (
+                context.user_data.get("music_video_music_brief")
+                or "Пользовательская исходная аудиодорожка. Не генерируй и не заменяй музыку."
+            ).strip()
+            context.user_data["music_video_music_brief"] = music_brief
+            video_brief = _music_video_replace_duration_field(
+                "Пожеланий к видеоряду нет: идею строит режиссёр по смыслу песни и фото.", selected_duration_s)
+            await progress.edit_text("✅ Текст песни распознан. Идею клипа предложу после выбора отрывка.")
+            staged = await _stage_music_video_draft(
+                update, context, music_brief=music_brief, video_brief=video_brief,
+                selected_duration_s=selected_duration_s,
+            )
+            if not staged:
+                context.user_data["awaiting_music_video_video_choice"] = True
+                await progress.edit_text("Не удалось подготовить клип. Песня сохранена; попробуйте ещё раз.",
+                                         reply_markup=_vocal_clip_video_choice_kb(token))
+            return
         analysis_prompt = (
             "По распознанному тексту песни определи её центральную тему и эмоциональное развитие, "
             "затем предложи оригинальный визуальный сценарий для музыкального клипа. "
@@ -11481,7 +11596,8 @@ def _vocal_scene_role_prompt(
     if scene_plan is not None and _shots.is_shot_plan(scene_plan):
         if scene_count != len(scene_plan.scenes) or not 1 <= scene_idx <= len(scene_plan.scenes):
             raise ValueError("ScenePlan/provider scene selection mismatch")
-        return _shots.shot_render_prompt(scene_plan.scenes[scene_idx - 1], scene_idx, scene_count, role)
+        return _shots.shot_render_prompt(scene_plan.scenes[scene_idx - 1], scene_idx, scene_count, role,
+                                         aspect=scene_plan.aspect)
     if scene_plan is not None:
         if scene_count != len(scene_plan.scenes) or not 1 <= scene_idx <= len(scene_plan.scenes):
             raise ValueError("ScenePlan/provider scene selection mismatch")
@@ -12594,6 +12710,57 @@ def _music_video_song_map_sync(excerpt: bytes, duration_s: float):
     return sm.build(payload, duration_s, samples)
 
 
+def _music_video_hero_profile_sync(image: bytes) -> dict:
+    """What the photo says about the hero (clothing, role); one vision request, never logged."""
+    from neyrobot_prod import hero_profile as hp
+    mime = "image/png" if image[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+    resp = _oai_text_client().chat.completions.create(
+        model=_pick_vision_model(),
+        messages=[{"role": "user", "content": [
+            {"type": "text", "text": hp.PROMPT},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
+        ]}],
+        temperature=0.2,
+    )
+    return hp.parse(resp.choices[0].message.content or "")
+
+
+async def _music_video_hero_profile(context, user_id: int) -> dict:
+    refs = _music_video_identity_pack(user_id) or {}
+    image = refs.get("body_full") or refs.get("face_front") or refs.get("scene_reference")
+    if not image:
+        return {}
+    digest = hashlib.sha256(image).hexdigest()
+    cached = context.user_data.get("music_video_hero")
+    if isinstance(cached, dict) and cached.get("digest") == digest:
+        return cached.get("hero") or {}
+    try:
+        hero = await asyncio.to_thread(_music_video_hero_profile_sync, image)
+    except Exception as exc:
+        log.warning("music video hero profile failed: %s", exc)
+        return {}
+    context.user_data["music_video_hero"] = {"digest": digest, "hero": hero}
+    log.info("music video hero profile ready role=%s", bool(hero.get("role_hint")))
+    return hero
+
+
+async def _music_video_full_lyrics(context, user_id: int, source_token: str) -> str:
+    """The whole track's text: kept from the song analysis, else transcribed once (never logged)."""
+    kept = (context.user_data.get("music_video_full_lyrics") or {}).get(source_token)
+    if kept:
+        return kept
+    source = _load_vocal_artifact(user_id, source_token, "audio")
+    if not source:
+        return ""
+    try:
+        text = (await _stt_transcribe_bytes("uploaded_song.mp3", source) or "")[:14000]
+    except Exception as exc:
+        log.warning("music video full lyrics transcription failed: %s", exc)
+        return ""
+    context.user_data["music_video_full_lyrics"] = {source_token: text}
+    return text
+
+
 def _music_video_semantic_kb(token: str, variant: int) -> InlineKeyboardMarkup:
     from neyrobot_prod import treatment as tr
     rows = [[InlineKeyboardButton("✅ Подходит", callback_data=f"mvsem:ok:{token}")]]
@@ -12609,11 +12776,12 @@ async def _music_video_semantic_idea(message, context, state: dict, user_id: int
     from neyrobot_prod import song_map as sm
     from neyrobot_prod import treatment as tr
     song = sm.SongMap.from_dict(state["song"])
-    music_brief, video_brief = _music_video_split_briefs(str(state["pending"]["prompt"]))
+    music_brief, _video_brief = _music_video_split_briefs(str(state["pending"]["prompt"]))
     try:
         raw = await ask_openai_text(
-            tr.build_request(song, music_brief=music_brief, video_brief=video_brief, previous=state["ideas"],
-                             user_idea=state.get("user_idea", "")),
+            tr.build_request(song, music_brief=music_brief, video_brief=state.get("wishes", ""),
+                             previous=state["ideas"], user_idea=state.get("user_idea", ""),
+                             full_lyrics=state.get("full_lyrics", ""), hero=state.get("hero") or {}),
             user_id=user_id, chat_id=message.chat_id,
             extra_system="You are a music-video director. Return one JSON object and no prose.",
         )
@@ -12659,8 +12827,16 @@ async def _music_video_semantic_stage(update, context, pending: dict, start_s: f
         await message.reply_text("В отрывке почти нет разборчивых слов, поэтому снимаю по утверждённому сценарию.")
         await _prepare_music_video_reference_review(update, context, pending, start_s)
         return
+    source_token = str(pending.get("source_token") or "")
+    hero, full_lyrics = await asyncio.gather(
+        _music_video_hero_profile(context, user_id), _music_video_full_lyrics(context, user_id, source_token))
+    _music_brief, video_brief = _music_video_split_briefs(str(pending["prompt"]))
+    wishes = "" if context.user_data.get("music_video_brief_auto") else _music_video_user_wishes(video_brief)
+    log.info("music video semantic inputs hero=%s full_lyrics_chars=%d wishes=%s", bool(hero), len(full_lyrics),
+             bool(wishes))
     state = {"token": uuid.uuid4().hex[:12], "pending": pending, "start_s": start_s,
-             "song": song.to_dict(), "ideas": [], "variant": 0, "busy": False}
+             "song": song.to_dict(), "ideas": [], "variant": 0, "busy": False,
+             "hero": hero, "full_lyrics": full_lyrics, "wishes": wishes}
     if not await _music_video_semantic_idea(message, context, state, user_id):
         context.user_data.pop("music_video_semantic", None)
         await message.reply_text("Не получилось придумать идею по тексту, поэтому снимаю по утверждённому сценарию.")
@@ -12675,7 +12851,8 @@ async def _music_video_semantic_build(update, context, state: dict) -> None:
     old_plan = pending["scene_plan"]
     message = update.effective_message
     user_id, chat_id = update.effective_user.id, message.chat_id
-    music_brief, video_brief = _music_video_split_briefs(str(pending["prompt"]))
+    music_brief, _video_brief = _music_video_split_briefs(str(pending["prompt"]))
+    video_brief = state.get("wishes", "")
     if state.get("user_idea"):
         video_brief = f"{video_brief}\nUSER'S OWN IDEA (binding): {state['user_idea']}".strip()
 
@@ -13233,7 +13410,7 @@ async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, sec
         return cached
     key = f"clip_{token}_scene_{idx}_extra_kling_v3_task_id"
     existing = (manifest.get("provider_tasks") or {}).get(key) or ""
-    prompt = ms.cutaway_render_prompt(contract, idx, "the singer", second_angle)
+    prompt = ms.cutaway_render_prompt(contract, idx, "the singer", second_angle, aspect=aspect)
     try:
         image_url = ""
         if not existing:
@@ -21310,7 +21487,18 @@ async def on_text(
         if edit in ("augment", "rewrite", "voice_rewrite"):
             current_duration = int(draft.get("duration") or _photo_clip_target_duration(draft["video_brief"]))
             selected_duration = current_duration if draft.get("duration_locked") else None
-            if edit == "augment":
+            if draft.get("semantic"):
+                # Spec v3: text or voice here are the user's wishes for the director, not a scenario.
+                music_brief, _old_video = _music_video_split_briefs(draft["prompt"])
+                wishes = " ".join((text or "").split())[:2500]
+                video_brief = _music_video_replace_aspect_field(
+                    _music_video_replace_duration_field(wishes, current_duration), draft["scene_plan"].aspect)
+                context.user_data.pop("music_video_brief_auto", None)
+                await _stage_music_video_draft(
+                    update, context, music_brief=music_brief, video_brief=video_brief,
+                    selected_duration_s=current_duration,
+                )
+            elif edit == "augment":
                 prompt = _merge_music_video_prompt(draft["prompt"], text)
                 await _stage_music_video_draft(
                     update, context, prompt, selected_duration_s=selected_duration
@@ -25065,7 +25253,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_video_source_callback, pattern=r"^mvsrc:(?:auto|manual|duration):[0-9a-f]{12}$"), group=0)
-    app.add_handler(CallbackQueryHandler(_on_music_video_draft_callback, pattern=r"^mv:(?:approve|augment|rewrite|auto|voice|dur10|dur15|dur30|dur60|dur90):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_draft_callback, pattern=r"^mv:(?:approve|augment|rewrite|auto|voice|dur10|dur15|dur30|dur60|dur90|ar916|ar169|ar11):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_artifact_callback, pattern=r"^mvfile:(?:audio|use|usecustom|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"), group=0)
 
     # 2b) Старые school:/work: callbacks, если такие кнопки ещё где-то используются

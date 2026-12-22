@@ -46,6 +46,30 @@ class SemanticHooksTest(unittest.TestCase):
             names = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
             self.assertIn("_music_video_fit_keyframe", names, name)
 
+    def test_format_choice_is_explicit_and_wins(self):
+        ns = {"re": re}
+        replace = _function("_music_video_replace_aspect_field", ns)
+        aspect = _function("_music_video_aspect", ns)
+        brief = replace("Длительность клипа: 30 секунд.\nВертикальный формат 9:16.\nкабинет", "16:9")
+        self.assertEqual(aspect("[MUSIC_BRIEF]\nпесня 4:3\n[VIDEO_BRIEF]\n" + brief), "16:9")
+        self.assertEqual(replace(brief, "1:1").count("Формат кадра"), 1)
+        self.assertEqual(aspect("без формата"), "9:16")
+
+    def test_semantic_card_buttons_match_the_draft_pattern(self):
+        ns = {"InlineKeyboardButton": InlineKeyboardButton, "InlineKeyboardMarkup": InlineKeyboardMarkup,
+              "MUSIC_VIDEO_ASPECTS": ("9:16", "16:9", "1:1")}
+        kb = _function("_music_video_semantic_draft_kb", ns)("0123456789ab", "16:9", duration_locked=False)
+        pattern = re.search(r'_on_music_video_draft_callback, pattern=r"([^"]+)"', SOURCE).group(1)
+        datas = [b.callback_data for row in kb.inline_keyboard for b in row]
+        self.assertTrue(all(re.match(pattern, d) for d in datas), datas)
+        self.assertIn("mv:ar169:0123456789ab", datas)
+        self.assertTrue(any(b.text.startswith("✅ ") and "16:9" in b.text for b in kb.inline_keyboard[0]))
+        self.assertNotIn("mv:auto:0123456789ab", datas)  # no second director on this card
+
+    def test_user_wishes_drop_system_lines(self):
+        wishes = _function("_music_video_user_wishes", {"re": re})
+        self.assertEqual(wishes("Формат кадра: 9:16.\nДлительность клипа: 30 секунд.\nкабинет с флагом"), "кабинет с флагом")
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")
