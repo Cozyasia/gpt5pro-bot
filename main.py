@@ -13185,6 +13185,12 @@ def _retime_shot_plan_on_phrases(plan, audio_bytes: bytes, duration_s: float):
     spans = vi.energy_spans(pcm, 16000, float(duration_s))
     cuts = ep.cut_points(spans, float(duration_s))
     old = [float(s.end_s) for s in plan.scenes[:-1]]
+    from neyrobot_prod import music_video_shots as ms
+    if ms.is_line_plan(plan):
+        # The semantic plan already cut on line starts (staging 22.12: the phrase retime moved
+        # them by 1-2 s); keep them, the cut points still place inserts and second angles.
+        log.info("music video edit plan: line cuts kept, cuts=%d scenes=%s", len(cuts), ep.describe(old, duration_s))
+        return plan, cuts
     new = ep.retime_bounds(old, cuts, float(duration_s))
     payload = json.loads(json.dumps(plan.as_dict()))  # tuples -> lists, as the validator expects
     edges = [0.0, *new, float(duration_s)]

@@ -50,6 +50,8 @@ def build_request(song: sm.SongMap, *, music_brief: str, video_brief: str, previ
         "recognisable place with telling details and props from that world; a viewer must understand it at a "
         "glance. Never use abstract or mood-only places (\"space of memory\", \"horizon\", \"cold room\", "
         "\"void\", \"field at dawn\" without a story reason).\n"
+        "- Self-check every location: if it could fit almost any song (an empty station, a wet street, a sunlit "
+        "room, a hilltop at sunset), replace it with a place that belongs to THIS song's world.\n"
         "- The idea is a short STORY told in pictures: what the hero does, where, and how it changes along the "
         "song, so it can be imagined at once. Say it plainly, without abstract words.\n"
         "- Images serve the meaning and emotion of the lines inside that concrete world; do not copy every word "
@@ -66,7 +68,7 @@ def build_request(song: sm.SongMap, *, music_brief: str, video_brief: str, previ
         '"locations": [{"name": "short English id", "name_ru": "2-4 Russian words", "scene_ru": "what we see '
         'there, one short concrete Russian sentence", "look": "concrete English '
         'description of the place, light and time of day", "meaning": "what it stands for", "sections": ["verse"]}], '
-        '"motifs": ["English"], "light": {"verse": "English", "chorus": "English"}, '
+        '"motifs": ["English"], "light": {"verse": "3-8 English words for this section only", "chorus": "3-8 words"}, '
         '"camera": {"low": "English", "medium": "English", "high": "English"}, "forbidden": ["English"], '
         f'"lines": [{{"id": "L1", "section": "{"|".join(SECTION_KINDS)}", "meaning": "short English", '
         f'"emotion": "{"|".join(mm.EMOTIONS)}"}}]}}\n'
@@ -120,7 +122,7 @@ def parse(raw: str, song: sm.SongMap) -> dict:
         "logline_ru": logline, "arc_ru": _text(data.get("arc_ru"), 300),
         "locations": locations,
         "motifs": [_text(m, 120) for m in (data.get("motifs") or []) if _text(m)][:3],
-        "light": _map(data.get("light"), sm.KINDS),
+        "light": {k: " ".join(v.split()[:10]).rstrip(",.;") for k, v in _map(data.get("light"), sm.KINDS).items()},
         "camera": _map(data.get("camera"), ("low", "medium", "high")),
         "forbidden": [_text(f, 120) for f in (data.get("forbidden") or []) if _text(f)][:6],
         "lines": lines,

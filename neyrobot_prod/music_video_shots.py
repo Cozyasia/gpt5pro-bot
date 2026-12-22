@@ -167,6 +167,12 @@ def action_line(index: int, shot: dict) -> str:
 
 
 CUTAWAY_AT = "CUTAWAY_AT: "  # world_state marker: clip time of the line the insert illustrates
+LINE_CUTS = "CUTS: song lines"  # world_state marker: boundaries already sit on the song's lines
+
+
+def is_line_plan(plan) -> bool:
+    """Semantic plan: its cuts were placed on line starts and must not be moved again."""
+    return any(LINE_CUTS in (getattr(s, "world_state", ()) or ()) for s in (getattr(plan, "scenes", None) or ()))
 
 
 def cutaway_at(contract) -> Optional[float]:
@@ -188,7 +194,8 @@ def mood_of(contract) -> str:
 
 
 def _world(contract) -> str:
-    return " | ".join(str(w) for w in (getattr(contract, "world_state", ()) or ()) if not str(w).startswith(CUTAWAY_AT))
+    return " | ".join(str(w) for w in (getattr(contract, "world_state", ()) or ())
+                      if not str(w).startswith(CUTAWAY_AT) and str(w) != LINE_CUTS)
 
 
 DEFAULT_CUTAWAY = ("a medium-wide view of the singer in the same place: a slow walk or a look into the distance, "
@@ -226,7 +233,7 @@ def cutaway_render_prompt(contract, index: int, role: str, second_angle: bool) -
 
 
 def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duration_s: int, aspect: str,
-                 vocal_start_s: Optional[float]) -> dict:
+                 vocal_start_s: Optional[float], line_cuts: bool = False) -> dict:
     """The strict ScenePlan JSON (validated afterwards by scene_plan_from_dict)."""
     start = 0.0 if vocal_start_s is None else float(vocal_start_s)
     scenes, done = [], []
@@ -241,6 +248,8 @@ def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duratio
         world = [f"LOCATION: {shot['location']}"]
         if shot["wardrobe"]:
             world.append(f"WARDROBE: {shot['wardrobe']}")
+        if line_cuts:
+            world.append(LINE_CUTS)
         if shot.get("cutaway_at") is not None and a < float(shot["cutaway_at"]) < b:
             world.append(f"{CUTAWAY_AT}{float(shot['cutaway_at']):.2f}")
         scenes.append({

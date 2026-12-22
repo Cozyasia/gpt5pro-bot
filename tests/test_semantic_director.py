@@ -74,6 +74,31 @@ class SemanticDirectorTest(unittest.TestCase):
         self.assertEqual(shots_mod.mood_of(plan.scenes[0]), "sad")
         self.assertNotIn("CUTAWAY_AT", shots_mod.shot_render_prompt(plan.scenes[0], 1, len(plan.scenes), "singer"))
 
+    def test_line_plan_keeps_its_cuts_through_the_phrase_retime(self):
+        import array
+        import ast
+        import logging
+        import pathlib
+        from neyrobot_prod import vocal_intervals as vi
+        payload, report = _plan(FakeAsk())
+        plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=30,
+                                    expected_aspect="9:16", require_lip_sync=True)
+        self.assertTrue(shots_mod.is_line_plan(plan))
+        self.assertNotIn("CUTS:", shots_mod.shot_render_prompt(plan.scenes[1], 2, len(plan.scenes), "singer"))
+        source = (pathlib.Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+        node = next(n for n in ast.parse(source).body
+                    if isinstance(n, ast.FunctionDef) and n.name == "_retime_shot_plan_on_phrases")
+        ns = {"json": json, "scene_plan_from_dict": scene_plan_from_dict, "log": logging.getLogger("t"),
+              "_ffmpeg_exe": lambda: "ffmpeg"}
+        exec(compile(ast.Module([node], []), "main.py", "exec"), ns)
+        original = vi.voice_band_pcm
+        vi.voice_band_pcm = lambda *a, **k: array.array("h", [0] * 16000 * 30)
+        try:
+            kept, _cuts = ns["_retime_shot_plan_on_phrases"](plan, b"x", 30)
+        finally:
+            vi.voice_band_pcm = original
+        self.assertIs(kept, plan)
+
     def test_lyrics_never_reach_prompts(self):
         payload, report = _plan(FakeAsk(copy_lyrics=True))
         text = json.dumps(payload, ensure_ascii=False)

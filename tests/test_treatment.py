@@ -18,7 +18,7 @@ RAW = json.dumps({
          "meaning": "the star above the city", "sections": ["chorus", "bogus"]},
         {"name": "", "look": "dropped"},
     ],
-    "motifs": ["a paper star"], "light": {"verse": "cold blue", "chorus": "warm gold", "x": "?"},
+    "motifs": ["a paper star"], "light": {"verse": "cold blue", "chorus": "begin with warm gold then move through neutral daylight into a red sunset at the end", "x": "?"},
     "camera": {"low": "slow push-in", "high": "orbit"},
     "forbidden": ["roses"],
     "lines": [{"id": "L1", "section": "verse", "meaning": "walking alone", "emotion": "nostalgic"},
@@ -44,12 +44,14 @@ class TreatmentTest(unittest.TestCase):
         self.assertEqual(t["lines"]["L3"]["emotion"], "")
         self.assertEqual(t["lines"]["L1"]["emotion"], "nostalgic")
         self.assertNotIn("x", t["light"])
+        self.assertLessEqual(len(t["light"]["chorus"].split()), 10)
         self.assertEqual(tr.labels(t), {"L1": "verse", "L3": "chorus"})
 
     def test_request_demands_concrete_world_and_binds_user_idea(self):
         req = tr.build_request(SONG, music_brief="", video_brief="", user_idea="кабинет с флагом, аллея памяти")
         self.assertIn("CONCRETE, not abstract", req)
         self.assertIn("horizon", req)  # named as a forbidden abstract place
+        self.assertIn("could fit almost any song", req)
         self.assertIn("USER'S OWN IDEA", req)
         self.assertIn("аллея памяти", req)
         self.assertNotIn("USER'S OWN IDEA", tr.build_request(SONG, music_brief="", video_brief=""))

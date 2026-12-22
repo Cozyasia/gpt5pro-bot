@@ -49,7 +49,7 @@ async def plan(*, song: sm.SongMap, treatment: dict, music_brief: str, video_bri
         problems.append(f"critic skipped: {type(exc).__name__}")
     problems += [f"after critic: {p}" for p in review.apply_rules(shot_list, blocks, song, treatment)]
     payload = shots_mod.plan_payload(shot_list, spans, duration_s=int(round(song.duration)), aspect=aspect,
-                                     vocal_start_s=start)
+                                     vocal_start_s=start, line_cuts=True)
     report = {
         "bounds": bounds,
         "sections": [f"{s.kind}@{s.start:.1f}" for s in song.sections],
