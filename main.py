@@ -10794,7 +10794,15 @@ async def _create_and_poll_i2v_bytes(
                 headers["Content-Type"] = "application/json"
                 if str(path).startswith("/runwayml/"):
                     headers["X-Runway-Version"] = RUNWAY_API_VERSION or "2024-11-06"
-                r = await client.post(f"{base_url}{path}", headers=headers, json=payload)
+                from neyrobot_prod import provider_errors as _perr
+                try:
+                    r = await client.post(
+                        f"{base_url}{path}", headers=headers, json=payload,
+                        timeout=httpx.Timeout(_perr.CREATE_READ_TIMEOUT_S, connect=40.0),
+                    )
+                except (httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ReadError) as create_exc:
+                    log.warning("%s create got no answer: %r", caption, create_exc)
+                    raise _perr.ProviderCreateUncertain(_perr.uncertain_message(caption, create_exc)) from create_exc
                 if r.status_code >= 400:
                     last_err = f"POST {path} → {r.status_code}: {_api_error_preview(r)}"
                     log.warning("%s create failed: %s", caption, last_err)
@@ -10837,8 +10845,10 @@ async def _create_and_poll_i2v_bytes(
                     max_wait_s=max_wait_s, output_path=output_path,
                 )
             except Exception as e:
-                last_err = str(e)
-                log.warning("%s create/poll exception: %s", caption, e)
+                if type(e).__name__ == "ProviderCreateUncertain":
+                    raise
+                last_err = str(e) or repr(e)
+                log.warning("%s create/poll exception: %r", caption, e)
                 continue
     raise RuntimeError(last_err or f"{caption}: no result")
 
@@ -13305,8 +13315,11 @@ async def _start_vocal_clip(
                                     )
                                 except Exception as avatar_exc:
                                     # A refused create (no task id) cost nothing: render this shot with Kling 3.0
-                                    # and the separate lip-sync pass. A started avatar task is never replaced.
+                                    # and the separate lip-sync pass. A started avatar task is never replaced,
+                                    # and neither is a create that got no answer (a task may exist).
                                     if (manifest.get("provider_tasks") or {}).get(avatar_task_key):
+                                        raise
+                                    if type(avatar_exc).__name__ == "ProviderCreateUncertain":
                                         raise
                                     log.warning("Kling Avatar refused scene %s before a task existed, using Kling 3.0 + lip-sync: %s", idx, avatar_exc)
                                     avatar_scene = None
