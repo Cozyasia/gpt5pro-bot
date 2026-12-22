@@ -1,0 +1,68 @@
+import json
+import unittest
+
+from neyrobot_prod import song_map as sm
+from neyrobot_prod import treatment as tr
+from tests.test_song_map import PAYLOAD
+
+SONG = sm.build(PAYLOAD, 30)
+
+RAW = json.dumps({
+    "logline_ru": "Последняя ночь в городе перед расставанием.",
+    "arc_ru": "От воспоминаний к принятию.",
+    "locations": [
+        {"name": "night street", "name_ru": "Ночная улица", "look": "empty wet street, sodium lamps, night",
+         "meaning": "loneliness", "sections": ["verse"]},
+        {"name": "rooftop", "name_ru": "Крыша", "look": "rooftop over the city at night, city lights",
+         "meaning": "the star above the city", "sections": ["chorus", "bogus"]},
+        {"name": "", "look": "dropped"},
+    ],
+    "motifs": ["a paper star"], "light": {"verse": "cold blue", "chorus": "warm gold", "x": "?"},
+    "camera": {"low": "slow push-in", "high": "orbit"},
+    "forbidden": ["roses"],
+    "lines": [{"id": "L1", "section": "verse", "meaning": "walking alone", "emotion": "nostalgic"},
+              {"id": "L3", "section": "chorus", "meaning": "she is his light", "emotion": "WEIRD"},
+              {"id": "L99", "section": "verse"}],
+})
+
+
+class TreatmentTest(unittest.TestCase):
+    def test_request_has_lines_rules_and_previous_ideas(self):
+        req = tr.build_request(SONG, music_brief="поп", video_brief="ночной город", previous=["идея А"])
+        self.assertIn("L3", req)
+        self.assertIn("ты моя звезда", req)
+        self.assertIn("SAME location", req)
+        self.assertIn("идея А", req)
+        self.assertIn("ночной город", req)
+
+    def test_parse_validates_and_fills_every_line(self):
+        t = tr.parse("prefix " + RAW, SONG)
+        self.assertEqual([loc["name"] for loc in t["locations"]], ["night street", "rooftop"])
+        self.assertEqual(t["locations"][1]["sections"], ["chorus"])
+        self.assertEqual(set(t["lines"]), {ln.id for ln in SONG.lines})
+        self.assertEqual(t["lines"]["L3"]["emotion"], "")
+        self.assertEqual(t["lines"]["L1"]["emotion"], "nostalgic")
+        self.assertNotIn("x", t["light"])
+        self.assertEqual(tr.labels(t), {"L1": "verse", "L3": "chorus"})
+
+    def test_parse_rejects_without_location_or_idea(self):
+        with self.assertRaises(ValueError):
+            tr.parse(json.dumps({"logline_ru": "x", "locations": []}), SONG)
+        with self.assertRaises(ValueError):
+            tr.parse(json.dumps({"locations": [{"name": "a", "look": "b"}]}), SONG)
+        with self.assertRaises(ValueError):
+            tr.parse("no json", SONG)
+
+    def test_message_escapes_and_collapses_lyrics(self):
+        t = tr.parse(RAW, SONG)
+        t["logline_ru"] = "<b>атака</b>"
+        msg = tr.message_html(t, SONG, variant=2)
+        self.assertIn("&lt;b&gt;атака", msg)
+        self.assertIn("<blockquote expandable>", msg)
+        self.assertIn("ты моя звезда над городом", msg)
+        self.assertIn("вариант 2", msg)
+        self.assertIn("Ночная улица", msg)
+
+
+if __name__ == "__main__":
+    unittest.main()
