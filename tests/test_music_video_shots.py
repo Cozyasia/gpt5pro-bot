@@ -18,10 +18,10 @@ def _model_answer(count, types=None, faces=None):
 class TimelineTest(unittest.TestCase):
     def test_lengths(self):
         self.assertEqual(ms.shot_lengths(10, 9), [10])
-        self.assertEqual(ms.shot_lengths(15, 9), [5, 5, 5])
-        self.assertEqual(ms.shot_lengths(30, 9), [5] * 6)
-        self.assertEqual(ms.shot_lengths(33, 9), [5, 5, 5, 5, 5, 8])
-        self.assertEqual(ms.shot_lengths(60, 9), [10] * 6)
+        self.assertEqual(ms.shot_lengths(15, 9), [8, 7])
+        self.assertEqual(ms.shot_lengths(30, 9), [8, 8, 7, 7])
+        self.assertEqual(ms.shot_lengths(33, 9), [7, 7, 7, 6, 6])
+        self.assertEqual(ms.shot_lengths(60, 9), [8, 8, 8, 8, 7, 7, 7, 7])
         self.assertEqual(sum(ms.shot_lengths(47, 9)), 47)
         self.assertTrue(all(2 <= x <= 10 for x in ms.shot_lengths(47, 9)))
 
@@ -38,22 +38,22 @@ class PlanTest(unittest.TestCase):
         payload = ms.plan_payload(shots, spans, duration_s=duration, aspect="9:16", vocal_start_s=vocal_start)
         return scene_plan_from_dict(payload, expected_duration_s=duration, expected_aspect="9:16", require_lip_sync=True)
 
-    def test_thirty_seconds_validates_as_six_shots_with_cuts(self):
+    def test_thirty_seconds_validates_as_four_location_blocks(self):
         plan = self._plan(30, 0.0)
-        self.assertEqual(len(plan.scenes), 6)
+        self.assertEqual(len(plan.scenes), 4)
         self.assertTrue(ms.is_shot_plan(plan))
-        self.assertEqual([s.has_lip_sync for s in plan.scenes], [False, True] * 3)  # only performance shots sing
+        self.assertEqual([s.has_lip_sync for s in plan.scenes], [False, True] * 2)  # only performance shots sing
         self.assertIn("LOCATION: place 2", plan.scenes[1].world_state[0])
 
     def test_no_singing_before_vocals(self):
-        plan = self._plan(30, 12.0, types=["performance"] * 6)
+        plan = self._plan(30, 17.0, types=["performance"] * 4)
         self.assertFalse(plan.scenes[0].has_lip_sync)
         self.assertFalse(plan.scenes[1].has_lip_sync)
         self.assertTrue(any(s.has_lip_sync for s in plan.scenes))
 
     def test_all_story_answer_still_gets_singing(self):
-        plan = self._plan(30, 0.0, types=["story"] * 6)
-        self.assertGreaterEqual(sum(s.has_lip_sync for s in plan.scenes), 3)
+        plan = self._plan(30, 0.0, types=["story"] * 4)
+        self.assertGreaterEqual(sum(s.has_lip_sync for s in plan.scenes), 2)
 
     def test_wrong_shot_count_is_rejected(self):
         with self.assertRaises(ValueError):
@@ -62,10 +62,10 @@ class PlanTest(unittest.TestCase):
 
 class StorySingingTest(unittest.TestCase):
     def test_only_performance_shots_sing_and_story_lips_stay_closed(self):
-        spans = ms.timeline(15, 9)
+        spans = ms.timeline(24, 9)
         shots = ms.parse_shots(_model_answer(3, ["story", "performance", "story"], ["visible", "visible", "hidden"]), 3)
-        payload = ms.plan_payload(shots, spans, duration_s=15, aspect="9:16", vocal_start_s=0.0)
-        plan = scene_plan_from_dict(payload, expected_duration_s=15, expected_aspect="9:16")
+        payload = ms.plan_payload(shots, spans, duration_s=24, aspect="9:16", vocal_start_s=0.0)
+        plan = scene_plan_from_dict(payload, expected_duration_s=24, expected_aspect="9:16")
         self.assertEqual([s.has_lip_sync for s in plan.scenes], [False, True, False])
         story = ms.shot_render_prompt(plan.scenes[0], 1, 3, "r")
         self.assertIn("NOT singing: lips closed", story)
@@ -92,7 +92,7 @@ class PromptTest(unittest.TestCase):
     def test_request_lists_fixed_timeline(self):
         text = ms.build_request(music_brief="m", video_brief="v", duration_s=15,
                                 spans=ms.timeline(15, 9), vocal_start_s=0.0)
-        self.assertIn("shot 3: 10-15 s", text)
+        self.assertIn("shot 2: 8-15 s", text)
 
     def test_single_scene_plan_is_not_shot_mode(self):
         class P:

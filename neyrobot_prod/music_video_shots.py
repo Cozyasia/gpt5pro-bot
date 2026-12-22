@@ -31,27 +31,23 @@ def shots_enabled(env: Optional[dict] = None) -> bool:
     return str(source.get("MUSIC_VIDEO_SHOT_LIST", "1")).strip().lower() not in ("0", "false", "no", "off")
 
 
+TARGET_SCENE_S = 8  # one location block; cuts inside it come from edit_plan (inserts, second angle)
+
+
 def shot_lengths(duration_s: int, max_shots: int) -> list[int]:
-    """Shot lengths of 5 s, or 10 s when 5 s shots would exceed max_shots.
-    A remainder is merged into the last shot (never above 10 s) or kept as its own short shot."""
+    """Scene (location block) lengths of about 8 s, whole seconds, at most 10 s each.
+
+    8 s blocks leave room to move every boundary onto a sung phrase (edit_plan.retime_bounds):
+    6 blocks of exactly 10 s for 60 s left none, so cuts fell on a timer.
+    """
     duration = int(duration_s)
     if duration <= 10:
         return [duration]
-    base = 5 if math.ceil(duration / 5) <= max_shots else 10
-    count = duration // base
-    lengths = [base] * count
-    rest = duration - base * count
-    if rest:
-        if lengths[-1] + rest <= 10:
-            lengths[-1] += rest
-        else:
-            lengths.append(rest)
-    if len(lengths) > max_shots:
+    count = max(math.ceil(duration / TARGET_SCENE_S), math.ceil(duration / 10))
+    if count > max_shots:
         raise ValueError(f"{duration} s needs more than {max_shots} shots")
-    if lengths[-1] < 2:  # too short to render: borrow from the previous shot
-        lengths[-2] -= 2 - lengths[-1]
-        lengths[-1] = 2
-    return lengths
+    base, rest = divmod(duration, count)
+    return [base + 1] * rest + [base] * (count - rest)
 
 
 def timeline(duration_s: int, max_shots: int) -> list[tuple[float, float]]:
@@ -78,7 +74,10 @@ def build_request(*, music_brief: str, video_brief: str, duration_s: int,
         "or flashbacks, and show the story of the song, as long as everything follows the user's briefs and the song's "
         "meaning. Do not add other named people, brands or text on screen. "
         "Two shot types: 'performance' = the singer sings to camera, medium close-up (chest up), face fully visible; "
-        "'story' = cinematic action with camera and body movement; the singer may keep singing while moving. "
+        "'story' = cinematic action with camera and body movement; the singer does NOT sing (lips closed). "
+        "Every shot is a location block that the editor cuts on the song's phrases: give each shot a 'cutaway' = "
+        "a second, short beat in the SAME location seen medium or wide (a gesture, a walk, a look, a detail of the "
+        "place), lips closed; for a story shot the cutaway is a second camera angle of the same moment. "
         "For every shot set face: 'visible' when the face is seen frontally, three-quarter or in profile, "
         "'hidden' when the singer is seen from behind, silhouetted or too far to see the mouth. "
         "Shot 1 is the reference frame the user approves: it must show the singer's face (face: 'visible'), "
@@ -93,7 +92,7 @@ def build_request(*, music_brief: str, video_brief: str, duration_s: int,
         f"Duration: {int(duration_s)} s. Vocal start: {vocal_start_s if vocal_start_s is not None else 'unknown'} s.\n"
         f"Timeline (fixed, do not change):\n{shot_lines}\n"
         'Return ONE JSON object: {"shots": [{"shot": 1, "type": "performance|story", "face": "visible|hidden", "location": "...", '
-        '"wardrobe": "...", "camera": "...", "action": "...", "start_state": "...", "end_state": "..."}]} '
+        '"wardrobe": "...", "camera": "...", "action": "...", "cutaway": "...", "start_state": "...", "end_state": "..."}]} '
         f"with exactly {len(spans)} shots.\n\n"
         f"MUSIC BRIEF:\n{(music_brief or '').strip()[:1500]}\n\nVIDEO BRIEF:\n{(video_brief or '').strip()[:2500]}"
     )
@@ -123,6 +122,7 @@ def parse_shots(raw: str, count: int) -> list[dict]:
             "wardrobe": _text(shot.get("wardrobe"), 200) or SAME_WARDROBE,
             "camera": _text(shot.get("camera"), 200),
             "action": _text(shot.get("action"), 400),
+            "cutaway": _text(shot.get("cutaway"), 240),
             "start_state": _text(shot.get("start_state"), 300),
             "end_state": _text(shot.get("end_state"), 300),
         }
@@ -160,7 +160,42 @@ def assign_performance(shots: list[dict], spans: list[tuple[float, float]], voca
 
 def action_line(index: int, shot: dict) -> str:
     return (f"{SHOT_PREFIX}{index} | TYPE: {shot['type']} | FACE: {shot.get('face', 'visible')} | LOCATION: {shot['location']} | "
-            f"CAMERA: {shot['camera'] or 'steady'} | ACTION: {shot['action']}")
+            f"CAMERA: {shot['camera'] or 'steady'} | ACTION: {shot['action']}"
+            + (f" | CUTAWAY: {shot['cutaway']}" if shot.get("cutaway") else ""))
+
+
+DEFAULT_CUTAWAY = ("a medium-wide view of the singer in the same place: a slow walk or a look into the distance, "
+                   "lips closed")
+
+
+def cutaway_of(contract) -> str:
+    """The shot director's cutaway beat for this location, or a neutral default."""
+    action = str(getattr(contract, "action", "") or "")
+    if " | CUTAWAY: " in action:
+        return action.split(" | CUTAWAY: ", 1)[1].strip() or DEFAULT_CUTAWAY
+    return DEFAULT_CUTAWAY
+
+
+def location_of(contract) -> str:
+    for item in getattr(contract, "world_state", ()) or ():
+        if str(item).startswith("LOCATION: "):
+            return str(item)[len("LOCATION: "):]
+    return "the same location"
+
+
+def cutaway_render_prompt(contract, index: int, role: str, second_angle: bool) -> str:
+    """Keyframe/video direction for the insert (or the second story angle) of a location block."""
+    beat = "SECOND CAMERA ANGLE of the same moment" if second_angle else "CUTAWAY"
+    return (
+        f"MUSIC VIDEO — SHOT {index} {beat}. Same location as the shot: {location_of(contract)}. "
+        f"ACTION: {cutaway_of(contract)}. FRAMING: medium or wide, a different camera angle from the main shot; "
+        "the singer is NOT singing: lips closed, no talking. "
+        f"WORLD: {' | '.join(getattr(contract, 'world_state', ()) or ())}. ROLE: {role}. "
+        "IDENTITY: keep the exact face, young age, face fullness, soft jawline, smooth skin, skin tone, hairline and "
+        f"outfit of FACE_FRONT / BODY_FULL. {SINGLE_TAKE} "
+        "Photorealistic, cinematic music-video look; no text, no subtitles, no captions, no logos, no watermark. "
+        "ONE single full-frame VERTICAL 9:16 image; never a collage, split screen, panels, borders or letterbox."
+    )
 
 
 def plan_payload(shots: list[dict], spans: list[tuple[float, float]], *, duration_s: int, aspect: str,

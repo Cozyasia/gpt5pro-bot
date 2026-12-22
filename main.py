@@ -11168,7 +11168,8 @@ def _normalize_vocal_clip_vertical_file_sync(
     cmd = [
         ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-i", video_path,
         "-filter_complex", graph, "-map", "[v]", "-an",
-        "-t", str(max(1, int(target_duration_s))),
+        "-t", (f"{max(1.0, float(target_duration_s)):.4f}" if float(target_duration_s) != int(target_duration_s)
+               else str(max(1, int(target_duration_s)))),
         "-c:v", "libx264", "-preset", FFMPEG_MUX_REENCODE_PRESET,
         "-crf", "21", "-pix_fmt", "yuv420p", "-movflags", "+faststart", output_path,
     ]
@@ -12942,6 +12943,65 @@ async def _run_vocal_scene_kling_v3(*, image_url, prompt, scene_seconds, aspect,
         return fh.read()
 
 
+def _retime_shot_plan_on_phrases(plan, audio_bytes: bytes, duration_s: float):
+    """Move shot-plan scene boundaries onto sung phrases (edit_plan); returns (plan, cut points)."""
+    from neyrobot_prod import edit_plan as ep, vocal_intervals as vi
+    pcm = vi.voice_band_pcm(audio_bytes, ffmpeg=_ffmpeg_exe())
+    spans = vi.energy_spans(pcm, 16000, float(duration_s))
+    cuts = ep.cut_points(spans, float(duration_s))
+    old = [float(s.end_s) for s in plan.scenes[:-1]]
+    new = ep.retime_bounds(old, cuts, float(duration_s))
+    payload = json.loads(json.dumps(plan.as_dict()))  # tuples -> lists, as the validator expects
+    edges = [0.0, *new, float(duration_s)]
+    vocal_start = float(payload.get("vocal_start_s") or 0.0)
+    for scene, a, b in zip(payload["scenes"], edges, edges[1:]):
+        scene["start_s"], scene["end_s"] = a, b
+        if scene.get("lip_sync_start_s") is not None:
+            lip = max(a, vocal_start)
+            scene["lip_sync_start_s"], scene["lip_sync_end_s"] = (lip, b) if b - lip >= 2.0 else (None, None)
+    retimed = scene_plan_from_dict(
+        payload, expected_duration_s=plan.duration_s, expected_aspect=plan.aspect,
+        require_lip_sync=any(s.has_lip_sync for s in plan.scenes),
+    )
+    log.info("music video edit plan: cuts=%d scenes=%s", len(cuts), ep.describe(new, duration_s))
+    return retimed, cuts
+
+
+async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, seconds, second_angle, work_dir,
+                                   user_id, token, manifest, provider_state, load_job_file_path, save_job_path,
+                                   mood_text=""):
+    """Insert (cutaway) or second story angle of one location block: its own keyframe + one Kling 3.0
+    take of `seconds` (billed 5 s). Checkpointed and resumable; None = the block keeps its main take."""
+    from neyrobot_prod import music_video_shots as ms, vocal_scene_engine as vse
+    name = f"scene_{idx:02d}_extra"
+    cached = load_job_file_path(user_id, token, name, "mp4")
+    if cached:
+        return cached
+    key = f"clip_{token}_scene_{idx}_extra_kling_v3_task_id"
+    existing = (manifest.get("provider_tasks") or {}).get(key) or ""
+    prompt = ms.cutaway_render_prompt(contract, idx, "the singer", second_angle)
+    try:
+        image_url = ""
+        if not existing:
+            frame = await synth_fn(refs["face_front"], refs["face_3q"], refs["body_full"], refs["scene_reference"], prompt)
+            if not frame:
+                return None
+            frame = await asyncio.to_thread(ms.fit_image_to_aspect, frame, aspect)
+            image_url = _provider_input_url_from_bytes(frame, f"music_video_extra_{idx:02d}.jpg")
+        video = await _run_vocal_scene_kling_v3(
+            image_url=image_url, prompt=vse.kling_scene_prompt(prompt, False, mood_text),
+            scene_seconds=float(seconds), aspect=aspect, work_dir=work_dir, idx=100 + idx,
+            existing_task_id=existing, on_task_id=lambda task_id: provider_state(key, task_id),
+        )
+        if not video:
+            return None
+        path = await asyncio.to_thread(_write_video_segment_file, work_dir, 100 + idx, video)
+        return await asyncio.to_thread(save_job_path, user_id, token, name, "mp4", path)
+    except Exception as exc:
+        log.warning("music video block %s extra skipped, keeping the main take: %r", idx, exc)
+        return None
+
+
 async def _start_vocal_clip(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -13270,6 +13330,18 @@ async def _start_vocal_clip(
                     update, safe_audio, target_duration, user_id=user_id, token=clip_checkpoint_token,
                     manifest=manifest, provider_state=provider_state,
                 )
+            edit_cuts: list[float] = []
+            shot_mode = bool(
+                high_fidelity and scene_plan is not None
+                and __import__('neyrobot_prod.music_video_shots', fromlist=['is_shot_plan']).is_shot_plan(scene_plan)
+            )
+            if shot_mode:
+                try:
+                    scene_plan, edit_cuts = await asyncio.to_thread(
+                        _retime_shot_plan_on_phrases, scene_plan, driver_audio_source, target_duration,
+                    )
+                except Exception as retime_exc:
+                    log.warning("music video edit plan skipped, keeping the original cuts: %r", retime_exc)
             finalize_td = tempfile.TemporaryDirectory(prefix="neyro_vocal_finalize_")
             try:
                 segment_paths: list[str] = []
@@ -13282,12 +13354,45 @@ async def _start_vocal_clip(
                     continuation_bytes, continuation_url = scene_img_bytes, keyframe_url
                     for idx in range(1, scene_count + 1):
                         dur_s = (
+                            float(scene_plan.scenes[idx - 1].duration_s) if shot_mode else
                             int(round(scene_plan.scenes[idx - 1].duration_s))
                             if scene_plan is not None else min(scene_s, max(2, target_duration - (idx - 1) * scene_s))
                         )
                         ready_name, base_name = f"scene_{idx:02d}_ready", f"scene_{idx:02d}_base"
                         ready_path = load_job_file_path(user_id, clip_checkpoint_token, ready_name, "mp4")
                         base_path = load_job_file_path(user_id, clip_checkpoint_token, base_name, "mp4")
+                        # Edit inside the location block (edit_plan): a performance block gets one cutaway
+                        # over a middle phrase, a story block over 5 s gets a second 5 s angle. The extra
+                        # take renders concurrently with the main take.
+                        block_window = block_split = None
+                        block_extra_task = None
+                        base_seconds = dur_s
+                        if shot_mode:
+                            from neyrobot_prod import edit_plan as _ep, music_video_shots as _ms_blk
+                            from neyrobot_prod import vocal_scene_engine as _vse_blk
+                            _blk = scene_plan.scenes[idx - 1]
+                            _blk_a, _blk_b = float(_blk.start_s), float(_blk.end_s)
+                            if _ms_blk.is_performance(_blk) and _vse_blk.vocal_scene_engine() == "avatar":
+                                block_window = _ep.cutaway_window(_blk_a, _blk_b, edit_cuts)
+                            elif not _ms_blk.is_performance(_blk):
+                                block_split = _ep.story_split(_blk_a, _blk_b, edit_cuts)
+                                if block_split is not None:
+                                    base_seconds = block_split - _blk_a
+                            extra_seconds = (
+                                block_window[1] - block_window[0] if block_window else
+                                _blk_b - block_split if block_split is not None else 0.0
+                            )
+                            log.info("scene %s block %.2f-%.2f window=%s split=%s", idx, _blk_a, _blk_b,
+                                     block_window, block_split)
+                            if extra_seconds and not ready_path:
+                                block_extra_task = asyncio.create_task(_music_video_block_extra(
+                                    idx=idx, contract=_blk, refs=refs, synth_fn=synth_fn, aspect=_music_video_aspect(prompt),
+                                    seconds=extra_seconds, second_angle=block_split is not None, work_dir=finalize_td.name,
+                                    user_id=user_id, token=clip_checkpoint_token, manifest=manifest,
+                                    provider_state=provider_state, load_job_file_path=load_job_file_path,
+                                    save_job_path=save_job_path,
+                                    mood_text=__import__('neyrobot_prod.music_mood', fromlist=['scene_lines']).scene_lines(clip_mood),
+                                ))
                         if ready_path:
                             scene_path = ready_path
                             await update.effective_message.reply_text(f"♻️ Сцена {idx}/{scene_count}: использую готовый checkpoint.")
@@ -13345,7 +13450,7 @@ async def _start_vocal_clip(
                                             and not _shot_mod.is_performance(scene_plan.scenes[idx - 1])
                                         ),
                                     ),
-                                    scene_seconds=dur_s, aspect=aspect,
+                                    scene_seconds=base_seconds, aspect=aspect,
                                     work_dir=finalize_td.name, idx=idx,
                                     existing_task_id=(manifest.get("provider_tasks") or {}).get(f"clip_{clip_checkpoint_token}_scene_{idx}_kling_v3_task_id"),
                                     on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_v3_task_id", task_id),
@@ -13410,6 +13515,24 @@ async def _start_vocal_clip(
                             elif not ready_path:
                                 log.info("scene %s rendered without lip-sync pass (avatar=%s, planned=%s)", idx,
                                          idx in avatar_scene_indexes, contract.has_lip_sync)
+                            if shot_mode and not ready_path and (block_window or block_split is not None):
+                                from neyrobot_prod import block_edit as _be
+                                extra_path = await block_extra_task if block_extra_task else None
+                                _a, _b = float(contract.start_s), float(contract.end_s)
+                                composed = os.path.join(finalize_td.name, f"scene_{idx:02d}_block.mp4")
+                                if extra_path:
+                                    pieces = _be.plan_pieces(scene_path, extra_path, _a, _b, window=block_window, split=block_split)
+                                    await asyncio.to_thread(_be.compose, pieces, composed, aspect=aspect, ffmpeg=_ffmpeg_exe())
+                                    log.info("scene %s block cut: %s", idx, [(round(p[1], 2), round(p[2], 2)) for p in pieces])
+                                    scene_path = composed
+                                elif block_split is not None:
+                                    # Second angle failed: stretch the first take over the block (at most 2x).
+                                    await asyncio.to_thread(_be.compose, [(scene_path, 0.0, base_seconds)], composed,
+                                                            aspect=aspect, ffmpeg=_ffmpeg_exe(), slow_fill_to=_b - _a)
+                                    log.info("scene %s block without second angle, slowed to fill", idx)
+                                    scene_path = composed
+                            elif block_extra_task and not block_extra_task.done():
+                                block_extra_task.cancel()
                             if not ready_path:
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
                                 checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_ready")
@@ -13476,7 +13599,7 @@ async def _start_vocal_clip(
                 async with _music_video_finalize_semaphore:
                     from neyrobot_prod.vocal_scene_validation import validate_duration, validate_scene_sequence
                     scene_durations = (
-                        [int(round(scene.duration_s)) for scene in scene_plan.scenes]
+                        [float(scene.duration_s) if shot_mode else int(round(scene.duration_s)) for scene in scene_plan.scenes]
                         if scene_plan is not None else
                         [min(scene_s, max(2, target_duration - i * scene_s)) for i in range(len(segment_paths))]
                     )
