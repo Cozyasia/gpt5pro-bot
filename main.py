@@ -11707,6 +11707,20 @@ def _vocal_clip_provider_cost_usd(duration_s: int, lip_sync_jobs: int, provider:
     return round(visual + lipsync, 4)
 
 
+def _vocal_clip_reserve_usd(scene_plan, duration_s: int, lip_sync_jobs: int, provider: str = "kling") -> float:
+    """Charge basis: the larger of the legacy per-second reserve and the per-block cost of a
+    phrase-cut shot plan (avatar + cutaways + 5 s angles + keyframes), so no layout runs at a loss."""
+    legacy = _vocal_clip_provider_cost_usd(duration_s, lip_sync_jobs, provider)
+    try:
+        from neyrobot_prod import clip_cost, music_video_shots as ms
+        if scene_plan is not None and ms.is_shot_plan(scene_plan):
+            blocks = [(float(s.duration_s), ms.is_performance(s)) for s in scene_plan.scenes]
+            return round(max(legacy, clip_cost.plan_cost_usd(blocks)), 4)
+    except Exception as exc:
+        log.warning("shot plan cost estimate failed, using the legacy reserve: %r", exc)
+    return legacy
+
+
 def _vocal_artifact_path(user_id: int, token: str, kind: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{12}", token or "") or kind not in ("audio", "video"):
         raise ValueError("invalid vocal artifact reference")
@@ -13733,7 +13747,7 @@ async def _start_vocal_clip(
     await _try_pay_then_do(
         update, context, update.effective_user.id,
         "seedance" if saved_source else "suno",
-        _vocal_clip_provider_cost_usd(target_duration, len(planned_lipsync) or scene_count, lipsync_provider)
+        _vocal_clip_reserve_usd(scene_plan, target_duration, len(planned_lipsync) or scene_count, lipsync_provider)
         if saved_source else SUNO_COST_USD,
         _job,
         remember_kind="vocal_cinematic_clip_identity_pack",
