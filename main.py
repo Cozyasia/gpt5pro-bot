@@ -13652,6 +13652,12 @@ async def _start_vocal_clip(
                             raise RuntimeError(f"Не удалось нормализовать сцену {index}.")
                         await asyncio.to_thread(validate_duration, normalized, duration, exact=True)
                         normalized_paths.append(normalized)
+                    if shot_mode:
+                        try:
+                            from neyrobot_prod import grade as _grade
+                            normalized_paths = await asyncio.to_thread(_grade.match_to_first, normalized_paths, _ffmpeg_exe())
+                        except Exception as grade_exc:
+                            log.warning("music video colour match skipped: %r", grade_exc)
                     joined_path = os.path.join(finalize_td.name, "joined.mp4")
                     joined_path = await asyncio.to_thread(
                         _concat_video_segment_files_sync, normalized_paths, target_duration, joined_path
