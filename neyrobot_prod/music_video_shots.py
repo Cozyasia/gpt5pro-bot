@@ -63,6 +63,7 @@ def timeline(duration_s: int, max_shots: int) -> list[tuple[float, float]]:
 
 
 SAME_WARDROBE = "same as reference"
+FIRST_SHOT_FACE = "The singer faces the camera, face fully visible and lit (never from behind)."
 
 
 def build_request(*, music_brief: str, video_brief: str, duration_s: int,
@@ -78,6 +79,8 @@ def build_request(*, music_brief: str, video_brief: str, duration_s: int,
         "'story' = cinematic action with camera and body movement; the singer may keep singing while moving. "
         "For every shot set face: 'visible' when the face is seen frontally, three-quarter or in profile, "
         "'hidden' when the singer is seen from behind, silhouetted or too far to see the mouth. "
+        "Shot 1 is the reference frame the user approves: it must show the singer's face (face: 'visible'), "
+        "never a back view or silhouette. "
         "Alternate types; use performance where vocals are strong; open with a story shot when vocals start later. "
         "Write location, wardrobe, camera, action, start_state and end_state in English, short and concrete. "
         "You cannot see the reference photos, so never describe the outfit yourself: set wardrobe to exactly "
@@ -122,6 +125,11 @@ def parse_shots(raw: str, count: int) -> list[dict]:
         if not item["location"] or not item["action"]:
             raise ValueError(f"shot {i} needs a location and an action")
         out.append(item)
+    # Shot 1 is the keyframe the user approves; a back-to-camera opening (seen on
+    # staging) left nothing to check. Its face is always visible.
+    if out[0]["face"] != "visible":
+        out[0]["face"] = "visible"
+        out[0]["action"] = (FIRST_SHOT_FACE + " " + out[0]["action"])[:400]
     return out
 
 

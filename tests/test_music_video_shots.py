@@ -42,7 +42,7 @@ class PlanTest(unittest.TestCase):
         plan = self._plan(30, 0.0)
         self.assertEqual(len(plan.scenes), 6)
         self.assertTrue(ms.is_shot_plan(plan))
-        self.assertEqual([s.has_lip_sync for s in plan.scenes], [False, True] * 3)
+        self.assertEqual([s.has_lip_sync for s in plan.scenes], [True, True, False, True, False, True])  # shot 1 always shows the face
         self.assertIn("LOCATION: place 2", plan.scenes[1].world_state[0])
 
     def test_no_singing_before_vocals(self):
@@ -70,6 +70,17 @@ class StorySingingTest(unittest.TestCase):
         self.assertEqual([ms.is_performance(s) for s in plan.scenes], [False, True, False])
         self.assertIn("sings while moving", ms.shot_render_prompt(plan.scenes[0], 1, 3, "r"))
         self.assertIn("mouth not singing", ms.shot_render_prompt(plan.scenes[2], 3, 3, "r"))
+
+    def test_first_shot_always_shows_the_face(self):
+        raw = json.dumps({"shots": [
+            {"type": "story", "face": "hidden", "location": "room", "action": "stands with his back to camera at the window"},
+            {"type": "story", "face": "hidden", "location": "street", "action": "walks away"}]})
+        shots = ms.parse_shots(raw, 2)
+        self.assertEqual(shots[0]["face"], "visible")
+        self.assertTrue(shots[0]["action"].startswith(ms.FIRST_SHOT_FACE))
+        self.assertEqual(shots[1]["face"], "hidden")
+        text = ms.build_request(music_brief="m", video_brief="v", duration_s=15, spans=ms.timeline(15, 9), vocal_start_s=0.0)
+        self.assertIn("Shot 1 is the reference frame", text)
 
     def test_missing_wardrobe_means_same_as_reference(self):
         raw = json.dumps({"shots": [{"type": "story", "location": "l", "action": "a"}]})
