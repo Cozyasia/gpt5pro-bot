@@ -84,15 +84,47 @@ class SemanticHooksTest(unittest.TestCase):
         self.assertNotIn("_oai_text_client", names)
 
     def test_refused_avatar_shot_gets_no_lip_sync_pass(self):
-        self.assertIn("and idx not in avatar_refused_indexes):", SOURCE)
-        self.assertIn('checkpoint(**{f"avatar_refused_{idx}": True})', SOURCE)
-        self.assertIn('str(key).startswith("avatar_refused_")', SOURCE)
+        self.assertTrue("and idx not in avatar_refused_indexes):" in SOURCE)
+        # the mark is scoped to the clip: the manifest is shared by every clip of one track
+        self.assertTrue('checkpoint(**{f"avatar_refused_{clip_checkpoint_token}_{idx}": True})' in SOURCE)
+        self.assertTrue('str(key).startswith(f"avatar_refused_{clip_checkpoint_token}_")' in SOURCE)
 
     def test_sung_keyframes_are_checked_for_closeness(self):
         self.assertIn("reanchored = await _music_video_closer_for_singing(", SOURCE)
         fn = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_music_video_closer_for_singing")
         calls = [c for c in ast.walk(fn) if isinstance(c, ast.Call) and getattr(c.func, "id", "") == "synth_fn"]
         self.assertEqual(len(calls), 1)  # at most one redraw, images only
+
+    def test_redo_forgets_only_that_scene(self):
+        import contextlib, os, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            ns = {"os": os, "re": re, "contextlib": contextlib, "VOCAL_CLIP_ARTIFACT_DIR": tmp}
+            _function("_vocal_job_path", ns)
+            drop = _function("_drop_vocal_scene_checkpoints", ns)
+            clip = "abcdef012345"
+            os.makedirs(os.path.join(tmp, "7"))
+            for name in ("scene_02_ready", "scene_02_extra", "scene_03_ready"):
+                open(os.path.join(tmp, "7", f"{clip}_{name}.mp4"), "wb").write(b"x")
+            manifest = {
+                "provider_tasks": {f"clip_{clip}_scene_2_kling_avatar_task_id": "a",
+                                   f"clip_{clip}_scene_102_extra_kling_v3_task_id": "b",
+                                   f"clip_{clip}_scene_3_kling_v3_task_id": "c",
+                                   f"clip_{clip}_scene_20_kling_v3_task_id": "d"},
+                "completed_stages": [f"clip_{clip}_scene_2_base", f"clip_{clip}_scene_3_base"],
+                f"avatar_refused_{clip}_2": True, f"avatar_refused_{clip}_3": True,
+            }
+            drop(manifest, 7, clip, 2)
+            self.assertEqual(sorted(os.listdir(os.path.join(tmp, "7"))), [f"{clip}_scene_03_ready.mp4"])
+            self.assertEqual(sorted(manifest["provider_tasks"].values()), ["c", "d"])
+            self.assertEqual(manifest["completed_stages"], [f"clip_{clip}_scene_3_base"])
+            self.assertNotIn(f"avatar_refused_{clip}_2", manifest)
+            self.assertIn(f"avatar_refused_{clip}_3", manifest)
+
+    def test_redo_buttons_match_their_handler(self):
+        pattern = re.search(r'_on_music_video_redo_callback, pattern=r"([^"]+)"', SOURCE).group(1)
+        self.assertTrue(re.match(pattern, "mvredo:0123456789ab:abcdef012345:3"))
+        self.assertIn('remember_kind="vocal_clip_scene_redo"', SOURCE)
+        self.assertIn("_cc.block_cost_usd(", SOURCE)
 
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)

@@ -13491,6 +13491,81 @@ async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, sec
         return None
 
 
+def _drop_vocal_scene_checkpoints(manifest: dict, user_id: int, clip_token: str, scene: int) -> None:
+    """Forget one scene of a clip (files, provider tasks, marks) so the job renders it again."""
+    for kind in ("ready", "base", "extra"):
+        with contextlib.suppress(OSError, ValueError):
+            os.unlink(_vocal_job_path(user_id, clip_token, f"scene_{scene:02d}_{kind}", "mp4"))
+    markers = (f"clip_{clip_token}_scene_{scene}_", f"clip_{clip_token}_scene_{100 + scene}_")
+    tasks = manifest.get("provider_tasks") or {}
+    for key in [k for k in tasks if str(k).startswith(markers)]:
+        tasks.pop(key, None)
+    manifest["completed_stages"] = [st for st in manifest.get("completed_stages") or []
+                                    if not str(st).startswith(markers)]
+    manifest.pop(f"avatar_refused_{clip_token}_{scene}", None)
+    manifest.pop(f"qc_scene_{scene}", None)
+
+
+def _music_video_redo_kb(song_token: str, clip_token: str, scene_plan) -> "InlineKeyboardMarkup | None":
+    from neyrobot_prod import music_video_shots as ms
+    if scene_plan is None or not ms.is_shot_plan(scene_plan) or not re.fullmatch(r"[0-9a-f]{12}", song_token or ""):
+        return None
+    buttons = [InlineKeyboardButton(f"🔄 Сцена {i}", callback_data=f"mvredo:{song_token}:{clip_token}:{i}")
+               for i in range(1, len(scene_plan.scenes) + 1)]
+    return InlineKeyboardMarkup([buttons[i:i + 4] for i in range(0, len(buttons), 4)])
+
+
+async def _on_music_video_redo_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """«Переснять сцену N»: rebuild the delivered clip's job and re-render that scene (paid, confirmed)."""
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    try:
+        _, song_token, clip_token, scene = parts
+        scene = int(scene)
+    except ValueError:
+        await query.answer("Кнопка устарела")
+        return
+    user_id = query.from_user.id
+    manifest = _load_vocal_job_manifest(user_id, song_token) or {}
+    ctx = manifest.get(f"redo_{clip_token}")
+    keyframe_path = _load_vocal_job_file_path(user_id, clip_token, "redo_keyframe", "bin")
+    if not isinstance(ctx, dict) or not keyframe_path or not _load_vocal_artifact(user_id, ctx.get("source_token") or "", "audio"):
+        await query.answer("Данные клипа устарели")
+        await query.message.reply_text("Эту сцену уже не переснять: файлы клипа хранятся 7 дней. Создайте клип заново.")
+        return
+    with open(keyframe_path, "rb") as fh:
+        keyframe = fh.read()
+    refs = {}
+    for name in ("face_front", "face_3q", "body_full", "scene_reference"):
+        path = _load_vocal_job_file_path(user_id, clip_token, f"redo_ref_{name}", "bin")
+        if path:
+            with open(path, "rb") as fh:
+                refs[name] = fh.read()
+    try:
+        plan = scene_plan_from_dict(ctx["scene_plan"], expected_duration_s=int(ctx["target_duration_s"]),
+                                    expected_aspect=ctx["scene_plan"].get("aspect"),
+                                    require_lip_sync=any(sc.get("lip_sync_start_s") is not None
+                                                         for sc in ctx["scene_plan"].get("scenes") or []))
+    except Exception:
+        log.exception("music video redo plan rebuild failed")
+        await query.answer("Не удалось восстановить клип")
+        return
+    if not 1 <= scene <= len(plan.scenes):
+        await query.answer("Такой сцены нет")
+        return
+    with contextlib.suppress(BadRequest):
+        await query.answer(f"Сцена {scene}")
+    context.user_data["vocal_source_token"] = ctx["source_token"]
+    if ctx.get("is_custom"):
+        context.user_data["vocal_audio_is_custom"] = True
+        context.user_data["vocal_custom_source_token"] = ctx["source_token"]
+    await _start_vocal_clip(
+        update, context, keyframe, ctx["prompt"], target_duration_s=int(ctx["target_duration_s"]),
+        scene_plan=plan, source_start_s=float(ctx["source_start_s"]), approved_refs=refs or None,
+        redo_scene=scene,
+    )
+
+
 async def _start_vocal_clip(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -13501,8 +13576,12 @@ async def _start_vocal_clip(
     scene_plan: "ScenePlan | None" = None,
     source_start_s: float = 0.0,
     approved_refs: dict[str, bytes] | None = None,
+    redo_scene: int | None = None,
 ):
-    """Suno/custom song -> Seedance scenes -> audio-driven Kling lip-sync -> one MP4."""
+    """Suno/custom song -> Seedance scenes -> audio-driven Kling lip-sync -> one MP4.
+
+    redo_scene: after delivery, re-render only that scene of the same clip (same job key, so every other
+    scene comes from its checkpoint) and charge only that scene's price."""
     prompt = (user_prompt or "").strip()
     lipsync_provider = _vocal_clip_lipsync_provider()
     if lipsync_provider not in ("kling", "heygen"):
@@ -13660,6 +13739,22 @@ async def _start_vocal_clip(
         def provider_state(key, value):
             if key == "vocal_intervals": manifest[key] = value
             else: manifest["provider_tasks"][key] = value
+            checkpoint()
+
+        if scene_plan is not None and redo_scene is None:
+            # Everything a later «Переснять сцену N» needs to rebuild this exact job (same job key).
+            with contextlib.suppress(Exception):
+                save_job_file(user_id, clip_checkpoint_token, "redo_keyframe", "bin", img_bytes)
+                for _ref_name, _ref_bytes in (approved_refs or {}).items():
+                    if _ref_name in ("face_front", "face_3q", "body_full", "scene_reference") and _ref_bytes:
+                        save_job_file(user_id, clip_checkpoint_token, f"redo_ref_{_ref_name}", "bin", _ref_bytes)
+                checkpoint(**{f"redo_{clip_checkpoint_token}": {
+                    "prompt": prompt, "target_duration_s": target_duration, "source_start_s": source_start_s,
+                    "scene_plan": json.loads(json.dumps(scene_plan.as_dict())), "source_token": source_token,
+                    "is_custom": bool(is_custom_track), "song_token": song_token,
+                }})
+        if redo_scene is not None:
+            _drop_vocal_scene_checkpoints(manifest, user_id, clip_checkpoint_token, int(redo_scene))
             checkpoint()
 
         async def _progress_heartbeat():
@@ -13838,10 +13933,12 @@ async def _start_vocal_clip(
                 avatar_scene_indexes: set[int] = set()
                 # Shots whose avatar was refused before a task existed: filmed as story shots without singing.
                 # A separate lip-sync pass on Kling footage looked clearly worse (staging 23.12, scene 1).
+                # Survives a restart, so a resumed shot never gets the lip-sync pass. The manifest belongs to the
+                # track and is shared by its clips, so the mark carries this clip's checkpoint token.
                 avatar_refused_indexes: set[int] = {
                     int(key.rsplit("_", 1)[1]) for key in manifest
-                    if str(key).startswith("avatar_refused_") and str(key).rsplit("_", 1)[1].isdigit()
-                }  # survives a restart, so a resumed shot never gets the lip-sync pass
+                    if str(key).startswith(f"avatar_refused_{clip_checkpoint_token}_") and str(key).rsplit("_", 1)[1].isdigit()
+                }
                 if high_fidelity:
                     await update.effective_message.reply_text(
                         "🎵 Песня готова. Рендерю cinematic-сцены и применяю lip-sync только к утверждённым вокальным интервалам."
@@ -13931,7 +14028,7 @@ async def _start_vocal_clip(
                                     avatar_scene = None
                                     if scene_plan is not None and _shot_mod.is_shot_plan(scene_plan):
                                         avatar_refused_indexes.add(idx)
-                                        checkpoint(**{f"avatar_refused_{idx}": True})
+                                        checkpoint(**{f"avatar_refused_{clip_checkpoint_token}_{idx}": True})
                                         log.warning("Kling Avatar refused shot %s before a task existed, filming it without singing: %s", idx, avatar_exc)
                                         await update.effective_message.reply_text(
                                             f"⚠️ Сцена {idx}/{scene_count}: сервис пения сейчас не ответил. Снимаю её без пения, "
@@ -14059,7 +14156,10 @@ async def _start_vocal_clip(
                                 scene_path = await asyncio.to_thread(save_job_path, user_id, clip_checkpoint_token, ready_name, "mp4", scene_path)
                                 checkpoint(f"clip_{clip_checkpoint_token}_scene_{idx}_ready")
                         segment_paths.append(scene_path)
-                        if idx < scene_count:
+                        next_done = idx < scene_count and any(
+                            load_job_file_path(user_id, clip_checkpoint_token, f"scene_{idx + 1:02d}_{kind}", "mp4")
+                            for kind in ("ready", "base"))
+                        if idx < scene_count and not next_done:
                             last_frame = await asyncio.to_thread(_extract_last_video_frame_file_sync, scene_path)
                             if not last_frame:
                                 raise RuntimeError(f"Не удалось получить continuation frame после сцены {idx}.")
@@ -14194,6 +14294,12 @@ async def _start_vocal_clip(
                     return True
                 with contextlib.suppress(OSError):
                     os.unlink(persistent_path)
+                redo_kb = _music_video_redo_kb(song_token, clip_checkpoint_token, scene_plan)
+                if redo_kb is not None:
+                    with contextlib.suppress(Exception):
+                        await update.effective_message.reply_text(
+                            "Если какая-то сцена не понравилась, её можно переснять отдельно: остальные "
+                            "останутся как есть. Перед запуском покажу цену.", reply_markup=redo_kb)
             finally:
                 finalize_td.cleanup()
             if source_token:
@@ -14241,6 +14347,23 @@ async def _start_vocal_clip(
                 await heartbeat_task
             _vocal_clip_background_jobs.discard(job_key)
 
+    if redo_scene is not None:
+        if not (saved_source and scene_plan is not None and 1 <= int(redo_scene) <= len(scene_plan.scenes)):
+            await update.effective_message.reply_text("Эту сцену переснять нельзя: данные клипа устарели.")
+            return False
+        from neyrobot_prod import clip_cost as _cc, music_video_shots as _ms_redo
+        _redo_contract = scene_plan.scenes[int(redo_scene) - 1]
+        await update.effective_message.reply_text(
+            f"🔄 Пересъёмка сцены {int(redo_scene)}/{len(scene_plan.scenes)}: остальные сцены возьму готовыми.")
+        await _try_pay_then_do(
+            update, context, update.effective_user.id, "seedance",
+            _cc.block_cost_usd(float(_redo_contract.duration_s), _ms_redo.is_performance(_redo_contract)),
+            _job,
+            remember_kind="vocal_clip_scene_redo",
+            remember_payload={"scene": int(redo_scene), "duration": target_duration},
+            silent_failure=True,
+        )
+        return
     await _try_pay_then_do(
         update, context, update.effective_user.id,
         "seedance" if saved_source else "suno",
@@ -25322,6 +25445,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel|retry):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel|redo):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_semantic_callback, pattern=r"^mvsem:(?:ok|alt|own|text):[0-9a-f]{12}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_music_video_redo_callback, pattern=r"^mvredo:[0-9a-f]{12}:[0-9a-f]{12}:\d{1,2}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)
