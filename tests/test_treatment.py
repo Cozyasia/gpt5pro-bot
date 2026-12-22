@@ -8,6 +8,8 @@ from tests.test_song_map import PAYLOAD
 SONG = sm.build(PAYLOAD, 30)
 
 RAW = json.dumps({
+    "world": {"hero_ru": "офицер полиции", "hero": "police officer", "setting": "Russian city today",
+              "attributes": ["Russian flag", "service cap", "eternal flame"], "message_ru": "о чести и долге"},
     "logline_ru": "Последняя ночь в городе перед расставанием.",
     "arc_ru": "От воспоминаний к принятию.",
     "locations": [
@@ -46,6 +48,19 @@ class TreatmentTest(unittest.TestCase):
         self.assertNotIn("x", t["light"])
         self.assertLessEqual(len(t["light"]["chorus"].split()), 10)
         self.assertEqual(tr.labels(t), {"L1": "verse", "L3": "chorus"})
+
+    def test_request_reads_full_song_and_photo(self):
+        req = tr.build_request(SONG, music_brief="", video_brief="", full_lyrics="полный текст песни про честь",
+                               hero={"clothing": "Russian police dress uniform", "role_hint": "police officer"})
+        self.assertIn("полный текст песни про честь", req)
+        self.assertIn("Russian police dress uniform", req)
+        self.assertIn("none: you decide from the song and the photo", req)
+        self.assertIn("SINGS to camera", req)
+        t = tr.parse(RAW, SONG)
+        self.assertEqual(t["world"]["attributes"][0], "Russian flag")
+        msg = tr.message_html(t, SONG, variant=1)
+        self.assertIn("офицер полиции", msg)
+        self.assertIn("о чести и долге", msg)
 
     def test_request_demands_concrete_world_and_binds_user_idea(self):
         req = tr.build_request(SONG, music_brief="", video_brief="", user_idea="кабинет с флагом, аллея памяти")

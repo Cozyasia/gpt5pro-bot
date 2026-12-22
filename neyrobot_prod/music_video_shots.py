@@ -193,6 +193,15 @@ def mood_of(contract) -> str:
     return action.split(" | MOOD: ", 1)[1].split(" | ", 1)[0].split(",", 1)[0].strip().lower()
 
 
+def orientation(aspect: str = "9:16") -> str:
+    """Image-format sentence for keyframe prompts (the user picks 9:16, 16:9 or 1:1)."""
+    if aspect == "16:9":
+        return "ONE single full-frame HORIZONTAL 16:9 image (landscape orientation)"
+    if aspect == "1:1":
+        return "ONE single full-frame SQUARE 1:1 image"
+    return "ONE single full-frame VERTICAL 9:16 image (portrait orientation)"
+
+
 def _world(contract) -> str:
     return " | ".join(str(w) for w in (getattr(contract, "world_state", ()) or ())
                       if not str(w).startswith(CUTAWAY_AT) and str(w) != LINE_CUTS)
@@ -217,7 +226,7 @@ def location_of(contract) -> str:
     return "the same location"
 
 
-def cutaway_render_prompt(contract, index: int, role: str, second_angle: bool) -> str:
+def cutaway_render_prompt(contract, index: int, role: str, second_angle: bool, aspect: str = "9:16") -> str:
     """Keyframe/video direction for the insert (or the second story angle) of a location block."""
     beat = "SECOND CAMERA ANGLE of the same moment" if second_angle else "CUTAWAY"
     return (
@@ -228,7 +237,7 @@ def cutaway_render_prompt(contract, index: int, role: str, second_angle: bool) -
         "IDENTITY: keep the exact face, young age, face fullness, soft jawline, smooth skin, skin tone, hairline and "
         f"outfit of FACE_FRONT / BODY_FULL. {SINGLE_TAKE} "
         "Photorealistic, cinematic music-video look; no text, no subtitles, no captions, no logos, no watermark. "
-        "ONE single full-frame VERTICAL 9:16 image; never a collage, split screen, panels, borders or letterbox."
+        f"{orientation(aspect)}; never a collage, split screen, panels, borders or letterbox."
     )
 
 
@@ -271,7 +280,7 @@ def is_shot_plan(plan) -> bool:
     return bool(scenes) and len(scenes) > 1 and all(str(s.action).startswith(SHOT_PREFIX) for s in scenes)
 
 
-def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
+def shot_render_prompt(contract, index: int, count: int, role: str, aspect: str = "9:16") -> str:
     """Per-shot direction for keyframe and video. Replaces the continuous-take locks."""
     performance = "TYPE: performance" in contract.action
     if performance:
@@ -290,7 +299,7 @@ def shot_render_prompt(contract, index: int, count: int, role: str) -> str:
         f"{SINGLE_TAKE} "
         "Photorealistic, cinematic music-video look; no text, no subtitles, no captions, no logos, no watermark, "
         "no extra limbs, no duplicates. "
-        "ONE single full-frame VERTICAL 9:16 image (portrait orientation); never a collage, split screen, "
+        f"{orientation(aspect)}; never a collage, split screen, "
         "triptych, panels, borders or letterbox."
     )
 
@@ -346,13 +355,17 @@ def line_blocks(song, bounds, treatment: dict) -> list[dict]:
     meta = treatment.get("lines") or {}
     locations = treatment.get("locations") or []
     blocks = []
+    voiced = 0
     for i, (a, b) in enumerate(zip(bounds, bounds[1:]), start=1):
         lines = sm.lines_between(song, a, b)
         section = _majority([ln.section for ln in lines], "instrumental")
         energy = sm.energy_level(song, a, b)
-        # The rule, not chance: chorus and loud sung lines are sung to camera; verse tells the story;
-        # a block without words is atmosphere.
-        kind = "performance" if lines and (section == "chorus" or (energy == "high" and section != "verse")) else "story"
+        # The rule, not chance (spec v3): sung blocks alternate - the hero sings to camera, then a story scene
+        # in motion while the song goes on as voice-over, then sings again. A block without words is story.
+        kind = "story"
+        if lines:
+            kind = "performance" if voiced % 2 == 0 else "story"
+            voiced += 1
         location = next((loc for loc in locations if section in loc.get("sections", ())), None)
         blocks.append({
             "shot": i, "start": float(a), "end": float(b), "section": section, "energy": energy, "type": kind,
@@ -370,6 +383,9 @@ def build_line_request(*, treatment: dict, blocks: list[dict], music_brief: str,
                        duration_s: float, vocal_start_s: Optional[float]) -> str:
     locs = "\n".join(f"  - {loc['name']}: {loc['look']} (meaning: {loc.get('meaning', '')}; sections: "
                      f"{', '.join(loc.get('sections', ())) or 'any'})" for loc in treatment["locations"])
+    world = treatment.get("world") or {}
+    world_line = (f"World: hero = {world.get('hero') or 'the singer'}; setting = {world.get('setting') or 'as the treatment'}; "
+                  f"visible attributes to use = {', '.join(world.get('attributes') or ()) or 'from the treatment'}.\n")
     rows = []
     for blk in blocks:
         lines = "; ".join(f"{ln['id']} \"{ln['text']}\" = {ln['meaning'] or '?'} ({ln['emotion'] or '?'})"
@@ -383,8 +399,12 @@ def build_line_request(*, treatment: dict, blocks: list[dict], music_brief: str,
         "and feel, as the treatment intends (meaning, not literal words). "
         "The person from the reference photos is the singer and appears in every shot with the same face and age. "
         "No other named people, brands or text on screen. Never write the lyrics into any field.\n"
-        "Shot type is fixed per shot: 'performance' = the singer sings to camera, medium close-up, face fully "
-        "visible; 'story' = cinematic action, the singer does NOT sing (lips closed).\n"
+        "Shot type is fixed per shot: 'performance' = the singer sings to camera, close or medium close-up, face "
+        "fully visible, attributes of the world clearly visible behind him (a flag, insignia, the place); "
+        "'story' = the singer does NOT sing (lips closed) while the song continues as voice-over: a clear "
+        "physical action in motion from the world (walking, laying flowers, saluting, standing before a "
+        "formation) with a moving camera - never an empty shot where he only stands or looks. Crowds stay "
+        "blurred and still behind him.\n"
         "Every shot has a 'cutaway': a short second beat in the SAME location (a gesture, a detail, a look, a "
         "walk), lips closed, that illustrates ONE line of the shot named in cutaway_line (prefer a line after "
         "the first). location_name is EXACTLY one of the treatment locations; a chorus always uses the chorus "
@@ -394,7 +414,7 @@ def build_line_request(*, treatment: dict, blocks: list[dict], music_brief: str,
         "'why' = one English sentence: why this image for these lines. emotion is one of: sad, nostalgic, "
         "dramatic, neutral, joyful, playful, defiant.\n"
         f"Treatment idea: {treatment.get('logline_ru', '')} Arc: {treatment.get('arc_ru', '')}\n"
-        f"Locations:\n{locs}\nMotifs: {', '.join(treatment.get('motifs') or ()) or 'none'}. "
+        f"{world_line}Locations:\n{locs}\nMotifs: {', '.join(treatment.get('motifs') or ()) or 'none'}. "
         f"Forbidden: {', '.join(treatment.get('forbidden') or ()) or 'nothing extra'}.\n"
         f"Duration: {duration_s:g} s. Vocal start: {vocal_start_s if vocal_start_s is not None else 'unknown'} s.\n"
         f"Shots (timeline fixed):\n" + "\n".join(rows) + "\n"

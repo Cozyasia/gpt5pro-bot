@@ -58,9 +58,13 @@ class SemanticDirectorTest(unittest.TestCase):
                                     expected_aspect="9:16", require_lip_sync=True)
         self.assertEqual(len(ask.calls), 2)  # shot list + exactly one critic pass
         self.assertEqual([s.start_s for s in plan.scenes], report["bounds"][:-1])
-        # the chorus (L3..L5, 8-14.5 s) is one performance scene on the chorus location
+        # the chorus (L3..L5, 8-14.5 s) sits on the chorus location
         chorus = [s for s in report["shots"] if s["section"] == "chorus"]
-        self.assertTrue(chorus and all(s["type"] == "performance" and s["location"] == "rooftop" for s in chorus))
+        self.assertTrue(chorus and all(s["location"] == "rooftop" for s in chorus))
+        # sung scenes alternate: sings to camera, then a story scene under voice-over, then sings again
+        sung = [s["type"] for s in report["shots"] if s["lines"]]
+        self.assertEqual(sung[0], "performance")
+        self.assertTrue(all(a != b for a, b in zip(sung, sung[1:])), sung)
         self.assertTrue(any(s.has_lip_sync for s in plan.scenes))
         for shot in report["shots"]:
             self.assertNotIn("L99", shot["lines"] or [])
@@ -73,6 +77,9 @@ class SemanticDirectorTest(unittest.TestCase):
                 self.assertTrue(scene.start_s < at < scene.end_s)
         self.assertEqual(shots_mod.mood_of(plan.scenes[0]), "sad")
         self.assertNotIn("CUTAWAY_AT", shots_mod.shot_render_prompt(plan.scenes[0], 1, len(plan.scenes), "singer"))
+        self.assertIn("HORIZONTAL 16:9", shots_mod.shot_render_prompt(plan.scenes[0], 1, 4, "singer", aspect="16:9"))
+        self.assertIn("SQUARE 1:1", shots_mod.cutaway_render_prompt(plan.scenes[0], 1, "singer", False, aspect="1:1"))
+        self.assertIn("VERTICAL 9:16", shots_mod.cutaway_render_prompt(plan.scenes[0], 1, "singer", False))
 
     def test_line_plan_keeps_its_cuts_through_the_phrase_retime(self):
         import array
