@@ -1479,6 +1479,16 @@ async def maybe_handle_live_query(update: Update, context: ContextTypes.DEFAULT_
     if _is_general_capability_query(original_text):
         return False
 
+    # Weather: real forecast numbers from MET Norway; on any failure fall through to web search.
+    from neyrobot_prod import weather_answer as _wx
+    if _wx.is_weather_query(original_text):
+        weather_reply = await _wx.answer(original_text, ask_openai_text, public_url=PUBLIC_URL)
+        if weather_reply:
+            await update.effective_message.reply_text(weather_reply, disable_web_page_preview=True)
+            _chat_memory_add(user_id, chat_id, "user", original_text)
+            _chat_memory_add(user_id, chat_id, "assistant", weather_reply)
+            return True
+
     contextual_text, contextual_pair = _crypto_contextual_text(user_id, chat_id, original_text)
 
     # 1) Прогноз по крипте: отдельная ветка. Нельзя отвечать только текущим курсом.
