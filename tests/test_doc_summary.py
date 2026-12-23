@@ -43,6 +43,10 @@ class DocSummaryTests(unittest.TestCase):
         self.assertIn("коротко", p)
         self.assertIn("13 стр.", p)
         self.assertIn("ничего не придумывай", p)
+        self.assertIn("не больше 5 пунктов", p)
+        self.assertIn("сгруппируй", p)
+        self.assertIn("не повторяй его в разных разделах", p)
+        self.assertIn("объедини его и укажи оба названия", p)
 
     def test_file_meta(self):
         self.assertEqual(ds.file_meta("a.docx", "DOCX"), "DOCX, «a.docx»")
