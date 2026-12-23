@@ -25282,6 +25282,11 @@ async def _post_init_bot_profile(app):
 
 
 # ───────── Регистрация хендлеров и запуск ─────────
+# Model answers are sent from many places without parse_mode: strip literal Markdown once, centrally.
+from neyrobot_prod import plain_text_guard as _plain_text_guard
+_plain_text_guard.install()
+
+
 # Internal diagnostics are owner-only (config details, circuit reset, paid test
 # calls).  Names are rebound so ops patch context lines stay intact.
 _OWNER_ONLY_DIAG_COMMANDS = (
