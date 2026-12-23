@@ -2114,14 +2114,9 @@ SUBSCRIPTION_CREDITS = {
     "pro": int(os.environ.get("PRO_INCLUDED_CREDITS", "1200") or 1200),
     "ultimate": int(os.environ.get("ULT_INCLUDED_CREDITS", "3500") or 3500),
 }
-if PRICING_CANONICAL_COSTS:
-    CREDIT_PACKAGES_RUB = {1000: 990, 3000: 2790, 7000: 6290}
-else:
-    CREDIT_PACKAGES_RUB = {
-        int(os.environ.get("CREDIT_PACK_SMALL_CREDITS", "1000") or 1000): int(os.environ.get("CREDIT_PACK_SMALL_RUB", "990") or 990),
-        int(os.environ.get("CREDIT_PACK_MID_CREDITS", "3000") or 3000): int(os.environ.get("CREDIT_PACK_MID_RUB", "2790") or 2790),
-        int(os.environ.get("CREDIT_PACK_BIG_CREDITS", "7000") or 7000): int(os.environ.get("CREDIT_PACK_BIG_RUB", "6290") or 6290),
-    }
+# Single source of credit pack prices: neyronix_pricing.CREDIT_PACKAGES.
+from neyronix_pricing import credit_packages_rub as _credit_packages_rub
+CREDIT_PACKAGES_RUB = _credit_packages_rub()
 
 def _credits_to_usd(credits: float) -> float:
     if globals().get("NEYRONIX_USD_CREDITS_ENABLED", False):
@@ -8287,7 +8282,7 @@ def _credit_pack_resolve(requested_credits: int = 0, requested_rub: int = 0) -> 
 async def _yoo_create_credit_payment(user_id: int, credits: int, amount_rub: int, method_key: str = "yoo_all", marketplace: bool = False) -> dict:
     resolved = _credit_pack_resolve(int(credits), int(amount_rub))
     if not resolved and marketplace:
-        marketplace_rub = {1000: 990, 3000: 2790, 7000: 6290}.get(int(credits))
+        marketplace_rub = _credit_packages_rub().get(int(credits))
         if marketplace_rub == int(amount_rub):
             resolved = (int(credits), int(amount_rub))
     if not resolved:
@@ -17483,16 +17478,8 @@ async def _handle_payment_start_payload(update: Update, context: ContextTypes.DE
         "pay_sub_pro": "pro",
         "pay_sub_ultimate": "ultimate",
     }
-    pack_map = {
-        "pay_pack_1000": (1000, 990),
-        "pay_pack_3000": (3000, 2790),
-        "pay_pack_7000": (7000, 6290),
-    }
-    marketplace_pack_map = {
-        "pay_marketplace_1000": (1000, 990),
-        "pay_marketplace_3000": (3000, 2790),
-        "pay_marketplace_7000": (7000, 6290),
-    }
+    pack_map = {f"pay_pack_{cr}": (cr, rub) for cr, rub in _credit_packages_rub().items()}
+    marketplace_pack_map = {f"pay_marketplace_{cr}": (cr, rub) for cr, rub in _credit_packages_rub().items()}
     if payload not in sub_map and payload not in pack_map and payload not in marketplace_pack_map:
         if payload.startswith("pay_marketplace_"):
             await update.effective_message.reply_text(
@@ -21199,12 +21186,7 @@ async def _poll_crypto_sub_invoice(
 # ───────── Предложение пополнения ─────────
 async def _send_topup_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # v83: пользователю показываем кредиты, внутри legacy-баланс хранится в техническом эквиваленте.
-    small_cr = int(os.environ.get("CREDIT_PACK_SMALL_CREDITS", "1000") or 1000)
-    mid_cr = int(os.environ.get("CREDIT_PACK_MID_CREDITS", "3000") or 3000)
-    big_cr = int(os.environ.get("CREDIT_PACK_BIG_CREDITS", "7000") or 7000)
-    small_rub = int(os.environ.get("CREDIT_PACK_SMALL_RUB", "990") or 990)
-    mid_rub = int(os.environ.get("CREDIT_PACK_MID_RUB", "2790") or 2790)
-    big_rub = int(os.environ.get("CREDIT_PACK_BIG_RUB", "6290") or 6290)
+    (small_cr, small_rub), (mid_cr, mid_rub), (big_cr, big_rub) = list(_credit_packages_rub().items())[:3]
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton(f"{small_cr} кр. • {small_rub} ₽", callback_data=f"topup:rub:{small_rub}"),
          InlineKeyboardButton(f"{mid_cr} кр. • {mid_rub} ₽", callback_data=f"topup:rub:{mid_rub}")],

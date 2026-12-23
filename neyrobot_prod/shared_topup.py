@@ -8,7 +8,9 @@ import sqlite3
 import time
 from pathlib import Path
 
-PACKAGES={1000:990,3000:2790,7000:6290}
+from neyronix_pricing import credit_packages_rub as _credit_packages_rub
+
+PACKAGES = _credit_packages_rub()
 
 def ensure_schema(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS web_topup_routes(

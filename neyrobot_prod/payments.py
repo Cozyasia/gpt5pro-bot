@@ -206,7 +206,8 @@ async def _edit(context: Any, chat_id: int, message_id: int, text: str) -> None:
 
 
 
-MARKETPLACE_TOPUP_PACKAGES_RUB = {1000: 990, 3000: 2790, 7000: 6290}
+from neyronix_pricing import credit_packages_rub as _credit_packages_rub
+MARKETPLACE_TOPUP_PACKAGES_RUB = _credit_packages_rub()
 
 
 def marketplace_billing_bridge_config() -> tuple[str, str]:

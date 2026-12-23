@@ -17,6 +17,11 @@ CREDIT_QUANTUM = Decimal("5")
 CREDIT_PACKAGES = (("small", 1000, 990), ("mid", 3000, 2790), ("big", 7000, 6290))
 
 
+def credit_packages_rub():
+    """{credits: rub} from CREDIT_PACKAGES — the single source of pack prices."""
+    return {credits: rub for _key, credits, rub in CREDIT_PACKAGES}
+
+
 def settlement_inputs():
     # Resolve the same effective catalog as checkout, including runtime overrides.
     from neyrobot_prod.credit_store_v201 import catalog
