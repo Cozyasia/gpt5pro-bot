@@ -2,36 +2,35 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 import types
 import unittest
 
 
 class V249StartupBootstrapTests(unittest.TestCase):
     def test_sitecustomize_is_loaded_at_python_startup(self) -> None:
-        self.assertIn(
-            "sitecustomize",
-            sys.modules,
-            "sitecustomize.py was not auto-imported; production selfie overlays would remain inactive",
+        from tests.startup_probe import ROOT, startup_state
+
+        loaded = startup_state()["repo_sitecustomize"]
+        self.assertTrue(
+            loaded and Path(loaded).resolve() == (ROOT / "sitecustomize.py").resolve(),
+            "repository sitecustomize.py was not auto-imported; production selfie overlays would remain inactive",
         )
 
     def test_final_selfie_builder_owner_is_armed(self) -> None:
-        from telegram.ext import ApplicationBuilder
+        from tests.startup_probe import startup_state
 
         self.assertTrue(
-            getattr(ApplicationBuilder, "_neyrobot_v246_final_builder_lock", False),
+            startup_state()["locks"].get("_neyrobot_v246_final_builder_lock", False),
             "V246/V247/V248 final builder owner was not installed before main handler registration",
         )
 
     def test_priority_generation_owner_is_bound_before_legacy_callback(self) -> None:
-        from telegram.ext import ApplicationBuilder
+        from tests.startup_probe import handler_names
 
-        app = ApplicationBuilder().token("123456:TESTTOKEN").build()
-        handlers = list(app.handlers.get(-1000001, []))
-        callbacks = [getattr(h, "callback", None) for h in handlers]
-        names = {getattr(cb, "__name__", "") for cb in callbacks if cb is not None}
         self.assertIn(
             "_generation_owner",
-            names,
+            handler_names(-1000001),
             "The V245/V246 priority owner is missing, so legacy V236 callbacks could win again",
         )
 

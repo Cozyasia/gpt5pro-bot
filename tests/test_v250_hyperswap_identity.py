@@ -7,19 +7,16 @@ from pathlib import Path
 
 class V250HyperSwapIdentityTests(unittest.TestCase):
     def test_v250_is_historical_and_v265_owns_startup(self) -> None:
-        from telegram.ext import ApplicationBuilder
+        from tests.startup_probe import startup_state
 
-        self.assertFalse(getattr(ApplicationBuilder, "_neyrobot_v250_final_builder_lock", False))
-        self.assertTrue(getattr(ApplicationBuilder, "_neyrobot_v265_single_owner_builder_lock", False))
+        locks = startup_state()["locks"]
+        self.assertFalse(locks.get("_neyrobot_v250_final_builder_lock", False))
+        self.assertTrue(locks.get("_neyrobot_v265_single_owner_builder_lock", False))
 
     def test_v250_does_not_register_a_production_owner(self) -> None:
-        from telegram.ext import ApplicationBuilder
+        from tests.startup_probe import handler_names
 
-        app = ApplicationBuilder().token("123456:TESTTOKEN").build()
-        handlers = list(app.handlers.get(-1000002, []))
-        callbacks = [getattr(h, "callback", None) for h in handlers]
-        names = {getattr(cb, "__name__", "") for cb in callbacks if cb is not None}
-        self.assertNotIn("_generation_owner", names)
+        self.assertNotIn("_generation_owner", handler_names(-1000002))
 
     def test_hyperswap_1c_is_primary_and_v4_is_not_production_provider(self) -> None:
         source = Path("neyrobot_prod/selfie_v250_hyperswap_identity.py").read_text(encoding="utf-8")
