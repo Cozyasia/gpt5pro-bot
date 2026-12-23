@@ -25288,6 +25288,32 @@ async def _post_init_bot_profile(app):
 
 
 # ───────── Регистрация хендлеров и запуск ─────────
+# Internal diagnostics are owner-only (config details, circuit reset, paid test
+# calls).  Names are rebound so ops patch context lines stay intact.
+_OWNER_ONLY_DIAG_COMMANDS = (
+    "cmd_diag_bg", "cmd_diag_face", "cmd_diag_images", "cmd_diag_live_search",
+    "cmd_diag_presentation", "cmd_diag_runway", "cmd_diag_stt", "cmd_diag_suno",
+    "cmd_diag_video", "cmd_diag_yookassa", "cmd_provider_status", "cmd_test_live_search",
+)
+
+
+def _owner_only_command(func):
+    async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        user = update.effective_user
+        if not (OWNER_ID and user and int(user.id) == int(OWNER_ID)):
+            return
+        return await func(update, context)
+
+    wrapper.__name__ = getattr(func, "__name__", "owner_only")
+    wrapper.__wrapped__ = func
+    return wrapper
+
+
+for _diag_name in _OWNER_ONLY_DIAG_COMMANDS:
+    if _diag_name in globals():
+        globals()[_diag_name] = _owner_only_command(globals()[_diag_name])
+
+
 def build_application() -> "Application":
     if not BOT_TOKEN:
         raise RuntimeError("Не задан BOT_TOKEN в переменных окружения.")
