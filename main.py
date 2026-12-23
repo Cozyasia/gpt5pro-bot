@@ -6346,7 +6346,6 @@ async def on_mode_cb(update, context):
         _clear_transient_flows(context)
         await q.message.reply_text(
             "📝 Напишите свободный запрос ниже текстом или голосом — я подстроюсь.",
-            reply_markup=modes_root_kb(),
         )
         return
 
@@ -6357,7 +6356,6 @@ async def on_mode_cb(update, context):
         await q.message.reply_text(
             "📚 Пришлите PDF/EPUB/DOCX/FB2/TXT — сделаю структурированный конспект.\n"
             "Можно в подписи указать цель (коротко/подробно, язык и т.п.).",
-            reply_markup=_mode_kb("study"),
         )
         return
 
@@ -6367,7 +6365,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "explain")
         await q.message.reply_text(
             "🔍 Напишите тему + уровень (школа/вуз/профи). Будет объяснение с примерами.",
-            reply_markup=_mode_kb("study"),
         )
         return
 
@@ -6377,7 +6374,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "tasks")
         await q.message.reply_text(
             "🧮 Пришлите условие(я) — решу пошагово (формулы, пояснения, итог).",
-            reply_markup=_mode_kb("study"),
         )
         return
 
@@ -6387,7 +6383,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "essay")
         await q.message.reply_text(
             "✍️ Тема + требования (объём/стиль/язык) — подготовлю эссе/реферат.",
-            reply_markup=_mode_kb("study"),
         )
         return
 
@@ -6397,7 +6392,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "exam_plan")
         await q.message.reply_text(
             "📝 Укажите предмет и дату экзамена — составлю план подготовки с вехами.",
-            reply_markup=_mode_kb("study"),
         )
         return
 
@@ -6407,7 +6401,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "work_doc")
         await q.message.reply_text(
             "📄 Что за документ/адресат/контекст? Сформирую черновик письма/документа.",
-            reply_markup=_mode_kb("work"),
         )
         return
 
@@ -6416,7 +6409,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "work_report")
         await q.message.reply_text(
             "📊 Пришлите текст/файл/ссылку — сделаю аналитическую выжимку.",
-            reply_markup=_mode_kb("work"),
         )
         return
 
@@ -6425,7 +6417,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "work_plan")
         await q.message.reply_text(
             "🗂 Опишите задачу/сроки — соберу ToDo/план со сроками и приоритетами.",
-            reply_markup=_mode_kb("work"),
         )
         return
 
@@ -6434,7 +6425,6 @@ async def on_mode_cb(update, context):
         _mode_track_set(uid, "work_idea")
         await q.message.reply_text(
             "💡 Расскажите продукт/ЦА/каналы — подготовлю бриф/идеи.",
-            reply_markup=_mode_kb("work"),
         )
         return
 
@@ -6480,7 +6470,6 @@ async def on_mode_cb(update, context):
             _set_waiting_image_retouch(update, context, "убрать водяной знак/надпись/логотип и восстановить фон")
             await q.message.reply_text(
                 "🧽 Пришлите фото, затем напишите, что убрать: водяной знак, надпись, логотип или лишний объект.",
-                reply_markup=_mode_kb("work"),
             )
         return
 
@@ -6684,7 +6673,6 @@ async def on_mode_cb(update, context):
         await q.answer()
         await q.message.reply_text(
             "🔥 Выберем формат: дом/улица/город/в поездке. Напишите бюджет/настроение.",
-            reply_markup=_mode_kb("fun", uid),
         )
         return
     if data == "act:fun:shorts":
@@ -6698,7 +6686,6 @@ async def on_mode_cb(update, context):
         await q.answer()
         await q.message.reply_text(
             "🎮 Тематика квиза/игры? Сгенерирую быструю викторину или мини-игру в чате.",
-            reply_markup=_mode_kb("fun", uid),
         )
         return
 
@@ -6760,7 +6747,6 @@ async def on_mode_cb(update, context):
         await q.message.reply_text(
             _fun_film_help_text(),
             parse_mode="Markdown",
-            reply_markup=_mode_kb("fun", uid),
         )
         return
 
@@ -6790,7 +6776,7 @@ async def on_mode_cb(update, context):
         _clear_transient_flows(context)
         context.user_data["medicine_waiting_for_material"] = True
         context.user_data["pending_med_task"] = track
-        await q.message.reply_text(_medical_menu_text(track), reply_markup=medicine_kb())
+        await q.message.reply_text(_medical_menu_text(track))
         return
 
     # === Модули (как было)
@@ -6798,14 +6784,12 @@ async def on_mode_cb(update, context):
         await q.answer()
         await q.message.reply_text(
             "🎬 Модуль Runway: пришлите идею/референс — подготовлю промпт и бюджет.",
-            reply_markup=modes_root_kb(),
         )
         return
     if data == "act:open:mj":
         await q.answer()
         await q.message.reply_text(
             "🎨 Модуль Midjourney: опишите картинку — предложу 3 промпта и сетку стилей.",
-            reply_markup=modes_root_kb(),
         )
         return
     if data == "act:open:voice":
@@ -6813,7 +6797,6 @@ async def on_mode_cb(update, context):
         await q.message.reply_text(
             "🗣 Голос: /voice_on — озвучка ответов, /voice_off — выключить. "
             "Можете прислать голосовое — распознаю и отвечу.",
-            reply_markup=modes_root_kb(),
         )
         return
 
