@@ -12726,36 +12726,18 @@ def _music_video_song_map_sync(excerpt: bytes, duration_s: float):
     return sm.build(payload, duration_s, samples)
 
 
-def _music_video_hero_profile_sync(image: bytes) -> dict:
+async def _music_video_hero_profile_request(image: bytes) -> dict:
     """What the photo says about the hero (clothing, role); one vision request, never logged.
 
-    Same endpoint and key as ask_openai_text: the SDK client answered 401 on staging (23.12)."""
+    Goes through ask_openai_vision, which text_router_v114 replaces at runtime with the official
+    Responses API and its own key - the direct Comet calls answered 401 on staging (23.12)."""
     from neyrobot_prod import hero_profile as hp
     mime = "image/png" if image[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
-    if OPENAI_API_KEY.startswith("sk-or-") or (TEXT_PROVIDER or "").strip().lower() == "openrouter":
-        base_url = "https://openrouter.ai/api/v1"
-    else:
-        base_url = (OPENAI_BASE_URL or "").strip() or "https://api.openai.com/v1"
-    content = [
-        {"type": "text", "text": hp.PROMPT},
-        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(image).decode()}"}},
-    ]
-    last_exc = None
-    # The vision model got 401 on staging (23.12, not allowed for this key); the text model is tried next.
-    for model in dict.fromkeys([_pick_vision_model(), OPENAI_MODEL]):
-        try:
-            resp = httpx.post(
-                base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"},
-                json={"model": model, "temperature": 0.2, "messages": [{"role": "user", "content": content}]},
-                timeout=60.0,
-            )
-            resp.raise_for_status()
-            return hp.parse(resp.json()["choices"][0]["message"]["content"] or "")
-        except Exception as exc:
-            last_exc = exc
-            log.info("music video hero profile model failed (%s): %s", type(exc).__name__, getattr(exc, "response", None) and exc.response.status_code)
-    raise last_exc or RuntimeError("no vision model")
+    vision = globals().get("ask_openai_vision")
+    if not callable(vision):
+        raise RuntimeError("no vision route")
+    answer = await vision(hp.PROMPT, base64.b64encode(image).decode(), mime)
+    return hp.parse(answer)
 
 
 async def _music_video_hero_profile(context, user_id: int) -> dict:
@@ -12768,7 +12750,7 @@ async def _music_video_hero_profile(context, user_id: int) -> dict:
     if isinstance(cached, dict) and cached.get("digest") == digest:
         return cached.get("hero") or {}
     try:
-        hero = await asyncio.to_thread(_music_video_hero_profile_sync, image)
+        hero = await _music_video_hero_profile_request(image)
     except Exception as exc:
         log.warning("music video hero profile failed: %s", exc)
         return {}
