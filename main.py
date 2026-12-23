@@ -1446,10 +1446,12 @@ def _telegram_readable_links(text: str) -> str:
     normalization Telegram renders ``[Source](https://...)`` literally and
     then auto-links the URL a second time.
     """
-    return _TELEGRAM_MARKDOWN_LINK_RE.sub(
+    linked = _TELEGRAM_MARKDOWN_LINK_RE.sub(
         lambda match: f"{match.group(1).strip()}: {match.group(2)}",
         text or "",
     )
+    from neyrobot_prod.doc_summary import to_plain
+    return to_plain(linked)
 
 
 async def maybe_handle_live_query(update: Update, context: ContextTypes.DEFAULT_TYPE, user_text: str) -> bool:

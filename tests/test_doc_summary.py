@@ -24,6 +24,13 @@ class DocSummaryTests(unittest.TestCase):
         self.assertIn("  • школа на 950 мест;", out)
         self.assertIn("• детсады 700 мест", out)
 
+    def test_urls_are_kept_intact(self):
+        text = "**Источники:**\n- https://example.com/a_b__c__d*e*f\n- [Яндекс](https://yandex.ru/pogoda/moscow)"
+        out = ds.to_plain(text)
+        self.assertIn("https://example.com/a_b__c__d*e*f", out)
+        self.assertIn("Источники:", out)
+        self.assertNotIn("**", out.replace("https://example.com/a_b__c__d*e*f", ""))
+
     def test_math_and_plain_stars_survive(self):
         self.assertEqual(ds.to_plain("площадь 10 * 50 м"), "площадь 10 * 50 м")
 

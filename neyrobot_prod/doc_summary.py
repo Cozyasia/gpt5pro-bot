@@ -58,11 +58,22 @@ _MD_PATTERNS = (
 )
 
 
+_URL_RE = re.compile(r"https?://[^\s<>\"')\]]+")
+
+
 def to_plain(text: str) -> str:
-    """Drop Markdown that Telegram would show literally (no parse_mode)."""
-    out = (text or "").strip()
+    """Drop Markdown that Telegram would show literally (no parse_mode).
+    URLs are kept byte for byte."""
+    urls: list[str] = []
+
+    def keep(match: re.Match) -> str:
+        urls.append(match.group(0))
+        return f"\x00{len(urls) - 1}\x00"
+
+    out = _URL_RE.sub(keep, (text or "").strip())
     for pattern, repl in _MD_PATTERNS:
         out = pattern.sub(repl, out)
+    out = re.sub(r"\x00(\d+)\x00", lambda m: urls[int(m.group(1))], out)
     return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
