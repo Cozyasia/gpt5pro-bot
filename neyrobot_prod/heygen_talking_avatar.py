@@ -23,6 +23,70 @@ CATALOG_TTL_SECONDS = 15 * 60
 _CATALOG: tuple[float, list["Avatar"], list["Voice"]] | None = None
 
 
+# HeyGen bills avatar video per second of output.  Default is the Avatar IV
+# Studio/Digital Twin self-serve rate (the dearest standard engine) so the quote
+# never undercharges; override with HEYGEN_AVATAR_USD_PER_MIN.
+DEFAULT_USD_PER_MIN = 4.83
+RU_CHARS_PER_SECOND = 13.0
+MIN_SECONDS = 5
+
+
+def _usd_per_min() -> float:
+    try:
+        value = float(os.getenv("HEYGEN_AVATAR_USD_PER_MIN", "") or DEFAULT_USD_PER_MIN)
+    except ValueError:
+        value = DEFAULT_USD_PER_MIN
+    return value if value > 0 else DEFAULT_USD_PER_MIN
+
+
+def estimate_seconds(script: str) -> int:
+    chars = len(" ".join(_str(script).split()))
+    return max(MIN_SECONDS, int(-(-chars // RU_CHARS_PER_SECOND)))
+
+
+def provider_cost_usd(script: str) -> float:
+    return round(estimate_seconds(script) * _usd_per_min() / 60.0, 4)
+
+
+def _billing_runtime() -> Any | None:
+    import sys
+    for name in ("__main__", "main"):
+        module = sys.modules.get(name)
+        if module is not None and hasattr(module, "_credit_reserve") and hasattr(module, "_retail_credits"):
+            return module
+    return None
+
+
+def quote(script: str, user_id: int, username: str | None) -> dict[str, Any] | None:
+    """Customer price for this script; None when billing is unavailable."""
+    mod = _billing_runtime()
+    if mod is None:
+        return None
+    cost = provider_cost_usd(script)
+    unlimited = bool(mod.is_unlimited(int(user_id), username))
+    credits = int(mod._retail_credits(cost))
+    return {
+        "cost_usd": cost,
+        "seconds": estimate_seconds(script),
+        "credits": credits,
+        "retail_usd": float(mod._credits_to_usd(credits)),
+        "unlimited": unlimited,
+    }
+
+
+def _settle(tx_id: str, delivered: bool) -> None:
+    mod = _billing_runtime()
+    if mod is None or not tx_id:
+        return
+    try:
+        if delivered:
+            mod._credit_commit(tx_id)
+        else:
+            mod._credit_release(tx_id, "released")
+    except Exception:
+        return
+
+
 @dataclass(frozen=True)
 class Avatar:
     avatar_id: str
@@ -465,7 +529,7 @@ async def _begin(update: Any, context: Any, script: str = "") -> None:
     await _show_avatar(message, state)
 
 
-async def _show_confirmation(message: Any, state: dict[str, Any], user_id: int) -> None:
+async def _show_confirmation(message: Any, state: dict[str, Any], user_id: int, username: str | None = None) -> None:
     avatar, voice, script = _avatar_at(state), _voice_at(state), _str(state.get("script"))
     if not script:
         state["stage"] = "script"
@@ -475,12 +539,24 @@ async def _show_confirmation(message: Any, state: dict[str, Any], user_id: int) 
         )
         return
     _save_preference(user_id, avatar, voice)
+    price = quote(script, user_id, username)
+    if price is None:
+        await message.reply_text("⚠️ Оплата HeyGen сейчас недоступна. Попробуйте позже.")
+        return
     state["stage"] = "confirm"
+    state["quote"] = price
+    cost_line = (
+        f"Стоимость: <b>безлимит</b> (≈{price['seconds']} сек)"
+        if price["unlimited"]
+        else f"Стоимость: <b>{price['credits']} кр.</b> (≈{price['seconds']} сек). "
+        "Спишется только после доставки ролика."
+    )
     await message.reply_text(
         "🎬 <b>Проверьте ролик</b>\n\n"
         f"Образ: <b>{avatar.name}</b>\n"
         f"Голос: <b>{voice.name}</b>\n"
-        f"Текст: {script[:900]}",
+        f"Текст: {script[:900]}\n\n"
+        f"{cost_line}",
         parse_mode="HTML",
         reply_markup=_confirm_markup(),
     )
@@ -521,7 +597,7 @@ def _update_job(job_id: str, state: str, *, video_id: str = "", result_url: str 
         return
 
 
-async def _poll_and_deliver(bot: Any, chat_id: int, job_id: str, video_id: str) -> None:
+async def _poll_and_deliver(bot: Any, chat_id: int, job_id: str, video_id: str, tx_id: str = "") -> None:
     from neyrobot_prod.heygen_adapter import poll_presenter_video
     key = _str(os.getenv("HEYGEN_API_KEY"))
     try:
@@ -529,8 +605,10 @@ async def _poll_and_deliver(bot: Any, chat_id: int, job_id: str, video_id: str) 
         video_url = await poll_presenter_video(key, video_id)
         _update_job(job_id, "completed", result_url=video_url)
         await bot.send_video(chat_id=chat_id, video=video_url, caption="🎬 HeyGen · говорящий аватар · русская речь")
+        _settle(tx_id, delivered=True)
     except Exception as exc:
         _update_job(job_id, "failed", error=f"{type(exc).__name__}: {exc}")
+        _settle(tx_id, delivered=False)
         with contextlib.suppress(Exception):
             await bot.send_message(
                 chat_id=chat_id,
@@ -556,8 +634,33 @@ async def _confirm(update: Any, context: Any, state: dict[str, Any]) -> None:
     if state.get("submitting"):
         await message.reply_text("Этот ролик уже передан HeyGen. Повторный платный запрос заблокирован.")
         return
+    price = state.get("quote")
+    if not isinstance(price, dict) or price.get("seconds") != estimate_seconds(script):
+        await message.reply_text("Цена устарела. Запустите режим заново.")
+        _clear_flow(context)
+        return
     state["submitting"] = True
     job_id = _new_job(user.id, chat.id, avatar.avatar_id, voice.voice_id, script)
+    tx_id = ""
+    if not price["unlimited"]:
+        mod = _billing_runtime()
+        if mod is None:
+            state["submitting"] = False
+            await message.reply_text("⚠️ Оплата HeyGen сейчас недоступна. Попробуйте позже.")
+            return
+        tx_id, available = mod._credit_reserve(
+            int(user.id), "heygen", "heygen_avatar", float(price["cost_usd"]),
+            float(price["retail_usd"]), {"job_id": job_id, "seconds": price["seconds"]},
+        )
+        if not tx_id:
+            state["submitting"] = False
+            _update_job(job_id, "insufficient_credits")
+            have = int(mod._usd_to_credits(available))
+            await message.reply_text(
+                f"Недостаточно кредитов: нужно {price['credits']} кр., доступно {have} кр.",
+                reply_markup=_markup([[_button("➕ Пополнить баланс", "topup")]]),
+            )
+            return
     await message.reply_text("🎬 HeyGen: отправляю один запрос на создание ролика.")
     try:
         from neyrobot_prod.heygen_adapter import HeyGenValidationError, create_presenter_video
@@ -567,11 +670,12 @@ async def _confirm(update: Any, context: Any, state: dict[str, Any]) -> None:
         _update_job(job_id, "accepted", video_id=video_id)
         await message.reply_text("✅ HeyGen принял ролик. Готовый файл придёт сюда автоматически.")
         _clear_flow(context)
-        asyncio.create_task(_poll_and_deliver(context.bot, chat.id, job_id, video_id))
+        asyncio.create_task(_poll_and_deliver(context.bot, chat.id, job_id, video_id, tx_id))
     except HeyGenValidationError as exc:
         # A 4xx is an explicit pre-creation rejection, not an ambiguous paid
         # submission.  Let the user correct the selected assets/text and retry.
         _update_job(job_id, "validation_failed", error=f"{type(exc).__name__}: {exc}")
+        _settle(tx_id, delivered=False)
         state["submitting"] = False
         await message.reply_text(
             "⚠️ HeyGen отклонил запрос до создания ролика: " + str(exc)[:350] +
@@ -579,6 +683,7 @@ async def _confirm(update: Any, context: Any, state: dict[str, Any]) -> None:
         )
     except Exception as exc:
         _update_job(job_id, "uncertain", error=f"{type(exc).__name__}: {exc}")
+        _settle(tx_id, delivered=False)  # nothing delivered, nothing charged
         await message.reply_text(
             "⚠️ Статус платной отправки HeyGen неясен: " + str(exc)[:350] +
             ". Повторная отправка заблокирована, чтобы не создать дубликат."
@@ -649,7 +754,7 @@ async def _callback(update: Any, context: Any) -> None:
         state["stage"] = "avatar"
         await _show_avatar(query.message, state)
     elif data == "hg:vs":
-        await _show_confirmation(query.message, state, update.effective_user.id)
+        await _show_confirmation(query.message, state, update.effective_user.id, update.effective_user.username)
     elif data == "hg:confirm":
         await _confirm(update, context, state)
     raise ApplicationHandlerStop
@@ -664,7 +769,7 @@ async def _text_handler(update: Any, context: Any) -> None:
     if not script:
         return
     state["script"] = script
-    await _show_confirmation(update.effective_message, state, update.effective_user.id)
+    await _show_confirmation(update.effective_message, state, update.effective_user.id, update.effective_user.username)
     raise ApplicationHandlerStop
 
 
