@@ -13499,6 +13499,44 @@ async def _music_video_block_extra(*, idx, contract, refs, synth_fn, aspect, sec
         return None
 
 
+_VOCAL_AVATAR_RETRY_WAIT: dict[str, "asyncio.Future"] = {}
+VOCAL_AVATAR_RETRY_WAIT_S = 600
+
+
+async def _ask_vocal_avatar_retry(update, clip_token: str, idx: int, scene_count: int) -> str:
+    """Ask whether to repeat a refused avatar request: 'retry' or 'skip' (also on timeout)."""
+    key = f"{clip_token}:{idx}"
+    future = asyncio.get_running_loop().create_future()
+    _VOCAL_AVATAR_RETRY_WAIT[key] = future
+    try:
+        await update.effective_message.reply_text(
+            f"⚠️ Сцена {idx}/{scene_count}: сервис пения не ответил. Повторить попытку? Для вас цена не меняется. "
+            "Если не ответить за 10 минут, сниму сцену без пения.",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🔁 Повторить пение", callback_data=f"mvav:retry:{clip_token}:{idx}"),
+                InlineKeyboardButton("🎬 Без пения", callback_data=f"mvav:skip:{clip_token}:{idx}"),
+            ]]),
+        )
+        return await asyncio.wait_for(future, VOCAL_AVATAR_RETRY_WAIT_S)
+    except asyncio.TimeoutError:
+        return "skip"
+    finally:
+        _VOCAL_AVATAR_RETRY_WAIT.pop(key, None)
+
+
+async def _on_vocal_avatar_retry_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    parts = (query.data or "").split(":")
+    future = _VOCAL_AVATAR_RETRY_WAIT.get(f"{parts[2]}:{parts[3]}") if len(parts) == 4 else None
+    if future is None or future.done():
+        await query.answer("Решение уже принято")
+        return
+    future.set_result("retry" if parts[1] == "retry" else "skip")
+    with contextlib.suppress(BadRequest):
+        await query.edit_message_reply_markup(reply_markup=None)
+    await query.answer("Повторяю" if parts[1] == "retry" else "Снимаю без пения")
+
+
 def _shot_mod_floor_is_performance(scene_plan, index: int) -> bool:
     from neyrobot_prod import music_video_shots as ms
     return bool(scene_plan is not None and ms.is_shot_plan(scene_plan) and ms.is_performance(scene_plan.scenes[index - 1]))
@@ -14025,52 +14063,68 @@ async def _start_vocal_clip(
                         else:
                             await update.effective_message.reply_text(f"🎬 Сцена {idx}/{scene_count}: {__import__('neyrobot_prod.vocal_scene_engine', fromlist=['engine_label']).engine_label()} создаёт видеоряд {aspect}…")
                             scene_prompt = _scene_role_prompt(idx)
-                            scene_prompt += (
+                            identity_lock = (
                                 " IDENTITY LOCK: match the Character Identity Pack person, not a lookalike. "
                                 "The continuation frame controls pose/action continuity but must never redefine identity. "
                                 "This is mute base footage. Keep the mouth neutral; do not synthesize speech, singing, lyrics, text or subtitles."
                             )
+                            scene_prompt += identity_lock
                             from neyrobot_prod import vocal_scene_engine as _vse
                             avatar_scene = None
                             avatar_task_key = f"clip_{clip_checkpoint_token}_scene_{idx}_kling_avatar_task_id"
                             _shot_mod = __import__('neyrobot_prod.music_video_shots', fromlist=['is_performance'])
                             if (_vse.vocal_scene_engine() == "avatar" and idx not in avatar_refused_indexes
                                     and (scene_plan is None or _shot_mod.is_performance(scene_plan.scenes[idx - 1]))):
-                                try:
-                                    avatar_scene = await _run_vocal_scene_kling_avatar(
-                                        image_url=continuation_url, safe_audio=driver_audio_source,
-                                        scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
-                                        scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
-                                        work_dir=finalize_td.name, idx=idx,
-                                        user_description=prompt,
-                                        mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(_vocal_scene_mood(clip_mood, scene_plan, idx)),
-                                        scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
-                                        existing_task_id=(manifest.get("provider_tasks") or {}).get(avatar_task_key),
-                                        on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
-                                    )
-                                except Exception as avatar_exc:
-                                    # A refused create (no task id) cost nothing: render this shot with Kling 3.0
-                                    # and the separate lip-sync pass. A started avatar task is never replaced,
-                                    # and neither is a create that got no answer (a task may exist).
-                                    if (manifest.get("provider_tasks") or {}).get(avatar_task_key):
-                                        raise
-                                    if type(avatar_exc).__name__ == "ProviderCreateUncertain":
-                                        raise
-                                    avatar_scene = None
-                                    if scene_plan is not None and _shot_mod.is_shot_plan(scene_plan):
-                                        avatar_refused_indexes.add(idx)
-                                        checkpoint(**{f"avatar_refused_{clip_checkpoint_token}_{idx}": True})
-                                        log.warning("Kling Avatar refused shot %s before a task existed, filming it without singing: %s", idx, avatar_exc)
-                                        await update.effective_message.reply_text(
-                                            f"⚠️ Сцена {idx}/{scene_count}: сервис пения сейчас не ответил. Снимаю её без пения, "
-                                            "песня звучит за кадром; лишних списаний нет."
+                                for _avatar_attempt in range(2):
+                                    try:
+                                        avatar_scene = await _run_vocal_scene_kling_avatar(
+                                            image_url=continuation_url, safe_audio=driver_audio_source,
+                                            scene_start_s=(float(scene_plan.scenes[idx - 1].start_s) if scene_plan is not None else (idx - 1) * scene_s),
+                                            scene_seconds=dur_s, clip_vocal_intervals=clip_vocal_intervals,
+                                            work_dir=finalize_td.name, idx=idx,
+                                            user_description=prompt,
+                                            mood_text=__import__('neyrobot_prod.music_mood', fromlist=['avatar_lines']).avatar_lines(_vocal_scene_mood(clip_mood, scene_plan, idx)),
+                                            scene_action=(scene_plan.scenes[idx - 1].action if scene_plan is not None else ""),
+                                            existing_task_id=(manifest.get("provider_tasks") or {}).get(avatar_task_key),
+                                            on_task_id=lambda task_id, i=idx: provider_state(f"clip_{clip_checkpoint_token}_scene_{i}_kling_avatar_task_id", task_id),
                                         )
-                                    else:
-                                        log.warning("Kling Avatar refused scene %s before a task existed, using Kling 3.0 + lip-sync: %s", idx, avatar_exc)
+                                        break
+                                    except Exception as avatar_exc:
+                                        # A refused create (no task id) cost nothing. A started avatar task is never
+                                        # replaced, and neither is a create that got no answer (a task may exist).
+                                        if (manifest.get("provider_tasks") or {}).get(avatar_task_key):
+                                            raise
+                                        if type(avatar_exc).__name__ == "ProviderCreateUncertain":
+                                            raise
+                                        avatar_scene = None
+                                        if scene_plan is not None and _shot_mod.is_shot_plan(scene_plan):
+                                            # Comet has no idempotency key for the avatar, so a refused create is
+                                            # never repeated on its own: the user decides (staging 23.12).
+                                            if _avatar_attempt == 0 and await _ask_vocal_avatar_retry(
+                                                    update, clip_checkpoint_token, idx, scene_count) == "retry":
+                                                log.warning("Kling Avatar refused shot %s, retrying by user choice: %s", idx, avatar_exc)
+                                                continue
+                                            avatar_refused_indexes.add(idx)
+                                            checkpoint(**{f"avatar_refused_{clip_checkpoint_token}_{idx}": True})
+                                            log.warning("Kling Avatar refused shot %s before a task existed, filming it without singing: %s", idx, avatar_exc)
+                                            await update.effective_message.reply_text(
+                                                f"⚠️ Сцена {idx}/{scene_count}: снимаю её без пения, песня звучит за кадром; "
+                                                "лишних списаний нет."
+                                            )
+                                        else:
+                                            log.warning("Kling Avatar refused scene %s before a task existed, using Kling 3.0 + lip-sync: %s", idx, avatar_exc)
+                                        break
                             if avatar_scene:
                                 scene_video = avatar_scene
                                 avatar_scene_indexes.add(idx)
                             elif _vse.vocal_scene_engine() in ("kling", "avatar"):
+                                if idx in avatar_refused_indexes and scene_plan is not None:
+                                    # Filmed without singing: the whole prompt becomes a story shot, so Kling is not
+                                    # told both "sings" and "lips closed" (23.12: the mouth moved off the song).
+                                    _silent = __import__('neyrobot_prod.music_video_shots', fromlist=['silent_contract'])
+                                    scene_prompt = _silent.shot_render_prompt(
+                                        _silent.silent_contract(scene_plan.scenes[idx - 1]), idx, scene_count,
+                                        "the singer", aspect=scene_plan.aspect) + identity_lock
                                 # Seedance refuses realistic faces; base scenes for portrait clips use Kling 3.0.
                                 scene_video = await _run_vocal_scene_kling_v3(
                                     image_url=continuation_url,
@@ -25478,6 +25532,7 @@ def build_application() -> "Application":
     app.add_handler(CallbackQueryHandler(_on_music_video_reference_callback, pattern=r"^mvref:(?:approve|cancel|redo):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_semantic_callback, pattern=r"^mvsem:(?:ok|alt|own|text):[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_redo_callback, pattern=r"^mvredo:[0-9a-f]{12}:[0-9a-f]{12}:\d{1,2}$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_vocal_avatar_retry_callback, pattern=r"^mvav:(?:retry|skip):[0-9a-f]{12}:\d{1,3}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_segment_callback, pattern=r"^mvseg:(?:(?:confirm|retry|manual):[0-9a-f]{12}|pick:[0-9a-f]{12}:\d{1,6})$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_music_video_audio_job_callback, pattern=r"^mvjob:cancel:[0-9a-f]{12}$"), group=0)
     app.add_handler(CallbackQueryHandler(_on_vocal_clip_duration_callback, pattern=r"^mvlen:[0-9a-f]{12}:(?:10|15|30|60|90)$"), group=0)

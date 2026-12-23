@@ -131,6 +131,44 @@ class SemanticHooksTest(unittest.TestCase):
         self.assertTrue("on_share=lambda share, i=idx + 1: sing_floor(i, share)" in SOURCE)
         self.assertTrue("sing_floor(1, await asyncio.to_thread(_qc_floor.face_share, scene_img_bytes))" in SOURCE)
 
+    def test_refused_avatar_waits_for_the_user(self):
+        import asyncio, contextlib
+        from types import SimpleNamespace
+        sent = []
+
+        class Msg:
+            async def reply_text(self, text, reply_markup=None):
+                sent.append(reply_markup)
+
+        class Query:
+            def __init__(self, data):
+                self.data = data
+                self.answers = []
+            async def answer(self, text=""):
+                self.answers.append(text)
+            async def edit_message_reply_markup(self, reply_markup=None):
+                pass
+
+        ns = {"asyncio": asyncio, "contextlib": contextlib, "InlineKeyboardMarkup": InlineKeyboardMarkup,
+              "InlineKeyboardButton": InlineKeyboardButton, "BadRequest": Exception,
+              "_VOCAL_AVATAR_RETRY_WAIT": {}, "VOCAL_AVATAR_RETRY_WAIT_S": 5,
+              "Update": object, "ContextTypes": SimpleNamespace(DEFAULT_TYPE=object)}
+        ask = _function("_ask_vocal_avatar_retry", ns)
+        callback = _function("_on_vocal_avatar_retry_callback", ns)
+
+        async def run():
+            task = asyncio.create_task(ask(SimpleNamespace(effective_message=Msg()), "abcdef012345", 3, 4))
+            await asyncio.sleep(0.01)
+            data = sent[0].inline_keyboard[0][0].callback_data
+            pattern = re.search(r'_on_vocal_avatar_retry_callback, pattern=r"([^"]+)"', SOURCE).group(1)
+            self.assertTrue(re.match(pattern, data))
+            await callback(SimpleNamespace(callback_query=Query(data)), None)
+            return await task
+
+        self.assertEqual(asyncio.run(run()), "retry")
+        ns["VOCAL_AVATAR_RETRY_WAIT_S"] = 0.05
+        self.assertEqual(asyncio.run(ask(SimpleNamespace(effective_message=Msg()), "abcdef012345", 1, 4)), "skip")
+
     def test_segment_confirm_goes_through_semantic_stage(self):
         callback = next(n for n in TREE.body if isinstance(n, ast.AsyncFunctionDef)
                         and n.name == "_on_music_video_segment_callback")

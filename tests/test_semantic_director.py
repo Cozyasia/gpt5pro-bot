@@ -181,6 +181,7 @@ class SemanticDirectorTest(unittest.TestCase):
         self.assertFalse(shots_mod.can_sing(0.13, "9:16"))
         self.assertTrue(shots_mod.can_sing(0.15, "9:16"))
         self.assertFalse(shots_mod.can_sing(0.18, "16:9"))
+        self.assertTrue(shots_mod.can_sing(0.0))  # no face found = unknown, keeps singing
         payload, _ = _plan(FakeAsk())
         plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=30,
                                     expected_aspect="9:16", require_lip_sync=True)
@@ -188,6 +189,18 @@ class SemanticDirectorTest(unittest.TestCase):
         story = next(sc for sc in plan.scenes if not shots_mod.is_performance(sc))
         self.assertIn("CLOSE-UP", shots_mod.shot_render_prompt(sung, 1, 4, "singer"))
         self.assertIn("never a face close-up", shots_mod.shot_render_prompt(story, 2, 4, "singer"))
+
+    def test_silent_shot_prompt_never_says_sing(self):
+        payload, _ = _plan(FakeAsk())
+        plan = scene_plan_from_dict(json.loads(json.dumps(payload)), expected_duration_s=30,
+                                    expected_aspect="9:16", require_lip_sync=True)
+        sung = next(sc for sc in plan.scenes if shots_mod.is_performance(sc))
+        sung = sung.__class__(**{**{f: getattr(sung, f) for f in sung.__slots__},
+                                 "action": sung.action.replace("ACTION: ", "ACTION: sings to camera, ")})
+        silent = shots_mod.silent_contract(sung)
+        self.assertIn("TYPE: story", silent.action)
+        self.assertNotIn("sings", silent.action)
+        self.assertIn("NOT singing", shots_mod.shot_render_prompt(silent, 1, 4, "singer"))
 
     def test_cutaway_window_prefers_its_line(self):
         cuts = [2.0, 5.0, 8.0, 11.0, 14.0]

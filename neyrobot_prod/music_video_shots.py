@@ -205,7 +205,10 @@ MIN_SING_FACE_HARD = {"9:16": 0.14, "1:1": 0.17, "16:9": 0.20}
 
 
 def can_sing(share: float, aspect: str = "9:16") -> bool:
-    return float(share) >= MIN_SING_FACE_HARD.get(aspect, 0.14)
+    """0 means no face was found: unknown, not small - the shot keeps singing (23.12: a large turned
+    face read as 0 and the opening shot lost its singing)."""
+    share = float(share)
+    return share <= 0 or share >= MIN_SING_FACE_HARD.get(aspect, 0.14)
 
 
 def needs_closer(share: float, aspect: str = "9:16") -> bool:
@@ -326,6 +329,15 @@ def shot_render_prompt(contract, index: int, count: int, role: str, aspect: str 
         f"{orientation(aspect)}; never a collage, split screen, "
         "triptych, panels, borders or letterbox."
     )
+
+
+def silent_contract(contract):
+    """The same shot filmed without singing (avatar refused or face too small): a story shot whose action
+    no longer says 'sings' - on 23.12 Kling opened the mouth when told both 'sings' and 'lips closed'."""
+    import dataclasses
+    action = str(contract.action).replace("TYPE: performance", "TYPE: story")
+    action = re.sub(r"(?i)\bsing(?:s|ing)?\b(?: to (?:the )?camera)?", "listens silently", action)
+    return dataclasses.replace(contract, action=action)
 
 
 def fit_image_to_aspect(image_bytes: bytes, aspect: str = "9:16", max_side: int = 1536) -> bytes:

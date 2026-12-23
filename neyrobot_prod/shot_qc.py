@@ -12,6 +12,8 @@ into another hall.
 """
 from __future__ import annotations
 
+import os
+
 import cv2
 import numpy as np
 
@@ -149,12 +151,30 @@ def face_visible(frames: list[np.ndarray]) -> bool:
 
 
 _PROFILE = None
+YUNET_PATH = os.environ.get("FACE_YUNET_MODEL", "/app/models/face_detection_yunet_2023mar.onnx")
+_YUNET = None
+
+
+def _yunet_share(frame: np.ndarray):
+    """YuNet face height share, or None when the model is unavailable."""
+    global _YUNET
+    if _YUNET is None:
+        if not os.path.exists(YUNET_PATH) or not hasattr(cv2, "FaceDetectorYN"):
+            return None
+        _YUNET = cv2.FaceDetectorYN.create(YUNET_PATH, "", (320, 320), 0.6, 0.3, 5000)
+    _YUNET.setInputSize((frame.shape[1], frame.shape[0]))
+    _ok, faces = _YUNET.detect(frame)
+    if faces is None or not len(faces):
+        return 0.0
+    return round(float(max(face[3] for face in faces)) / frame.shape[0], 3)
 
 
 def face_share(image: bytes) -> float:
-    """Height of the largest face (frontal or profile, either side) / image height; 0 when none.
+    """Height of the largest face / image height; 0 when none is found.
 
-    Staging 23.12: the sung shot was framed wider (a guitar in frame) than the silent one."""
+    YuNet first: on 23.12 the Haar cascades missed a large three-quarter face (share 0) and the
+    sung shot lost its singing. Haar (frontal + profile, both sides) only without the model.
+    Staging 23.12 also: the sung shot was framed wider (a guitar in frame) than the silent one."""
     global _FACE, _PROFILE
     if _FACE is None:
         _FACE = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
@@ -166,6 +186,9 @@ def face_share(image: bytes) -> float:
     scale = 640 / max(frame.shape[:2])
     if scale < 1:
         frame = cv2.resize(frame, (int(frame.shape[1] * scale), int(frame.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+    yunet = _yunet_share(frame)
+    if yunet is not None:
+        return yunet
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     best = 0.0
     for cascade in (_FACE, _PROFILE):
