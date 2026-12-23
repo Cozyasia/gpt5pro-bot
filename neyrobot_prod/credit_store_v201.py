@@ -49,8 +49,8 @@ def _normalise_credits(raw: int, canonical: int) -> int:
 def catalog() -> tuple[CreditPack, ...]:
     specs = (
         ("small", "CREDIT_PACK_SMALL_CREDITS", 1000, "CREDIT_PACK_SMALL_RUB", 990),
-        ("mid", "CREDIT_PACK_MID_CREDITS", 3000, "CREDIT_PACK_MID_RUB", 2490),
-        ("big", "CREDIT_PACK_BIG_CREDITS", 7000, "CREDIT_PACK_BIG_RUB", 4990),
+        ("mid", "CREDIT_PACK_MID_CREDITS", 3000, "CREDIT_PACK_MID_RUB", 2790),
+        ("big", "CREDIT_PACK_BIG_CREDITS", 7000, "CREDIT_PACK_BIG_RUB", 6290),
     )
     packs: list[CreditPack] = []
     for key, credits_name, canonical_credits, rub_name, default_rub in specs:
@@ -70,6 +70,11 @@ def _runtime_module() -> Any | None:
         if mod is not None and hasattr(mod, "BOT_TOKEN"):
             return mod
     return None
+
+
+def packages_rub() -> dict[int, int]:
+    """Single source of credit pack prices: {credits: rub}, from catalog()."""
+    return {pack.credits: pack.rub for pack in catalog()}
 
 
 def resolve_pack(requested_credits: int = 0, requested_rub: int = 0) -> tuple[int, int] | None:

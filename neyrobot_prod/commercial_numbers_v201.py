@@ -2,8 +2,8 @@
 """Canonical commercial numbers for the v201 release.
 
 Render may still contain historical values with one missing zero (20/120/350 and
-100/300/700) or obsolete package prices.  This layer makes the public catalogue
-and subscription cards deterministic unless the owner explicitly disables the
+100/300/700) or obsolete package prices.  This layer makes the subscription cards
+deterministic (package prices come from credit_store_v201.catalog()) unless the owner explicitly disables the
 canonical lock with COMMERCIAL_NUMBERS_CANONICAL=0.
 """
 from __future__ import annotations
@@ -16,7 +16,6 @@ import time
 from typing import Any
 
 VERSION = "v201-commercial-numbers-2026-07-25"
-CANONICAL_PACKAGES = (("small", 1000, 990), ("mid", 3000, 2490), ("big", 7000, 4990))
 CANONICAL_INCLUDED = {"start": 200, "pro": 1200, "ultimate": 3500}
 _WORKER_STARTED = False
 
@@ -33,16 +32,6 @@ def _runtime_module() -> Any | None:
     return None
 
 
-def _patch_store() -> None:
-    if not _enabled():
-        return
-    from neyrobot_prod import credit_store_v201 as store
-
-    def catalog():
-        return tuple(store.CreditPack(key, credits, rub) for key, credits, rub in CANONICAL_PACKAGES)
-
-    store.catalog = catalog
-
 
 def _rewrite_features(features: Any, credits: int) -> list[str]:
     rows = [str(item) for item in (features or [])]
@@ -58,7 +47,6 @@ def _rewrite_features(features: Any, credits: int) -> list[str]:
 def patch_runtime(mod: Any) -> bool:
     if not _enabled():
         return True
-    _patch_store()
     from neyrobot_prod import credit_store_v201 as store
 
     subscription = getattr(mod, "SUBSCRIPTION_CREDITS", None)
@@ -73,7 +61,8 @@ def patch_runtime(mod: Any) -> bool:
                 tier["credits"] = credits
                 tier["features"] = _rewrite_features(tier.get("features"), credits)
 
-    mod.CREDIT_PACKAGES_RUB = {credits: rub for _key, credits, rub in CANONICAL_PACKAGES}
+    # Pack prices are owned by credit_store_v201.catalog() (env CREDIT_PACK_*).
+    mod.CREDIT_PACKAGES_RUB = store.packages_rub()
     mod._credit_pack_resolve = store.resolve_pack
     mod.CREDIT_STORE_VERSION = store.VERSION
     mod.COMMERCIAL_NUMBERS_VERSION = VERSION
@@ -82,7 +71,6 @@ def patch_runtime(mod: Any) -> bool:
 
 def install_async() -> None:
     global _WORKER_STARTED
-    _patch_store()
     if _WORKER_STARTED:
         return
     _WORKER_STARTED = True
@@ -108,4 +96,4 @@ def install_async() -> None:
     threading.Thread(target=worker, daemon=True, name="neyrobot-commercial-numbers-v201").start()
 
 
-__all__ = ["VERSION", "CANONICAL_PACKAGES", "CANONICAL_INCLUDED", "patch_runtime", "install_async"]
+__all__ = ["VERSION", "CANONICAL_INCLUDED", "patch_runtime", "install_async"]
