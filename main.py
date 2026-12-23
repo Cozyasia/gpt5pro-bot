@@ -3118,28 +3118,23 @@ def extract_text_from_document(data: bytes, filename: str) -> tuple[str, str]:
 
 
 # ───────── Суммаризация длинных текстов ─────────
-async def _summarize_chunk(text: str, query: str | None = None) -> str:
-    prefix = "Суммируй кратко по пунктам основное из фрагмента документа на русском:\n"
-    if query:
-        prefix = (f"Суммируй фрагмент с учётом цели: {query}\n"
-                  f"Дай основные тезисы, факты, цифры. Русский язык.\n")
-    prompt = prefix + text
-    return await ask_openai_text(prompt)
+async def _summarize_chunk(text: str, query: str | None = None, meta: str = "") -> str:
+    from neyrobot_prod import doc_summary as _ds
+    return await ask_openai_text(_ds.chunk_prompt(text, query, meta))
 
-async def summarize_long_text(full_text: str, query: str | None = None) -> str:
+async def summarize_long_text(full_text: str, query: str | None = None, meta: str = "") -> str:
+    from neyrobot_prod import doc_summary as _ds
     max_chunk = 8000
     text = full_text.strip()
     if len(text) <= max_chunk:
-        return await _summarize_chunk(text, query=query)
+        return _ds.to_plain(await ask_openai_text(_ds.final_prompt(text, query, meta, from_parts=False)))
     parts = []
     i = 0
     while i < len(text) and len(parts) < 8:
         parts.append(text[i:i+max_chunk]); i += max_chunk
-    partials = [await _summarize_chunk(p, query=query) for p in parts]
-    combined = "\n\n".join(f"- Фрагмент {idx+1}:\n{s}" for idx, s in enumerate(partials))
-    final_prompt = ("Объедини тезисы по фрагментам в цельное резюме документа: 1) 5–10 главных пунктов; "
-                    "2) ключевые цифры/сроки; 3) вывод/рекомендации. Русский язык.\n\n" + combined)
-    return await ask_openai_text(final_prompt)
+    partials = [await _summarize_chunk(p, query=query, meta=meta) for p in parts]
+    combined = "\n\n".join(f"Фрагмент {idx+1}:\n{s}" for idx, s in enumerate(partials))
+    return _ds.to_plain(await ask_openai_text(_ds.final_prompt(combined, query, meta, from_parts=True)))
 
 
 # ======= Анализ документов (PDF/EPUB/DOCX/FB2/TXT) =======
@@ -3164,9 +3159,11 @@ async def on_doc_analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         await update.effective_message.reply_text(f"📄 Извлекаю текст ({kind}), готовлю конспект…")
-        summary = await summarize_long_text(text, query=goal)
+        from neyrobot_prod import doc_summary as _ds
+        summary = await summarize_long_text(text, query=goal, meta=_ds.file_meta(doc.file_name or "", kind, bytes(data)))
         summary = summary or "Готово."
-        await update.effective_message.reply_text(summary)
+        for _part in _ds.split_parts(summary):
+            await update.effective_message.reply_text(_part)
         await maybe_tts_reply(update, context, summary[:TTS_MAX_CHARS])
     except Exception as e:
         log.exception("on_doc_analyze error: %s", e)
@@ -23005,9 +23002,11 @@ async def on_doc(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         await update.effective_message.reply_text(f"📄 Извлекаю текст ({kind}), готовлю конспект…")
-        summary = await summarize_long_text(text, query=goal)
+        from neyrobot_prod import doc_summary as _ds
+        summary = await summarize_long_text(text, query=goal, meta=_ds.file_meta(doc.file_name or "", kind, bytes(raw)))
         summary = summary or "Готово."
-        await update.effective_message.reply_text(summary)
+        for _part in _ds.split_parts(summary):
+            await update.effective_message.reply_text(_part)
         await maybe_tts_reply(update, context, summary[:TTS_MAX_CHARS])
     except Exception as e:
         log.exception("on_doc error: %s", e)
