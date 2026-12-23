@@ -23152,7 +23152,7 @@ def _legacy_fun_quick_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("🎮 Игры / квиз", callback_data="fun:quiz")],
         [InlineKeyboardButton("🎭 Идеи для досуга", callback_data="fun:ideas")],
         [InlineKeyboardButton("📝 Свободный запрос", callback_data="fun:free")],
-        [InlineKeyboardButton("⬅️ Назад", callback_data="fun:back")],
+        [InlineKeyboardButton("⬅️ Главное меню", callback_data="mode:root")],
     ]
     return InlineKeyboardMarkup(rows)
 
