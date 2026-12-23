@@ -616,6 +616,19 @@ def _parse_telegram_payload(mod: Any, payload: str, rub: float) -> tuple[str, di
     raise ValueError("Unknown Telegram invoice payload")
 
 
+def _subscription_amount_rub(mod: Any, tier: str, months: int) -> int:
+    """Same amount the invoice was built with (PLAN_PRICE_TABLE via
+    _plan_payload_and_amount), so quarter/year prices are not rejected."""
+    builder = getattr(mod, "_plan_payload_and_amount", None)
+    if callable(builder):
+        with contextlib.suppress(Exception):
+            amount = int(builder(tier, int(months))[1])
+            if amount > 0:
+                return amount
+    plan = (getattr(mod, "SUBS_TIERS", {}) or {}).get(tier) or {}
+    return int(plan.get("rub") or 0) * int(months)
+
+
 def _expected_precheckout(mod: Any, payload: str) -> tuple[str, int] | None:
     raw = (payload or "").strip()
     if raw.startswith("{"):
@@ -624,15 +637,13 @@ def _expected_precheckout(mod: Any, payload: str) -> tuple[str, int] | None:
             tier = str(obj.get("tier") or "").lower().strip()
             months = int(obj.get("months") or 1)
             if tier and _allowed_tier(mod, tier):
-                plan = (getattr(mod, "SUBS_TIERS", {}) or {}).get(tier) or {}
-                return "RUB", int(plan.get("rub") or 0) * 100 * months
+                return "RUB", _subscription_amount_rub(mod, tier, months) * 100
     if raw.startswith("sub:"):
         with contextlib.suppress(Exception):
             _, tier, months_s = raw.split(":", 2)
             tier = tier.lower().strip()
             months = int(months_s or 1)
-            plan = (getattr(mod, "SUBS_TIERS", {}) or {}).get(tier) or {}
-            return "RUB", int(plan.get("rub") or 0) * 100 * months
+            return "RUB", _subscription_amount_rub(mod, tier, months) * 100
     if raw.startswith("topup:"):
         with contextlib.suppress(Exception):
             _, credits_s, rub_s = raw.split(":", 2)
