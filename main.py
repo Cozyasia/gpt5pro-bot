@@ -13510,13 +13510,16 @@ async def _on_vocal_avatar_retry_callback(update: Update, context: ContextTypes.
     query = update.callback_query
     parts = (query.data or "").split(":")
     future = _VOCAL_AVATAR_RETRY_WAIT.get(f"{parts[2]}:{parts[3]}") if len(parts) == 4 else None
+    with contextlib.suppress(BadRequest):
+        await query.edit_message_reply_markup(reply_markup=None)
     if future is None or future.done():
-        await query.answer("Решение уже принято")
+        # A tap after the 10-minute wait: Telegram may already refuse the answer (23.12).
+        with contextlib.suppress(BadRequest):
+            await query.answer("Время вышло: сцена снята без пения")
         return
     future.set_result("retry" if parts[1] == "retry" else "skip")
     with contextlib.suppress(BadRequest):
-        await query.edit_message_reply_markup(reply_markup=None)
-    await query.answer("Повторяю" if parts[1] == "retry" else "Снимаю без пения")
+        await query.answer("Повторяю" if parts[1] == "retry" else "Снимаю без пения")
 
 
 def _shot_mod_floor_is_performance(scene_plan, index: int) -> bool:
