@@ -23869,6 +23869,23 @@ async def cmd_lip_sync_video(update: Update, context: ContextTypes.DEFAULT_TYPE)
         "или просто текст — бот создаст естественную русскую озвучку и синхронизирует рот."
     )
 
+def _direct_lipsync_allowed(update: Update) -> bool:
+    # Paid Kling Lip Sync with no customer billing: owner-only until it is priced.
+    user = update.effective_user
+    return bool(OWNER_ID and user and int(user.id) == int(OWNER_ID))
+
+
+_cmd_lip_sync_video_impl = cmd_lip_sync_video
+
+
+async def cmd_lip_sync_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    # Rebinding keeps the ops patches' context lines intact.
+    if not _direct_lipsync_allowed(update):
+        await update.effective_message.reply_text("Эта функция пока недоступна.")
+        return
+    await _cmd_lip_sync_video_impl(update, context)
+
+
 async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_TYPE, audio_bytes: bytes, audio_name: str):
     video_bytes = context.user_data.get("direct_lipsync_video_bytes") or b""
     image_bytes = context.user_data.get("direct_lipsync_image_bytes") or b""
