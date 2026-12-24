@@ -861,6 +861,9 @@ def _norm_username(username: str | None) -> str:
     return (username or "").strip().lstrip("@").lower()
 
 def is_unlimited(user_id: int, username: str | None = None) -> bool:
+    from neyrobot_prod.owner_tools import paytest_active
+    if paytest_active(user_id):
+        return False
     if FORCE_OWNER_UNLIM and OWNER_ID and user_id == OWNER_ID:
         return True
     if user_id in UNLIM_USER_IDS:
@@ -21340,7 +21343,8 @@ async def _try_pay_then_do(
         return
 
     free_kind = _free_quota_category(engine, remember_kind)
-    if free_kind and get_subscription_tier(user_id) == "free" and not is_unlimited(user_id, username):
+    from neyrobot_prod.owner_tools import paytest_active as _paytest_active
+    if free_kind and get_subscription_tier(user_id) == "free" and not is_unlimited(user_id, username) and not _paytest_active(user_id):
         q_ok, q_left, q_limit = _try_consume_free_daily_quota(user_id, username, free_kind)
         if q_ok:
             try:
@@ -25383,6 +25387,9 @@ def build_application() -> "Application":
     app.add_handler(CommandHandler("examples",     cmd_examples))
     from neyrobot_prod.studio_prompt_handlers import cmd_studio_prompts, cb_studio_prompts
     app.add_handler(CommandHandler("prompts", cmd_studio_prompts))
+    from neyrobot_prod.owner_tools import cmd_paytest, cmd_grant
+    app.add_handler(CommandHandler("paytest", cmd_paytest), group=-90)
+    app.add_handler(CommandHandler("grant", cmd_grant), group=-90)
     app.add_handler(CommandHandler("version",      cmd_version))
     app.add_handler(CommandHandler("engines",      cmd_engines))
     app.add_handler(CommandHandler("plans",        cmd_plans))
