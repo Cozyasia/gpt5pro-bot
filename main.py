@@ -21395,8 +21395,8 @@ async def _try_pay_then_do(
         summary = customer_summary(quote, _usd_to_credits(available))
         if not summary["can_afford"]:
             await update.effective_message.reply_text(
-                f"Недостаточно кредитов. Стоимость: {summary['price_credits']} кр. "
-                f"Доступно: {summary['balance_credits']} кр."
+                f"Недостаточно кредитов. Стоимость: {summary['price_credits']:g} кр. "
+                f"Доступно: {float(summary['balance_credits']):g} кр."
             )
             return
         pending = context.application.bot_data.setdefault("_neyronix_pending_quotes", {})
@@ -21409,12 +21409,12 @@ async def _try_pay_then_do(
             provider_cost, retail_usd, remember_payload, silent_failure,
         )
         await update.effective_message.reply_text(
-            f"🪙 Стоимость: {summary['price_credits']} кр. "
-            f"Баланс: {summary['balance_credits']} кр. "
-            f"После выполнения: {summary['remaining_credits']} кр.\n"
+            f"🪙 Стоимость: {summary['price_credits']:g} кр. "
+            f"Баланс: {float(summary['balance_credits']):g} кр. "
+            f"После выполнения: {float(summary['remaining_credits']):g} кр.\n"
             "Подтвердите запуск. Списание только после успешного результата.",
             reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton("✅ Подтвердить генерацию", callback_data=f"nq:yes:{quote.token}"),
+                InlineKeyboardButton("✅ Подтвердить", callback_data=f"nq:yes:{quote.token}"),
                 InlineKeyboardButton("❌ Отмена", callback_data=f"nq:no:{quote.token}"),
             ]]),
         )
