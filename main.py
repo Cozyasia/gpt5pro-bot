@@ -21249,7 +21249,8 @@ def _try_consume_promo_daily5_quota(user_id: int, username: str | None, engine: 
 
 # ───────── Попытка оплатить → выполнить ─────────
 # Opt-in confirmation gate: keep legacy behavior unchanged until QA approves.
-NEYRONIX_PAID_CONFIRM_ENABLED = os.environ.get("NEYRONIX_PAID_CONFIRM_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+# Show the price and ask before any paid launch (owner rule); "0" disables explicitly.
+NEYRONIX_PAID_CONFIRM_ENABLED = os.environ.get("NEYRONIX_PAID_CONFIRM_ENABLED", "1").strip().lower() in ("1", "true", "yes", "on")
 
 
 async def _neyronix_paid_quote_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -21410,7 +21411,7 @@ async def _try_pay_then_do(
         await update.effective_message.reply_text(
             f"🪙 Стоимость: {summary['price_credits']} кр. "
             f"Баланс: {summary['balance_credits']} кр. "
-            f"После выполнения: {summary['remaining_credits']} кр.\\n"
+            f"После выполнения: {summary['remaining_credits']} кр.\n"
             "Подтвердите запуск. Списание только после успешного результата.",
             reply_markup=InlineKeyboardMarkup([[
                 InlineKeyboardButton("✅ Подтвердить генерацию", callback_data=f"nq:yes:{quote.token}"),
