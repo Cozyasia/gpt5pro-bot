@@ -45,7 +45,8 @@ def _load(keyframe_result):
         "InlineKeyboardButton": Button, "InlineKeyboardMarkup": Markup,
         "InputFile": lambda data, filename=None: data,
         "uuid": SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=f"{next(tokens):012x}")),
-        "time": time, "contextlib": contextlib,
+        "time": time, "contextlib": contextlib, "asyncio": asyncio,
+        "_music_video_fit_keyframe": lambda image, _aspect: image,
         "log": SimpleNamespace(exception=lambda *a, **k: None),
         "_run_comet_music_video_identity_keyframe": draw,
         "_try_pay_then_do": pay, "AI_SELFIE_UNIT_COST_USD": 0.2,
@@ -78,7 +79,8 @@ def _update(msg):
 
 def _review():
     return {"token": "a" * 12, "keyframe": b"old", "redo_count": 0, "first_scene": "scene",
-            "refs": {k: b"x" for k in ("face_front", "face_3q", "body_full", "scene_reference")}}
+            "refs": {k: b"x" for k in ("face_front", "face_3q", "body_full", "scene_reference")},
+            "scene_plan": SimpleNamespace(aspect="9:16", scenes=[SimpleNamespace(action="walks", has_lip_sync=False)])}
 
 
 class KeyframeRedoTest(unittest.TestCase):
