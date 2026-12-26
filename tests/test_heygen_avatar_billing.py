@@ -188,7 +188,10 @@ class HeyGenBillingTests(unittest.TestCase):
 
     def test_no_billing_runtime_blocks_paid_call(self):
         sys.modules.pop("main", None)
-        with mock.patch.dict(sys.modules, {"__main__": types.ModuleType("__main__")}):
+        # Preferences go to a temporary DB, never to the default /data path.
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.dict(os.environ, {"HEYGEN_PREFERENCES_DB_PATH": os.path.join(td, "prefs.db")}), \
+                mock.patch.dict(sys.modules, {"__main__": types.ModuleType("__main__")}):
             msg, st = Msg(), self.state()
             asyncio.run(hg._show_confirmation(msg, st, 7, "u"))
         self.assertIn("недоступна", msg.texts[-1])
