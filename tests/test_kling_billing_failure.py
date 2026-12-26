@@ -8,7 +8,6 @@ class Tests(unittest.TestCase):
  def setUp(self):
   with tempfile.TemporaryDirectory() as td:
    p=Path(td)/'main.py';p.write_bytes(P.read_bytes())
-   subprocess.run(['patch','--batch','-p1','-i',str(ROOT/'ops/main_kling_billing_failures.patch')],cwd=td,check=True,stdout=subprocess.DEVNULL)
    source=p.read_text()
   tree=ast.parse(source); names={'_create_and_poll_i2v','_poll_video_task_generic'}
   funcs=[n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name in names]

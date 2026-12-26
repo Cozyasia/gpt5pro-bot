@@ -6,7 +6,7 @@ on:
       - 'neyrobot_prod/jobs.py'
       - 'neyrobot_prod/bootstrap.py'
       - 'neyrobot_prod/kling_*'
-      - 'ops/main_kling*.patch'
+      - 'main.py'
       - 'tests/test_kling*.py'
       - '.github/workflows/kling-recovery-finance.yml'
   workflow_dispatch:

@@ -205,7 +205,21 @@ PROVIDER_INPUT_MAX_BYTES = max(1024 * 1024, min(100 * 1024 * 1024, int(
 
 OPENAI_API_KEY   = os.environ.get("OPENAI_API_KEY", "").strip()
 OPENAI_BASE_URL  = os.environ.get("OPENAI_BASE_URL", "").strip()        # OpenRouter или свой прокси для текста
-OPENAI_MODEL     = os.environ.get("OPENAI_MODEL", "openai/gpt-4o-mini").strip()
+OPENAI_MODEL     = os.environ.get("OPENAI_MODEL", "gpt-5.6-luna").strip()
+TEXT_PROVIDER    = os.environ.get("TEXT_PROVIDER", "").strip()
+
+from neyrobot_prod.provider_config import resolve_text_provider_config
+_TEXT_PROVIDER_CONFIG = resolve_text_provider_config(
+    api_key=OPENAI_API_KEY,
+    comet_api_key=(os.environ.get("COMET_API_KEY") or os.environ.get("COMETAPI_KEY") or "").strip(),
+    base_url=OPENAI_BASE_URL,
+    model=OPENAI_MODEL,
+    provider=TEXT_PROVIDER,
+)
+OPENAI_BASE_URL = _TEXT_PROVIDER_CONFIG.base_url
+OPENAI_MODEL = _TEXT_PROVIDER_CONFIG.model
+TEXT_PROVIDER = _TEXT_PROVIDER_CONFIG.provider
+TEXT_API_KEY = _TEXT_PROVIDER_CONFIG.api_key
 
 OPENROUTER_SITE_URL = os.environ.get("OPENROUTER_SITE_URL", "").strip()
 OPENROUTER_APP_NAME = os.environ.get("OPENROUTER_APP_NAME", "").strip()
@@ -216,10 +230,6 @@ WEBHOOK_SECRET   = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
 
 BANNER_URL       = os.environ.get("BANNER_URL", "").strip()
 TAVILY_API_KEY   = os.environ.get("TAVILY_API_KEY", "").strip()
-
-# ВАЖНО: провайдер текста (openai / openrouter и т.п.)
-TEXT_PROVIDER    = os.environ.get("TEXT_PROVIDER", "").strip()
-
 # STT:
 OPENAI_STT_KEY   = os.environ.get("OPENAI_STT_KEY", "").strip()
 TRANSCRIBE_MODEL = os.environ.get("OPENAI_TRANSCRIBE_MODEL", "whisper-1").strip()
@@ -256,7 +266,7 @@ IMAGES_BASE_URL     = (os.environ.get("OPENAI_IMAGE_BASE_URL", "").strip() or "h
 # gpt-image-1 was retired by OpenAI in October 2026. Keep the runtime default
 # on the supported multi-image-capable Images model so /img and image edits do
 # not fail when an environment override is absent.
-IMAGES_MODEL        = os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2.5-sunburst").strip() or "gpt-image-2.5-sunburst"
+IMAGES_MODEL        = os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2.6-flare").strip() or "gpt-image-2.6-flare"
 OPENAI_IMAGE_QUALITY = os.environ.get("OPENAI_IMAGE_QUALITY", "medium").strip().lower() or "medium"
 
 # Runway
@@ -596,6 +606,10 @@ I2V_WARN_BAD_SOURCE = os.environ.get("I2V_WARN_BAD_SOURCE", "1").strip().lower()
 I2V_AUTOCROP_BLACK_BORDERS = os.environ.get("I2V_AUTOCROP_BLACK_BORDERS", "1").strip().lower() not in ("0", "false", "no", "off")
 I2V_MAX_SOURCE_SIDE = int(os.environ.get("I2V_MAX_SOURCE_SIDE", "1280") or 1280)
 I2V_BAD_SOURCE_POLICY = os.environ.get("I2V_BAD_SOURCE_POLICY", "warn_continue").strip().lower()  # warn_continue | ask_clean
+# Comet currently rejects both Kling image-to-video relay routes before a
+# task is created (relay modes 73 and 72). The user requested a retest;
+# the environment flag can still disable the button when needed.
+I2V_KLING_ENABLED = os.environ.get("I2V_KLING_ENABLED", "1").strip().lower() in ("1", "true", "yes", "on")
 I2V_KLING_SAFE_PROMPT_SUFFIX = os.environ.get("I2V_KLING_SAFE_PROMPT_SUFFIX", "animate only the person/photo content; do not create phone screens, app interface, black borders, UI overlays, or screenshots; keep identity and original composition").strip()
 SORA_API_KEY   = (os.environ.get("SORA_API_KEY") or COMET_API_KEY).strip()
 SORA_MODEL     = os.environ.get("SORA_MODEL", "sora-2").strip()
@@ -605,12 +619,18 @@ if SORA_MODEL.lower() in ("", "sora", "sora-1", "sora1"):
     SORA_MODEL = "sora-2"
 SORA_CREATE_PATH = os.environ.get("SORA_CREATE_PATH", "/v1/videos").strip() or "/v1/videos"
 SORA_STATUS_PATH = os.environ.get("SORA_STATUS_PATH", "/v1/videos/{id}").strip() or "/v1/videos/{id}"
-KLING_API_KEY  = (os.environ.get("KLING_API_KEY") or COMET_API_KEY).strip()
-KLING_MODEL    = os.environ.get("KLING_MODEL", "kling-v2-6").strip()
-# Old v1.6 is increasingly unreliable on the current Comet Kling channel.
-# Keep an explicit ENV override, but migrate the stale default automatically.
-if KLING_MODEL.lower() in ("", "kling-v1-6", "kling-v1.6"):
-    KLING_MODEL = "kling-v2-6"
+# Prefer the canonical Comet credential. A separately provisioned legacy
+# KLING_API_KEY may be bound to an obsolete relay channel even while the
+# current Comet account itself has Kling access.
+KLING_API_KEY  = (COMET_API_KEY or os.environ.get("KLING_API_KEY") or "").strip()
+KLING_MODEL    = os.environ.get("KLING_MODEL", "kling-v3").strip()
+# The legacy v1.6/v2.6 tracks have become unreliable on Comet's current
+# Kling relay. The live image-to-video contract uses the v3 family. Keep a
+# deliberate explicit override possible, but migrate our stale deployment
+# values automatically so existing Render settings do not silently pin us to
+# the retired relay.
+if KLING_MODEL.lower() in ("", "kling-v1-6", "kling-v1.6", "kling-v2-6", "kling-v2.6"):
+    KLING_MODEL = "kling-v3"
 KLING_CREATE_PATH = os.environ.get("KLING_CREATE_PATH", "/kling/v1/videos/image2video").strip() or "/kling/v1/videos/image2video"
 KLING_STATUS_PATH = os.environ.get("KLING_STATUS_PATH", "/kling/v1/videos/image2video/{id}").strip() or "/kling/v1/videos/image2video/{id}"
 # Text→Video через CometAPI: Sora 2 (только без людей), Kling и Runway. Luma временно скрыта.
@@ -717,7 +737,7 @@ VOCAL_CLIP_KLING_LIPSYNC_COST_USD = _pricing_cost(
 VEO_24S_TTS_COST_PER_MINUTE_USD = _pricing_cost("VEO_24S_TTS_COST_PER_MINUTE_USD", 0.015)
 TEXT_VIDEO_ALLOW_RUNWAY = os.environ.get("TEXT_VIDEO_ALLOW_RUNWAY", "1").strip().lower() not in ("0", "false", "no", "off")
 SEEDANCE_ENABLED = os.environ.get("SEEDANCE_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
-SEEDANCE_MODEL = os.environ.get("SEEDANCE_MODEL", "seedance-2-5-260628").strip() or "seedance-2-5-260628"
+SEEDANCE_MODEL = os.environ.get("SEEDANCE_MODEL", "seedance-2-5").strip() or "seedance-2-5"
 SEEDANCE_MODEL_FALLBACKS = [item.strip() for item in os.environ.get("SEEDANCE_MODEL_FALLBACKS", "seedance-2-5,seedance-2-5-260628").split(",") if item.strip()]
 SEEDANCE_CREATE_PATH = os.environ.get("SEEDANCE_CREATE_PATH", "/v1/videos").strip() or "/v1/videos"
 SEEDANCE_COST_PER_SECOND_USD = max(0.2079, _pricing_cost("SEEDANCE_COST_PER_SECOND_USD", 0.2079))
@@ -906,7 +926,7 @@ def _make_tariff_url(src: str = "subscribe") -> str:
     return base
 TARIFF_URL = _make_tariff_url("subscribe")
 # Keep the Telegram mode launcher separate from the tariff/checkout URL.
-BOT_MENU_URL = MINIAPP_URL or "https://neyronix-web.onrender.com/miniapp.html"
+BOT_MENU_URL = "https://neyronix-web.onrender.com/miniapp.html?bot=neyronixbot"
 
 
 # ── Telegram profile / pre-start description ──
@@ -2099,17 +2119,9 @@ def _wallet_total_add(user_id: int, usd: float):
     con.commit(); con.close()
 
 def _wallet_total_take(user_id: int, usd: float) -> bool:
-    con = sqlite3.connect(DB_PATH); cur = con.cursor()
-    cur.execute("INSERT OR IGNORE INTO wallet(user_id) VALUES (?)", (int(user_id),))
-    con.commit()
-    cur.execute("SELECT usd FROM wallet WHERE user_id=?", (int(user_id),))
-    row = cur.fetchone()
-    bal = float(row[0] if row and row[0] is not None else 0.0)
-    if bal + 1e-9 < usd:
-        con.close(); return False
-    cur.execute("UPDATE wallet SET usd = usd - ? WHERE user_id=?", (float(usd), user_id))
-    con.commit(); con.close()
-    return True
+    from neyrobot_prod.web_wallet_transactions import debit_available
+    return debit_available(DB_PATH, int(user_id), usd, _credit_release_stale)
+
 
 # ───────── Лимиты/цены ─────────
 _USD_RUB_ENV = _env_float("USD_RUB", 100.0)
@@ -2204,7 +2216,10 @@ def _video_provider_cost_usd(engine: str, duration_s: int, model: str = "") -> f
         return float("nan")
     d = _duration_for_engine(engine, duration_s) if "_duration_for_engine" in globals() else max(5, int(duration_s or 5))
     if engine == "veo":
-        return round(((int(duration_s or 8) + 7) // 8) * 8 * VEO_FAST_COST_PER_SECOND_USD, 4)
+        requested = max(8, min(148, int(duration_s or 8)))
+        extensions = (requested - 8 + 6) // 7
+        billable_seconds = 8 + (7 * extensions)
+        return round(billable_seconds * VEO_FAST_COST_PER_SECOND_USD, 4)
     if engine == "sora":
         per_s = SORA_PRO_COST_PER_SECOND_USD if "pro" in (SORA_MODEL or "").lower() else SORA_COST_PER_SECOND_USD
         return round(max(1, d) * per_s, 4)
@@ -2250,7 +2265,7 @@ ONEOFF_MARKUP_DEFAULT = float(os.environ.get("ONEOFF_MARKUP_DEFAULT", "0.0"))
 ONEOFF_MARKUP_RUNWAY  = float(os.environ.get("ONEOFF_MARKUP_RUNWAY",  "0.0"))
 LUMA_RES_HINT = os.environ.get("LUMA_RES", "720p").lower()
 RUNWAY_UNIT_COST_USD = _pricing_cost("RUNWAY_UNIT_COST_USD", 0.60)
-IMG_COST_USD = _pricing_cost("IMG_COST_USD", 0.04)
+IMG_COST_USD = _pricing_cost("IMG_COST_USD", 0.08 if IMAGES_MODEL == "gpt-image-2.6-flare" and IMAGES_BASE_URL.rstrip("/") == "https://api.openai.com/v1" else 0.04)
 IMG_PROCESS_COST_USD = _pricing_cost("IMG_PROCESS_COST_USD", 0.05)
 
 # Бесплатный дневной пакет для входа в продукт.
@@ -2355,9 +2370,9 @@ async def _send_free_quota_exhausted(update: Update, context: ContextTypes.DEFAU
 def _credit_release_stale(cur, user_id: int | None = None):
     cutoff = int(time.time()) - max(300, int(CREDIT_RESERVATION_TTL_S or 10800))
     if user_id is None:
-        cur.execute("UPDATE credit_ledger SET status='released_timeout', updated_ts=? WHERE status='reserved' AND feature!='marketplace_cards' AND created_ts<?", (int(time.time()), cutoff))
+        cur.execute("UPDATE credit_ledger SET status='released_timeout', updated_ts=? WHERE status='reserved' AND feature NOT IN ('marketplace_cards','image_to_video_kling','revive_photo_kling','video_translation_lipsync','web_generation') AND created_ts<?", (int(time.time()), cutoff))
     else:
-        cur.execute("UPDATE credit_ledger SET status='released_timeout', updated_ts=? WHERE user_id=? AND status='reserved' AND feature!='marketplace_cards' AND created_ts<?", (int(time.time()), int(user_id), cutoff))
+        cur.execute("UPDATE credit_ledger SET status='released_timeout', updated_ts=? WHERE user_id=? AND status='reserved' AND feature NOT IN ('marketplace_cards','image_to_video_kling','revive_photo_kling','video_translation_lipsync','web_generation') AND created_ts<?", (int(time.time()), int(user_id), cutoff))
 
 
 def _wallet_reserved_total_get(user_id: int) -> float:
@@ -2611,7 +2626,7 @@ def _pick_vision_model() -> str:
     except Exception:
         return OPENAI_MODEL
 
-async def ask_openai_text(user_text: str, web_ctx: str = "", user_id: int | None = None, chat_id: int | None = None, extra_system: str = "") -> str:
+async def ask_openai_text(user_text: str, web_ctx: str = "", user_id: int | None = None, chat_id: int | None = None, extra_system: str = "", *, max_attempts: int = 3) -> str:
     """
     Универсальный запрос к LLM:
     - поддерживает OpenRouter (через OPENAI_API_KEY = sk-or-...);
@@ -2643,14 +2658,14 @@ async def ask_openai_text(user_text: str, web_ctx: str = "", user_id: int | None
     # ── Базовый URL ─────────────────────────────────────────────────────────
     # Если ключ от OpenRouter или TEXT_PROVIDER=openrouter — шлём на OpenRouter
     provider = (TEXT_PROVIDER or "").strip().lower()
-    if OPENAI_API_KEY.startswith("sk-or-") or provider == "openrouter":
+    if TEXT_API_KEY.startswith("sk-or-") or provider == "openrouter":
         base_url = "https://openrouter.ai/api/v1"
     else:
         base_url = (OPENAI_BASE_URL or "").strip() or "https://api.openai.com/v1"
 
     # ── Заголовки ───────────────────────────────────────────────────────────
     headers = {
-        "Authorization": f"Bearer {OPENAI_API_KEY}",
+        "Authorization": f"Bearer {TEXT_API_KEY}",
         "Content-Type": "application/json; charset=utf-8",
         "Accept-Charset": "utf-8",
     }
@@ -2664,7 +2679,7 @@ async def ask_openai_text(user_text: str, web_ctx: str = "", user_id: int | None
 
     last_err: Exception | None = None
 
-    for attempt in range(3):
+    for attempt in range(max(1, min(3, int(max_attempts)))):
         try:
             async with httpx.AsyncClient(
                 base_url=base_url,
@@ -2767,7 +2782,7 @@ def _tts_set(user_id: int, on: bool):
 
 
 # ───────── Надёжный TTS через REST (OGG/Opus) ─────────
-def _tts_bytes_sync(text: str, audio_format: str = "opus", voice: str | None = None) -> bytes | None:
+def _tts_bytes_sync(text: str, audio_format: str = "opus", voice: str | None = None, *, max_attempts: int = 3) -> bytes | None:
     try:
         if not OPENAI_TTS_KEY:
             return None
@@ -2786,7 +2801,7 @@ def _tts_bytes_sync(text: str, audio_format: str = "opus", voice: str | None = N
             "Content-Type": "application/json"
         }
         r = None
-        for attempt in range(3):
+        for attempt in range(max(1, min(3, int(max_attempts)))):
             try:
                 with httpx.Client(timeout=httpx.Timeout(connect=15.0, read=180.0, write=30.0, pool=15.0)) as client:
                     r = client.post(url, headers=headers, json=payload)
@@ -2794,7 +2809,7 @@ def _tts_bytes_sync(text: str, audio_format: str = "opus", voice: str | None = N
                 break
             except (httpx.ReadTimeout, httpx.ConnectTimeout, httpx.ConnectError) as exc:
                 log.warning("TTS transient transport failure attempt %s/3: %s", attempt + 1, type(exc).__name__)
-                if attempt == 2:
+                if attempt + 1 >= max(1, min(3, int(max_attempts))):
                     raise
                 time.sleep(2 ** attempt)
         data = r.content if r is not None and r.content else None
@@ -2848,17 +2863,17 @@ OPENAI_STT_MODEL    = (os.getenv("OPENAI_STT_MODEL") or "whisper-1").strip()
 OPENAI_STT_KEY      = (os.getenv("OPENAI_STT_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
 OPENAI_STT_BASE_URL = (os.getenv("OPENAI_STT_BASE_URL") or "https://api.openai.com/v1").rstrip("/")
 
-def _oai_stt_client():
-    return _OpenAI_STT(api_key=OPENAI_STT_KEY, base_url=OPENAI_STT_BASE_URL)
+def _oai_stt_client(*, max_retries=2):
+    return _OpenAI_STT(api_key=OPENAI_STT_KEY, base_url=OPENAI_STT_BASE_URL, max_retries=max_retries)
 
-async def _stt_transcribe_bytes(filename: str, raw: bytes) -> str:
+async def _stt_transcribe_bytes(filename: str, raw: bytes, *, max_attempts: int = 3) -> str:
     last_err = None
-    for attempt in range(3):
+    for attempt in range(max(1, min(3, int(max_attempts)))):
         try:
             bio = BytesIO(raw)
             bio.name = filename
             bio.seek(0)
-            resp = _oai_stt_client().audio.transcriptions.create(
+            resp = _oai_stt_client(max_retries=0 if max_attempts == 1 else 2).audio.transcriptions.create(
                 model=OPENAI_STT_MODEL,
                 file=bio,
             )
@@ -3188,6 +3203,13 @@ async def on_doc_analyze(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 # ───────── OpenAI Images (генерация картинок) ─────────
 async def _generate_openai_image_bytes(prompt: str) -> bytes | None:
+    if IMAGES_MODEL == "gpt-image-2.6-flare":
+        from neyrobot_prod.image_parity import direct_image
+        try:
+            return await asyncio.to_thread(direct_image, oai_img, prompt)
+        except Exception as exc:
+            log.warning("Verified image request failed: %s", type(exc).__name__)
+            return None
     try:
         try:
             resp = oai_img.images.generate(model=IMAGES_MODEL, prompt=prompt, size="1024x1024", quality=OPENAI_IMAGE_QUALITY, n=1)
@@ -5544,11 +5566,14 @@ def _i2v_allowed_engines(
     user_id: int | None = None,
 ) -> tuple[str, ...]:
     """Return providers compatible with the stored image-to-video reference."""
+    kling_enabled = bool(globals().get("I2V_KLING_ENABLED", False))
     if _i2v_reference_has_detected_person(context, user_id):
         # Seedance/Comet rejected the real-person reference in the verified
         # staging test. Sora is already intentionally no-people in this flow.
-        return ("kling", "runway")
-    return ("seedance", "kling", "runway", "sora")
+        # Kling is additionally hidden while Comet's relay rejects its routes.
+        return ("kling", "runway") if kling_enabled else ("runway",)
+    engines = ("seedance", "runway", "sora")
+    return ("seedance", "kling", "runway", "sora") if kling_enabled else engines
 
 
 def _i2v_person_reference_notice() -> str:
@@ -5556,7 +5581,11 @@ def _i2v_person_reference_notice() -> str:
         "👤 На референсе обнаружен человек.\n\n"
         "Для такого изображения Seedance 2.5 и Sora 2 здесь не предлагаются: "
         "эти подключённые каналы могут отклонять портреты на модерации.\n\n"
-        "Выберите Kling или Runway, затем укажите движение."
+        + ("Выберите Kling или Runway, затем укажите движение."
+           if globals().get("I2V_KLING_ENABLED", False) else
+           "Kling временно выключен: подключённый шлюз Comet отклоняет его "
+           "запросы до создания задачи. Для этого сценария доступен Runway — "
+           "укажите движение.")
     )
 
 
@@ -5717,9 +5746,16 @@ async def _handle_i2v_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def _start_image_to_video(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str):
+    if (context.user_data.get("i2v_engine") or "seedance").strip().lower() == "kling":
+        from neyrobot_prod.kling_background import schedule_i2v
+        return await schedule_i2v(update, context, prompt, _start_image_to_video_inline, _get_cached_photo)
+    return await _start_image_to_video_inline(update, context, prompt)
+
+
+async def _start_image_to_video_inline(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str, reference_bytes=None):
     """Run a true reference-image → video generation with the selected provider."""
     prompt = (prompt or "").strip()
-    img = _get_cached_photo(update.effective_user.id)
+    img = reference_bytes if reference_bytes is not None else _get_cached_photo(update.effective_user.id)
     if not img:
         await update.effective_message.reply_text("⚠️ Сначала загрузите референс-фотографию.")
         return False
@@ -6085,7 +6121,9 @@ def _veo_video_options_keyboard(context):
     selected = int(context.user_data.get("veo_text_duration", 8))
     return InlineKeyboardMarkup([
         [InlineKeyboardButton(("✅ " if selected == d else "") + str(d) + " сек", callback_data=f"veoopt:dur:{d}") for d in (8, 15)],
-        [InlineKeyboardButton(("✅ " if selected == d else "") + str(d) + " сек", callback_data=f"veoopt:dur:{d}") for d in (24, 30, 60)],
+        [InlineKeyboardButton(("✅ " if selected == d else "") + str(d) + " сек", callback_data=f"veoopt:dur:{d}") for d in (24, 30, 45)],
+        [InlineKeyboardButton(("✅ " if selected == d else "") + str(d) + " сек", callback_data=f"veoopt:dur:{d}") for d in (60, 90, 120)],
+        [InlineKeyboardButton(("✅ " if selected == 148 else "") + "148 сек", callback_data="veoopt:dur:148")],
         [InlineKeyboardButton(("✅ " if context.user_data.get("veo_use_presenter_reference") else "") + "👤 Ведущий с фото", callback_data="veoopt:ref:on"),
          InlineKeyboardButton(("✅ " if not context.user_data.get("veo_use_presenter_reference") else "") + "🎞️ Без ведущего", callback_data="veoopt:ref:off")],
     ])
@@ -6113,7 +6151,7 @@ async def _on_veo_video_option(update: Update, context: ContextTypes.DEFAULT_TYP
         duration = int(data.rsplit(":", 1)[-1])
     except ValueError:
         duration = 0
-    if duration not in (8, 15, 24, 30, 60):
+    if duration not in (8, 15, 24, 30, 45, 60, 90, 120, 148):
         await q.answer("Недопустимая длительность", show_alert=True)
         return
     context.user_data["veo_text_duration"] = duration
@@ -6154,7 +6192,11 @@ async def _on_kling_video_option(update: Update, context: ContextTypes.DEFAULT_T
         await q.answer("Неизвестная настройка", show_alert=True)
         return
     await q.answer("Настройки сохранены")
-    await q.message.edit_reply_markup(reply_markup=_kling_video_options_keyboard(context))
+    try:
+        await q.message.edit_reply_markup(reply_markup=_kling_video_options_keyboard(context))
+    except BadRequest as exc:
+        if "Message is not modified" not in str(exc):
+            raise
 
 
 def _seedance_duration_keyboard(context):
@@ -6166,6 +6208,10 @@ def _seedance_duration_keyboard(context):
             ("✅ " if seconds == selected else "") + f"{seconds} сек",
             callback_data=f"seedance_duration:{seconds}"
         ) for seconds in choices[offset:offset + 3]])
+    aspect = str(context.user_data.get("seedance_text_aspect") or "9:16")
+    rows.append([InlineKeyboardButton(("✅ " if aspect == option else "") + option,
+                                      callback_data=f"seedance_aspect:{option}")
+                 for option in ("9:16", "16:9", "1:1")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -6189,6 +6235,7 @@ async def _handle_textvideo_engine_choice(update: Update, context: ContextTypes.
         context.user_data["veo_use_presenter_reference"] = False
     if engine == "seedance":
         context.user_data.setdefault("seedance_text_duration", 10)
+        context.user_data.setdefault("seedance_text_aspect", "9:16")
     labels = {
         "sora": "Sora 2 — только без людей",
         "kling": "Kling",
@@ -6201,7 +6248,7 @@ async def _handle_textvideo_engine_choice(update: Update, context: ContextTypes.
     await q.message.reply_text(
         f"✅ Выбран движок: {labels[engine]}.{warning}\n"
         "Теперь напишите промпт или отправьте voice. "
-        + ("Для Veo выберите 8/15/24/30/60 секунд кнопками ниже. " if engine == "veo" else "Для Kling выберите длительность и звук кнопками ниже. " if engine == "kling" else "Seedance создаёт сцену 4–30 секунд; по умолчанию — 10 секунд. " if engine == "seedance" else "")
+        + ("Для Veo выберите 8–148 секунд кнопками ниже; продолжение выполняется native Veo Extend. " if engine == "veo" else "Для Kling выберите длительность и звук кнопками ниже. " if engine == "kling" else "Выберите длительность и формат кнопками ниже; по умолчанию — 10 секунд, 9:16. " if engine == "seedance" else "")
         + "Для речи укажите: Персонаж произносит: «Ваш текст». Голосовое сообщение будет распознано как текст."
         , reply_markup=_kling_video_options_keyboard(context) if engine == "kling" else _veo_video_options_keyboard(context) if engine == "veo" else _seedance_duration_keyboard(context) if engine == "seedance" else None
     )
@@ -7042,11 +7089,18 @@ def _clear_transient_flows(context):
         "awaiting_before_after",
         "before_after_before",
         "outfit_wait_text",
+        "direct_lipsync_stage",
+        "direct_lipsync_video_bytes",
+        "direct_lipsync_image_bytes",
+        "direct_lipsync_image_name",
         "awaiting_video_continue_upload",
         "video_continue_source",
         "awaiting_video_continue_prompt",
         "awaiting_video_translation_upload",
+        "translation_choose_language",
+        "video_translation_lipsync_public",
         "video_translation_language",
+        "video_translation_lipsync_test",
         "awaiting_video_faceswap_target",
         "awaiting_video_faceswap_source",
         "video_faceswap_target",
@@ -7320,6 +7374,13 @@ def _claim_start_update(update: Update) -> bool:
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    from neyrobot_prod.veo_start_guard import is_veo_job_active
+    if is_veo_job_active(update.effective_user.id, update.effective_chat.id):
+        log.warning(
+            "Suppressed /start while Veo job is active user_id=%s chat_id=%s",
+            update.effective_user.id, update.effective_chat.id,
+        )
+        return
     if not _claim_start_update(update):
         log.warning("Suppressed duplicate /start update_id=%s", update.update_id)
         return
@@ -7347,17 +7408,22 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # Keep the welcome animation, text and keyboard in one Telegram message.
     # Telegram captions are limited, so use a compact start caption here.
+    public_brand = "NEYRONIX" if NEYRONIX_MODE else BOT_PUBLIC_NAME
     start_caption = (
-        "👋 Привет! Я NEYRONIX — мультимодельная AI-студия в Telegram "
-        "для текста, документов, фото, видео, музыки, речи и live-поиска.\n\n"
-        "🚀 Что умею:\n"
-        "🎓 Учёба и работа с PDF/DOCX\n"
-        "🖼 Генерация и обработка изображений\n"
-        "🎬 Видео, Reels/Shorts и оживление фото\n"
-        "🎙 Распознавание и озвучка речи\n"
-        "🎵 Генерация музыки\n"
-        "🔎 Поиск и анализ информации\n\n"
-        "Выберите режим в меню ниже или просто напишите задачу."
+        "👋 Добро пожаловать в NEYRONIX.\n\n"
+        "Здесь — творческая AI-студия.\n\n"
+        "🎨 Изображения: генерация, логотипы, Midjourney-стиль, ретушь, "
+        "удаление и замена фона или лица.\n"
+        "🎬 Видео: по тексту, фото или голосу; оживление фото, аватары, "
+        "Reels/Shorts и мини-фильмы.\n"
+        "🎵 Звук: музыка, вокальные клипы, озвучка и распознавание речи.\n\n"
+        "Отправьте идею, фото или аудио — либо выберите творческий режим ниже."
+    )
+
+    welcome_image = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "assets",
+        "neyronix_welcome.png",
     )
 
     welcome_video = os.path.join(
@@ -7366,7 +7432,18 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "NeyroBot_start_Live_Centered_FullHD-2.mp4",
     )
     welcome_sent = False
-    if os.path.isfile(welcome_video):
+    # Keep the webhook responsive, but make the first visible /start
+    # message a single video whose caption contains the complete description.
+    # Telegram renders that caption directly below the video, which is the
+    # intended NEYRONIX welcome layout.
+    async def _deliver_neyronix_intro():
+        if not os.path.isfile(welcome_video):
+            await update.effective_message.reply_text(
+                start_caption,
+                reply_markup=main_kb,
+                disable_web_page_preview=True,
+            )
+            return
         try:
             with open(welcome_video, "rb") as video_file:
                 await update.effective_message.reply_video(
@@ -7374,10 +7451,32 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     caption=start_caption,
                     reply_markup=main_kb,
                     supports_streaming=True,
+                    connect_timeout=30,
+                    write_timeout=120,
+                    read_timeout=120,
+                    pool_timeout=30,
                 )
-            welcome_sent = True
+            log.info("NEYRONIX_START_VIDEO delivered chat_id=%s", update.effective_chat.id)
+        except (TimedOut, asyncio.TimeoutError) as e:
+            # Telegram may have accepted the upload even if the client timed
+            # out. Never send a second media message after an uncertain upload.
+            log.warning("NEYRONIX_START_VIDEO outcome_unknown chat_id=%s error=%s", update.effective_chat.id, type(e).__name__)
         except Exception as e:
-            log.warning("Animated welcome failed, using image fallback: %s", e)
+            log.warning("NEYRONIX_START_VIDEO failed chat_id=%s error_type=%s", update.effective_chat.id, type(e).__name__)
+            await update.effective_message.reply_text(
+                start_caption,
+                reply_markup=main_kb,
+                disable_web_page_preview=True,
+            )
+
+    context.application.create_task(
+        _deliver_neyronix_intro(),
+        update=update,
+        name="neyronix-start-video",
+    )
+    # Prevent the legacy synchronous fallback below this block from sending a
+    # second text message after the media task has been scheduled.
+    welcome_sent = True
 
     if not welcome_sent:
         welcome_url = kv_get("welcome_url", BANNER_URL)
@@ -7411,6 +7510,15 @@ async def cmd_subs_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(HELP_TEXT, disable_web_page_preview=True)
+
+async def cmd_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.effective_message.reply_text(
+        "🏠 NEYRONIX · главное меню",
+        reply_markup=main_kb,
+    )
+    await update.effective_message.reply_text(
+        _modes_root_text(), reply_markup=modes_root_kb()
+    )
 
 async def cmd_examples(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(EXAMPLES_TEXT, disable_web_page_preview=True)
@@ -7978,6 +8086,26 @@ for _p in (
 ):
     _YOO_SECRET_FILE_VALUES.update(_read_simple_secret_file(_p))
 
+_CRYPTO_SECRET_FILE_VALUES = {}
+for _p in (
+    "/etc/secrets/cryptobot.env",
+    "/etc/secrets/cryptobot.txt",
+    "/etc/secrets/crypto_pay.env",
+    "/etc/secrets/crypto_pay.txt",
+):
+    _CRYPTO_SECRET_FILE_VALUES.update(_read_simple_secret_file(_p))
+
+def _crypto_secret_value(*names: str) -> str:
+    for name in names:
+        val = (os.environ.get(name) or "").strip()
+        if val:
+            return val
+    for name in names:
+        val = (_CRYPTO_SECRET_FILE_VALUES.get(name) or "").strip()
+        if val:
+            return val
+    return ""
+
 def _secret_value(*names: str) -> str:
     for name in names:
         val = (os.environ.get(name) or "").strip()
@@ -8009,7 +8137,7 @@ YOO_RECEIPT_EMAIL = _secret_value("YOO_RECEIPT_EMAIL", "YOOKASSA_RECEIPT_EMAIL",
 YOO_VAT_CODE = int((_secret_value("YOO_VAT_CODE", "YK_VAT_CODE") or os.environ.get("YOO_VAT_CODE") or "1").strip() or 1)
 YOO_DEBUG_PAY_ERRORS = os.environ.get("YOO_DEBUG_PAY_ERRORS", "1").lower() in ("1", "true", "yes", "on")
 
-CRYPTO_PAY_API_TOKEN = os.environ.get("CRYPTO_PAY_API_TOKEN", "").strip()
+CRYPTO_PAY_API_TOKEN = _crypto_secret_value("CRYPTO_PAY_API_TOKEN")
 CRYPTO_ASSET = (os.environ.get("CRYPTO_ASSET") or "USDT").upper()
 
 # === COMPAT with existing vars/DB in your main.py ===
@@ -10354,6 +10482,7 @@ async def _run_kling_lipsync_result_bytes(
     max_wait_s: int | None = None,
     on_provider_state=None,
     existing_task_id: str = "",
+    retry_identify_unknown: bool = True,
 ) -> bytes:
     """Documented Comet/Kling identify-face -> advanced-lip-sync transport."""
     if not KLING_LIPSYNC_ENABLED:
@@ -10369,7 +10498,7 @@ async def _run_kling_lipsync_result_bytes(
     async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
         task_id = str(existing_task_id or "").strip()
         if not task_id:
-            identified = await _kling_post_json_with_retry(client, KLING_IDENTIFY_FACE_PATH, headers, {"video_url": video_url}, "Kling identify-face")
+            identified = await _kling_post_json_with_retry(client, KLING_IDENTIFY_FACE_PATH, headers, {"video_url": video_url}, "Kling identify-face", retry_unknown_post=retry_identify_unknown)
             data = _provider_data_object(identified)
             session_id = str(data.get("session_id") or identified.get("session_id") or "").strip()
             faces = data.get("face_data") or data.get("faces") or []
@@ -12345,7 +12474,20 @@ async def _preview_music_video_segment(message, context: ContextTypes.DEFAULT_TY
     user_id = user_id or (message.from_user.id if getattr(message, "from_user", None) else 0)
     source_token = str(pending.get("source_token") or "")
     source = _load_vocal_artifact(user_id, source_token, "audio")
-    duration = int(pending.get("duration_s") or 0)
+    stored_duration = int(pending.get("duration_s") or 0)
+    scene_plan = pending.get("scene_plan")
+    try:
+        approved_duration = int(scene_plan.duration_s)
+    except (AttributeError, TypeError, ValueError):
+        approved_duration = 0
+    duration = approved_duration or stored_duration
+    if approved_duration and duration != stored_duration:
+        log.warning(
+            "MUSIC_VIDEO_SEGMENT_DURATION_REPAIRED stored=%s approved=%s",
+            stored_duration,
+            approved_duration,
+        )
+        pending["duration_s"] = duration
     track_duration = float(pending.get("track_duration_s") or 0)
     if not source or duration < 2 or start_s < 0 or start_s + duration > track_duration + 0.05:
         await message.reply_text("Этот интервал не помещается в исходный трек. Пришлите другое начало в формате ММ:СС.")
@@ -14690,7 +14832,7 @@ async def _start_text_video(update: Update, context: ContextTypes.DEFAULT_TYPE, 
         return False
     if engine == "veo":
         duration, aspect = int(context.user_data.get("veo_text_duration", 8)), "9:16"
-        if duration not in (8, 15, 24, 30, 60):
+        if duration not in (8, 15, 24, 30, 45, 60, 90, 120, 148):
             duration = 8
     if engine == "kling":
         duration = int(context.user_data.get("kling_text_duration", 5))
@@ -14698,10 +14840,13 @@ async def _start_text_video(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             prompt += "\\nGenerate synchronized native audio, dialogue and ambient sound matching the scene."
     if engine == "seedance":
         # Explicit prompt duration overrides the menu default.
-        explicit = re.search(r"(?<!\\d)([4-9]|[12]\\d|30)\\s*(?:секунд(?:ы|у)?|сек\\.?|seconds?|s)\\b", prompt, re.IGNORECASE)
+        explicit = re.search(r"(?<!\d)([4-9]|[12]\d|30)\s*(?:секунд(?:ы|у)?|сек\.?|seconds?|s)\b", prompt, re.IGNORECASE)
         duration = int(explicit.group(1)) if explicit else int(context.user_data.get("seedance_text_duration", 10))
         duration = max(4, min(30, duration))
-        aspect = aspect if aspect in {"9:16", "16:9", "1:1", "4:5"} else "9:16"
+        explicit_aspect = next((item for item in ("9:16", "16:9", "1:1", "4:5") if item in prompt), None)
+        aspect = explicit_aspect or context.user_data.get("seedance_text_aspect", "9:16")
+        if aspect not in {"9:16", "16:9", "1:1", "4:5"}:
+            aspect = "9:16"
     if engine == "sora" and _prompt_likely_has_people(prompt):
         await update.effective_message.reply_text(
             "⚠️ Sora 2 в боте используется только для сцен без людей. В запросе обнаружен человек/персонаж. Выберите Kling или Runway.",
@@ -14717,13 +14862,35 @@ async def _start_text_video(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             await update.effective_message.reply_text("⚠️ Для референса Veo отправьте JPEG-фото размером до 10 МБ. Генерация не запущена.")
             return False
     if engine == "veo" and duration > 8:
+        # Pure no-charge preflight: derive the spoken-content contract before
+        # payment and before the first Google operation is submitted. This is
+        # validation only; the native extension chain remains cumulative.
+        from neyrobot_prod.veo_multiscene import extract_spoken_script, plan_video
+        spoken_script = extract_spoken_script(prompt)
+        if spoken_script:
+            plan_video(duration, spoken_script)
+        provider = (os.environ.get("VEO_EXTEND_PROVIDER") or "google").strip().lower()
+        google_key = (os.environ.get("GEMINI_VIDEO_API_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
+        if provider != "google" or not google_key:
+            await update.effective_message.reply_text(
+                "⚠️ Для длительности больше 8 секунд нужен официальный Google native Veo Extend. "
+                "Сейчас VEO_EXTEND_PROVIDER/GEMINI_VIDEO_API_KEY не настроены; "
+                "платный вызов и списание не выполнялись."
+            )
+            return False
         # Opt-in only: a previously sent Telegram photo may be used as presenter reference.
-        # Do not enable this for ordinary text-to-video requests.
         context.user_data["veo_use_presenter_reference"] = bool(
             context.user_data.get("veo_use_presenter_reference", False)
         )
-        import re
-        # Native Veo audio: a single visual prompt is sufficient.
+    veo_guard_token = None
+    if engine == "veo":
+        from neyrobot_prod.veo_start_guard import begin_veo_job
+        veo_guard_token = f"{update.effective_message.message_id}:{duration}"
+        if not begin_veo_job(update.effective_user.id, update.effective_chat.id, veo_guard_token):
+            await update.effective_message.reply_text(
+                "⏳ У вас уже выполняется Veo-задача. Команда /start временно не прерывает её."
+            )
+            return False
     provider_cost = _video_provider_cost_usd(engine, duration)
     label = {
         "sora": "Sora 2 · без людей",
@@ -14745,12 +14912,17 @@ async def _start_text_video(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             return await _run_runway_video(update, context, prompt, duration, aspect)
         return await _run_comet_text_video(update, context, engine, prompt, duration, aspect)
 
-    await _try_pay_then_do(
-        update, context, update.effective_user.id,
-        engine, provider_cost, _go,
-        remember_kind=f"text_video_{engine}",
-        remember_payload={"prompt": prompt[:500], "duration": duration, "aspect": aspect, "engine": engine},
-    )
+    try:
+        await _try_pay_then_do(
+            update, context, update.effective_user.id,
+            engine, provider_cost, _go,
+            remember_kind=f"text_video_{engine}",
+            remember_payload={"prompt": prompt[:500], "duration": duration, "aspect": aspect, "engine": engine},
+        )
+    finally:
+        if veo_guard_token is not None:
+            from neyrobot_prod.veo_start_guard import end_veo_job
+            end_veo_job(update.effective_user.id, update.effective_chat.id, veo_guard_token)
     return True
 
 async def _run_kling_photo_clip(update: Update, context: ContextTypes.DEFAULT_TYPE, img_bytes: bytes, prompt: str, duration_s: int, aspect: str):
@@ -15139,6 +15311,9 @@ async def _run_comet_ai_selfie_bytes(img_bytes: bytes, user_prompt: str, preset_
     prompt = _ai_selfie_final_prompt(user_prompt, preset_prompt)
     img_b64, mime = _prepare_reference_image_for_gemini(img_bytes, AI_SELFIE_MAX_SIDE)
     mime = mime or "image/jpeg"
+    if COMET_IMAGE_EDIT_MODEL == "gemini-nano-banana-2.1":
+        from neyrobot_prod.image_parity import nano_image
+        return await asyncio.to_thread(nano_image, COMET_API_KEY, COMET_BASE_URL, prompt, img_b64, mime, COMET_IMAGE_EDIT_TIMEOUT_S)
 
     models: list[str] = []
     for m in COMET_IMAGE_EDIT_FALLBACK_MODELS:
@@ -17802,12 +17977,41 @@ def _install_webapp_checkout_bridge(application):
         async def head(self, artifact_name: str):
             self._serve(artifact_name, include_body=False)
 
+    from neyrobot_prod.web_entitlements import make_handler
+    EntitlementHandler = make_handler(BOT_TOKEN, is_unlimited, OWNER_ID)
+    from neyrobot_prod.web_avatar_bridge import make_handler as make_avatar_handler
+    AvatarRelayHandler = make_avatar_handler(BOT_TOKEN, OWNER_ID, is_unlimited, DB_PATH)
+    from neyrobot_prod.web_character_bridge import make_handler as make_character_handler
+    CharacterRelayHandler = make_character_handler(BOT_TOKEN, OWNER_ID, is_unlimited, DB_PATH, globals())
+    from neyrobot_prod.web_media_store import make_handler as make_media_handler
+    WebMediaHandler = make_media_handler(BOT_TOKEN)
+    from neyrobot_prod.web_wallet_audit import make_handler as make_wallet_audit_handler
+    WebWalletAuditHandler = make_wallet_audit_handler(BOT_TOKEN, DB_PATH, _usd_to_credits)
+    from neyrobot_prod.web_wallet_transactions import make_handler as make_wallet_tx_handler
+    WebWalletTxHandler = make_wallet_tx_handler(BOT_TOKEN, DB_PATH, _credits_to_usd, is_unlimited, OWNER_ID)
+    from neyrobot_prod.web_live_search import make_handler as make_live_search_handler
+    WebLiveSearchHandler = make_live_search_handler(BOT_TOKEN, is_unlimited, OWNER_ID, _tavily_live_search_context, lambda: bool(TAVILY_API_KEY and LIVE_SEARCH_ENABLED))
+    from neyrobot_prod.web_pricing import make_handler as make_pricing_handler
+    from neyrobot_prod.credit_store_v201 import catalog as pricing_catalog
+    WebPricingHandler = make_pricing_handler(BOT_TOKEN, globals(), pricing_catalog)
+    from neyrobot_prod.web_payment_audit import make_handler as make_payment_audit_handler
+    WebPaymentAuditHandler = make_payment_audit_handler(BOT_TOKEN, DB_PATH)
+
     class CheckoutWebhookApp(tornado.web.Application):
         def __init__(self, webhook_path, bot, update_queue, secret_token=None):
             shared = {"bot": bot, "update_queue": update_queue, "secret_token": secret_token}
             handlers = [
                 (rf"{webhook_path}/?", TelegramHandler, shared),
                 (r"/webapp/checkout/?", CheckoutBridgeHandler),
+                (r"/internal/web-entitlement/?", EntitlementHandler),
+                (r"/internal/web-avatar/?", AvatarRelayHandler),
+                (r"/internal/web-character/?", CharacterRelayHandler),
+                (r"/internal/web-media/(?P<key>.+)", WebMediaHandler),
+                (r"/internal/web-wallet-audit/?", WebWalletAuditHandler),
+                (r"/internal/web-wallet-tx/?", WebWalletTxHandler),
+                (r"/internal/web-live-search/?", WebLiveSearchHandler),
+                (r"/internal/web-pricing/?", WebPricingHandler),
+                (r"/internal/web-payment-audit/?", WebPaymentAuditHandler),
                 (r"/provider-input/([0-9a-f]{32}\.(?:jpg|png|webp|mp3|wav|m4a|aac|mp4))", ProviderInputHandler),
                 (r"/healthz/?", HealthBridgeHandler),
                 (r"/?", RootBridgeHandler),
@@ -18549,7 +18753,7 @@ async def cmd_diag_runway(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if "auth" in args:
         ok, detail = await _runway_direct_org_info()
         prefix = "✅ Официальный Runway API доступен" if ok else "❌ Официальный Runway API не готов"
-        await update.effective_message.reply_text(prefix + "\n" + detail)
+        await update.effective_message.reply_text((prefix + "\n" + detail)[:3900])
         return
 
     lines = [
@@ -19339,7 +19543,15 @@ def _compress_video_for_telegram_sync(video_bytes: bytes, max_mb: int = 48) -> b
 async def _compress_video_for_telegram(video_bytes: bytes, max_mb: int = 48) -> bytes | None:
     return await asyncio.to_thread(_compress_video_for_telegram_sync, video_bytes, max_mb)
 
-async def _reply_video_from_url(update: Update, client: httpx.AsyncClient, url: str, caption: str, task_id: str = "", *, ad_captions=None, ad_text_color="auto"):
+async def _claim_kling_video_delivery(chat_id, task_id, target_aspect):
+    if task_id and target_aspect:
+        from neyrobot_prod.jobs import claim_kling_delivery
+        claimed = await asyncio.to_thread(claim_kling_delivery, DB_PATH, chat_id, task_id)
+        if not claimed:
+            raise RuntimeError("Kling delivery already attempted; status requires review")
+
+
+async def _reply_video_from_url(update: Update, client: httpx.AsyncClient, url: str, caption: str, task_id: str = "", *, ad_captions=None, ad_text_color="auto", target_aspect=None):
     """One Telegram upload per provider task; never resend after an ambiguous timeout."""
     headers = {"User-Agent": "GPT5StudioAI/1.0", "Accept": "video/mp4,video/*,*/*;q=0.8"}
     r = await client.get(url, headers=headers, timeout=240.0, follow_redirects=True)
@@ -19348,6 +19560,8 @@ async def _reply_video_from_url(update: Update, client: httpx.AsyncClient, url: 
     if len(r.content) < 512 or "text/html" in content_type or "application/json" in content_type:
         raise RuntimeError("Provider returned invalid video content")
     downloaded = r.content
+    if target_aspect:
+        downloaded, caption = await _fit_kling_delivery(downloaded, caption, target_aspect)
     if TELEGRAM_VIDEO_COMPRESS_ON_FAIL and len(downloaded) > max(5, int(TELEGRAM_RESULT_MAX_MB or 48)) * 1024 * 1024:
         compact = await _compress_video_for_telegram(downloaded, TELEGRAM_RESULT_MAX_MB)
         if compact:
@@ -19370,6 +19584,7 @@ async def _reply_video_from_url(update: Update, client: httpx.AsyncClient, url: 
     if _mark_video_sent_once(dedupe_key):
         log.info("reply_video_from_url: duplicate suppressed task_id=%s", task_id)
         return
+    await _claim_kling_video_delivery(chat_id, task_id, target_aspect)
     bio = BytesIO(downloaded)
     bio.name = "result.mp4"
     try:
@@ -19388,14 +19603,29 @@ async def _reply_video_from_url(update: Update, client: httpx.AsyncClient, url: 
         raise
 
 
-async def _reply_video_bytes(update: Update, content: bytes, caption: str, task_id: str = ""):
+async def _fit_kling_delivery(content: bytes, caption: str, aspect: str):
+    try:
+        from neyrobot_prod.kling_aspect_delivery import normalize_kling_video
+        fitted, changed = await asyncio.to_thread(normalize_kling_video, content, aspect)
+        if changed:
+            caption += "\nФормат подогнан без обрезки кадра, с размытым фоном."
+        return fitted, caption
+    except Exception:
+        log.exception("Kling video aspect conversion failed; delivering original")
+        return content, caption + "\n⚠️ Не удалось подогнать формат; отправлен оригинал."
+
+
+async def _reply_video_bytes(update: Update, content: bytes, caption: str, task_id: str = "", *, target_aspect=None):
     if not content or len(content) < 512:
         raise RuntimeError(f"empty video bytes: {len(content or b'')} bytes")
+    if target_aspect:
+        content, caption = await _fit_kling_delivery(content, caption, target_aspect)
     chat_id = getattr(getattr(update, "effective_chat", None), "id", "na")
     dedupe_key = _video_result_key(chat_id, task_id=task_id, content=content)
     if _mark_video_sent_once(dedupe_key):
         log.info("reply_video_bytes: duplicate suppressed task_id=%s", task_id)
-        return
+        return False
+    await _claim_kling_video_delivery(chat_id, task_id, target_aspect)
     sent_ok = False
     try:
         bio = BytesIO(content)
@@ -19415,6 +19645,7 @@ async def _reply_video_bytes(update: Update, content: bytes, caption: str, task_
         if not sent_ok:
             # Timeout is ambiguous: Telegram may have delivered the file.
             log.warning("reply_video_bytes: uncertain delivery, suppressing retries task_id=%s", task_id)
+    return True
 
 
 def _compress_telegram_video_sync(source: str, target: str, max_bytes: int = 48 * 1024 * 1024) -> str:
@@ -19643,6 +19874,7 @@ async def _poll_video_task_generic(
     max_wait_s: int = 1200,
     task_not_exist_soft_fail_s: int = 0,
     silent_soft_fail: bool = False,
+    target_aspect: str | None = None,
 ) -> bool:
     """
     Универсальный polling для async-video задач.
@@ -19701,6 +19933,9 @@ async def _poll_video_task_generic(
                 continue
 
             st = str(js.get("status") or js.get("state") or js.get("task_status") or "").lower()
+            if "kling" in (caption or "").lower() and isinstance(js.get("data"), dict):
+                task_data = js["data"]
+                st = str(task_data.get("task_status") or task_data.get("status") or task_data.get("state") or st).lower()
 
             # Comet/Runway иногда отдаёт task_not_exist внутри JSON при 200 OK.
             if st == "task_not_exist" or "task_not_exist" in json.dumps(js, ensure_ascii=False).lower():
@@ -19730,14 +19965,20 @@ async def _poll_video_task_generic(
                             content_url = f"{base_url.rstrip('/')}/v1/videos/{task_id}/content"
                             cr = await client.get(content_url, headers=headers, timeout=240.0, follow_redirects=True)
                             if cr.status_code < 400 and cr.content and "application/json" not in (cr.headers.get("content-type") or "").lower():
-                                await _reply_video_bytes(update, cr.content, f"{caption} ✅", task_id=task_id)
+                                await _reply_video_bytes(update, cr.content, f"{caption} ✅", task_id=task_id, target_aspect=target_aspect)
                                 return True
                             log.warning("%s content download failed: %s %s", caption, cr.status_code, _api_error_preview(cr))
                         except Exception as e:
                             log.warning("%s content download exception: %s", caption, e)
+                    if "kling" in (caption or "").lower():
+                        from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                        raise_if_scoped()
                     await update.effective_message.reply_text(f"⚠️ {caption}: задача готова, но ссылка/MP4 на видео не найдены.")
-                    return True
-                await _reply_video_from_url(update, client, url, f"{caption} ✅", task_id=task_id)
+                    if "kling" in (caption or "").lower():
+                        from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                        raise_if_scoped()
+                    return False if "kling" in (caption or "").lower() else True
+                await _reply_video_from_url(update, client, url, f"{caption} ✅", task_id=task_id, target_aspect=target_aspect)
                 if "runway" in (caption or "").lower():
                     _provider_mark_success("runway_i2v")
                 return True
@@ -19763,7 +20004,7 @@ async def _poll_video_task_generic(
                         await update.effective_message.reply_text(
                             f"❌ Kling {mode}: ошибка генерации. ID: {task_id}. Попробуйте ещё раз."
                         )
-                    return True
+                    return False
                 await update.effective_message.reply_text(f"❌ {caption}: ошибка рендера.")
                 return True
 
@@ -19785,7 +20026,13 @@ async def _poll_video_task_generic(
             if "runway" in (caption or "").lower() and RUNWAY_HIDE_TECH_ERRORS:
                 _provider_mark_failure("runway_i2v", last_body[:700])
                 return False
+            if "kling" in (caption or "").lower():
+                from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                raise_if_scoped()
             await update.effective_message.reply_text(f"⌛ {caption}: время ожидания вышло. Последний ответ: {last_body[:500]}")
+            if "kling" in (caption or "").lower():
+                from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                raise_if_scoped()
             return False
 
         # Если все пути дали только мягкий task_not_exist — просто ждём следующий цикл.
@@ -19803,10 +20050,11 @@ async def _create_and_poll_i2v(
     max_wait_s: int | None = None,
     context: ContextTypes.DEFAULT_TYPE | None = None,
     suppress_unsupported_relay_mode: bool = False,
+    target_aspect: str | None = None,
 ) -> bool:
     if not api_key:
         await update.effective_message.reply_text(f"❌ {caption}: API-ключ не задан в ENV.")
-        return True
+        return False if "kling" in (caption or "").lower() else True
 
     auth_headers = {
         "Authorization": f"Bearer {api_key}",
@@ -19816,6 +20064,9 @@ async def _create_and_poll_i2v(
     last_err = ""
     all_errors: list[str] = []
 
+    is_kling_request = "kling" in (caption or "").lower()
+    task_id = ""
+    request_sent = False
     async with httpx.AsyncClient(timeout=90.0) as client:
         for path, payload in create_payloads:
             try:
@@ -19828,6 +20079,7 @@ async def _create_and_poll_i2v(
                 # Спец-режим для Sora/OpenAI Videos API: input_reference как файл
                 # должен уходить multipart/form-data, а не JSON. В этом режиме
                 # Content-Type не ставим вручную — httpx сам добавит boundary.
+                request_sent = True
                 if isinstance(payload, dict) and payload.get("__multipart"):
                     mp = payload.get("__multipart") or {}
                     data = mp.get("data") or {}
@@ -19837,6 +20089,17 @@ async def _create_and_poll_i2v(
                     headers["Content-Type"] = "application/json"
                     r = await client.post(f"{base_url}{path}", headers=headers, json=payload)
 
+                if r.status_code >= 500 and is_kling_request:
+                    log.warning("Kling create server error status=%s; outcome uncertain", r.status_code)
+                    from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                    raise_if_scoped()
+                    await update.effective_message.reply_text(
+                        "⚠️ Kling: сервер вернул ошибку, статус задачи неизвестен. "
+                        "Автоматический повтор отключён. Перед новым запуском проверьте историю провайдера."
+                    )
+                    from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                    raise_if_scoped()
+                    return False
                 if r.status_code >= 400:
                     mode = "multipart" if isinstance(payload, dict) and payload.get("__multipart") else "json"
                     last_err = f"POST {path} [{mode}] → {r.status_code}: {_api_error_preview(r)}"
@@ -19861,7 +20124,7 @@ async def _create_and_poll_i2v(
                 )
 
                 if ready_url:
-                    await _reply_video_from_url(update, client, ready_url, f"{caption} ✅")
+                    await _reply_video_from_url(update, client, ready_url, f"{caption} ✅", target_aspect=target_aspect)
                     return True
 
                 task_id = str(
@@ -19905,10 +20168,33 @@ async def _create_and_poll_i2v(
                     ).strip()
 
                 if not task_id:
+                    if is_kling_request:
+                        from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                        raise_if_scoped()
+                        await update.effective_message.reply_text(
+                            "⚠️ Kling: ответ получен без ID задачи, её статус неизвестен. "
+                            "Автоматический повтор отключён. Перед новым запуском проверьте историю провайдера."
+                        )
+                        from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                        raise_if_scoped()
+                        return False
                     last_err = f"POST {path}: нет id задачи в ответе {json.dumps(js, ensure_ascii=False)[:700]}"
                     all_errors.append(last_err)
                     continue
 
+                if is_kling_request and target_aspect:
+                    from neyrobot_prod.jobs import begin_job
+                    from neyrobot_prod.kling_finance_scope import current
+                    uid = int(getattr(getattr(update, "effective_user", None), "id", 0) or 0)
+                    chat_id = int(getattr(getattr(update, "effective_chat", None), "id", 0) or 0)
+                    saved = {"base_url": base_url, "status_paths": list(status_paths or []), "caption": caption,
+                             "max_wait_s": int(max_wait_s or max(LUMA_MAX_WAIT_S, RUNWAY_MAX_WAIT_S)), "target_aspect": target_aspect}
+                    finance = current()
+                    if finance and finance.get("user_id") == uid:
+                        saved["finance"] = dict(finance)
+                    from types import SimpleNamespace
+                    begin_job(SimpleNamespace(DB_PATH=DB_PATH), user_id=uid, chat_id=chat_id,
+                              feature="video_generation", provider="kling", provider_task_id=task_id, payload=saved)
                 if "kling talking avatar" in (caption or "").lower():
                     await update.effective_message.reply_text(
                         "⏳ Kling talking avatar: задача принята. Создание обычно занимает до 10 минут, "
@@ -19929,9 +20215,22 @@ async def _create_and_poll_i2v(
                     max_wait_s=int(max_wait_s or max(LUMA_MAX_WAIT_S, RUNWAY_MAX_WAIT_S)),
                     task_not_exist_soft_fail_s=task_not_exist_soft_fail_s,
                     silent_soft_fail=silent_soft_fail,
+                    target_aspect=target_aspect,
                 )
 
             except Exception as e:
+                if is_kling_request and request_sent:
+                    log.warning("Kling request outcome uncertain task_id=%s error_type=%s", task_id or "unknown", type(e).__name__)
+                    from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                    raise_if_scoped()
+                    detail = f" ID задачи: {task_id}." if task_id else " ID задачи неизвестен."
+                    await update.effective_message.reply_text(
+                        "⚠️ Kling: связь прервалась, статус генерации неизвестен." + detail +
+                        " Автоматический повтор отключён. Перед новым запуском проверьте историю провайдера."
+                    )
+                    from neyrobot_prod.kling_finance_scope import raise_if_scoped
+                    raise_if_scoped()
+                    return False
                 last_err = f"POST {path}: {e}"
                 all_errors.append(last_err)
                 log.warning("%s create exception: %s", caption, e)
@@ -20120,12 +20419,11 @@ async def _run_comet_i2v(update: Update, context: ContextTypes.DEFAULT_TYPE, eng
                 {
                     "model_name": KLING_MODEL,
                     "prompt": safe_prompt,
-                    "negative_prompt": "blurry, low quality, distorted faces, extra limbs, watermark, text overlay",
-                    "cfg_scale": 0.5,
                     "image": kling_image_ref,
                     "duration": d,
                     "aspect_ratio": aspect,
                     "mode": "std",
+                    "sound": "off",
                 },
             ),
         ]
@@ -20138,10 +20436,11 @@ async def _run_comet_i2v(update: Update, context: ContextTypes.DEFAULT_TYPE, eng
             COMET_BASE_URL,
             KLING_API_KEY,
             payloads,
-            ["/kling/v1/videos/image2video/{id}", KLING_STATUS_PATH, "/kling/v1/videos/{id}", "/v1/tasks/{id}", "/v1/videos/{id}"],
+            ["/kling/v1/videos/image2video/{id}", "/kling/v1/videos/text2video/{id}", KLING_STATUS_PATH, "/kling/v1/videos/{id}", "/v1/tasks/{id}", "/v1/videos/{id}"],
             "Kling image→video",
             context=context,
             suppress_unsupported_relay_mode=True,
+            target_aspect=aspect,
         ))
         if not kling_ok and context.user_data.pop("i2v_kling_relay_unsupported", False):
             _provider_mark_failure("kling_i2v", "unsupported relay mode")
@@ -20162,21 +20461,60 @@ async def _run_comet_i2v(update: Update, context: ContextTypes.DEFAULT_TYPE, eng
     return False
 
 
-async def _run_veo_extend_chain(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str, duration: int) -> bool:
-    """Persistent Veo scene jobs; never resubmit an uncertain paid task."""
+async def _run_veo_extend_chain(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str, duration: int, *, resume_directory=None, resume_only=False) -> bool:
+    """Persistent native Veo Extend jobs with explicit user-confirmed recovery."""
     import fcntl
     import hashlib
-    import re
-    from neyrobot_prod.veo_comet_adapter import submit_veo_task
     from neyrobot_prod.veo_extend_15_pipeline import create_extended_video
+    from neyrobot_prod.veo_recovery import (
+        callback_data, completed_extension_seconds, read_metadata,
+        retryable_extension, write_metadata,
+    )
+
+    provider = (os.environ.get("VEO_EXTEND_PROVIDER") or "google").strip().lower()
+    google_key = (os.environ.get("GEMINI_VIDEO_API_KEY") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    if provider != "google" or not google_key:
+        await update.effective_message.reply_text(
+            "⚠️ Native Veo Extend сейчас не запущен: CometAPI не предоставляет "
+            "проверенный production Extend-маршрут. Для последовательного ролика "
+            "нужно настроить VEO_EXTEND_PROVIDER=google и GEMINI_VIDEO_API_KEY. "
+            "Оплаченный вызов не отправлялся."
+        )
+        return False
+    from neyrobot_prod.veo_google_adapter import GoogleVeoClient
+    google = GoogleVeoClient(
+        google_key,
+        base_url=os.environ.get("GEMINI_VIDEO_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
+        model=os.environ.get("VEO_GOOGLE_MODEL", "veo-3.1-fast-generate-preview"),
+    )
 
     root = os.environ.get("VEO_JOBS_DIR", "/data/veo_jobs")
-    job_hash = hashlib.sha256((str(update.effective_user.id) + "|" + str(update.effective_chat.id) + "|" + str(update.effective_message.message_id) + "|" + str(duration) + "|" + prompt).encode("utf-8")).hexdigest()[:24]
-    directory = os.path.join(root, job_hash)
+    if resume_directory is not None:
+        directory = os.path.abspath(str(resume_directory))
+        job_hash = os.path.basename(directory)
+        metadata = read_metadata(directory)
+        prompt = str(metadata.get("prompt") or prompt)
+        duration = int(metadata.get("duration_seconds") or duration)
+    else:
+        job_hash = hashlib.sha256((str(update.effective_user.id) + "|" + str(update.effective_chat.id) + "|" + str(update.effective_message.message_id) + "|" + str(duration) + "|" + prompt).encode("utf-8")).hexdigest()[:24]
+        directory = os.path.join(root, job_hash)
     os.makedirs(directory, exist_ok=True)
+    metadata = write_metadata(
+        directory,
+        owner_user_id=update.effective_user.id,
+        owner_chat_id=update.effective_chat.id,
+        prompt=prompt,
+        duration_seconds=duration,
+        reference_image=metadata.get("reference_image") if resume_directory is not None else None,
+    )
     # Persist the presenter snapshot inside the job, not in volatile user cache.
     reference_path = None
-    if context.user_data.get("veo_use_presenter_reference"):
+    saved_reference = str(metadata.get("reference_image") or "")
+    if saved_reference and os.path.isfile(saved_reference):
+        reference_path = saved_reference
+    elif resume_directory is not None and os.path.isfile(os.path.join(directory, "presenter_reference.jpg")):
+        reference_path = os.path.join(directory, "presenter_reference.jpg")
+    elif context.user_data.get("veo_use_presenter_reference"):
         from pathlib import Path
         import tempfile
         photo_bytes = _get_cached_photo(update.effective_user.id)
@@ -20195,6 +20533,8 @@ async def _run_veo_extend_chain(update: Update, context: ContextTypes.DEFAULT_TY
             finally:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
+    if reference_path:
+        metadata = write_metadata(directory, reference_image=reference_path)
     lock_path = os.path.join(directory, ".lock")
     with open(lock_path, "a+b") as lock:
         try:
@@ -20202,24 +20542,21 @@ async def _run_veo_extend_chain(update: Update, context: ContextTypes.DEFAULT_TY
         except BlockingIOError:
             await update.effective_message.reply_text("⏳ Этот ролик уже создаётся. Дождитесь завершения.")
             return False
-        async def submit(scene_prompt, index):
+        async def submit_initial():
             await update.effective_message.reply_text("🎬 Veo: начальная генерация 8 секунд")
-            return await submit_veo_task(COMET_BASE_URL, COMET_API_KEY, VEO_FAST_MODEL, scene_prompt, reference_image=reference_path)
+            return await google.submit_initial(prompt, reference_image=reference_path, aspect_ratio="9:16")
         async def poll(task_id):
             log.info("VEO_SCENE_POLL_START job=%s task_id=%s", job_hash, task_id)
-            async with httpx.AsyncClient(timeout=120.0, follow_redirects=True) as client:
-                result = await _poll_video_task_for_bytes(
-                    client, {"Authorization": f"Bearer {COMET_API_KEY}", "Accept": "application/json"},
-                    COMET_BASE_URL, ["/v1/videos/{id}", "/v1/tasks/{id}"],
-                    task_id, "Veo Multi-Scene", max_wait_s=1200,
-                )
+            result = await google.poll_bytes(task_id)
             log.info("VEO_SCENE_POLL_DONE job=%s task_id=%s bytes=%s", job_hash, task_id, len(result or b""))
             return result
         try:
             result = await create_extended_video(
                 directory=directory, prompt=prompt, duration_seconds=duration, base_url=COMET_BASE_URL,
                 api_key=COMET_API_KEY, fast_model=VEO_FAST_MODEL,
-                poll=poll, reference_image=reference_path,
+                poll=poll, reference_image=reference_path, submit_initial=submit_initial,
+                extend_video=google.extend, output_aspect_ratio="9:16",
+                resume_only=resume_only,
                 progress=lambda message: update.effective_message.reply_text("🎬 " + message))
             log.info("VEO_ASSEMBLY_DONE job=%s output=%s", job_hash, result)
             await _reply_video_file(update, str(result), f"🎬 Veo 3.1 · {duration} сек · native Veo Extend · 9:16")
@@ -20227,12 +20564,61 @@ async def _run_veo_extend_chain(update: Update, context: ContextTypes.DEFAULT_TY
             return True
         except Exception as exc:
             log.exception("Veo multiscene job failed job=%s", job_hash)
-            await update.effective_message.reply_text(
-                "⚠️ Veo: генерация остановлена. Оплаченные сцены не будут отправлены повторно автоматически. "
-                + str(exc)[:220])
+            checkpoint = retryable_extension(directory)
+            if checkpoint:
+                completed = completed_extension_seconds(directory)
+                await update.effective_message.reply_text(
+                    "⚠️ Veo остановлен на продлении %s. Уже готово примерно %s секунд; "
+                    "начальные и успешные продления повторно не отправляются. "
+                    "Продолжить можно отдельной кнопкой." % (checkpoint.get("step"), completed),
+                    reply_markup=InlineKeyboardMarkup([[
+                        InlineKeyboardButton("♻️ Продолжить с места обрыва", callback_data=callback_data(job_hash))
+                    ]]),
+                )
+            elif "HTTP 402" in str(exc) or "prepayment credits are depleted" in str(exc).lower():
+                await update.effective_message.reply_text(
+                    "⚠️ Veo не запущен: закончились предоплаченные кредиты Google AI Studio. "
+                    "Пополните проект в https://ai.studio/projects и запустите генерацию заново. "
+                    "На этом шаге видео ещё не создано, поэтому продолжать нечего."
+                )
+            else:
+                await update.effective_message.reply_text(
+                    "⚠️ Veo: генерация остановлена. Оплаченные операции не будут отправлены повторно автоматически. "
+                    + str(exc)[:220])
             return False
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+async def _on_veo_resume_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Resume one owned native Veo job from its durable failed Extend step."""
+    q = update.callback_query
+    from pathlib import Path
+    from neyrobot_prod.veo_recovery import parse_callback_data, read_metadata, retryable_extension
+
+    job_hash = parse_callback_data(q.data or "")
+    if not job_hash:
+        await q.answer("Некорректная задача", show_alert=True)
+        return
+    root = Path(os.environ.get("VEO_JOBS_DIR", "/data/veo_jobs")).resolve()
+    directory = (root / job_hash).resolve()
+    if directory.parent != root or not directory.is_dir():
+        await q.answer("Задание не найдено", show_alert=True)
+        return
+    metadata = read_metadata(directory)
+    if int(metadata.get("owner_user_id") or -1) != int(q.from_user.id):
+        await q.answer("Эта кнопка принадлежит другому пользователю", show_alert=True)
+        return
+    if not retryable_extension(directory):
+        await q.answer("Для этого задания больше нечего продолжать", show_alert=True)
+        return
+    await q.answer("Продолжаю с сохранённого шага")
+    with contextlib.suppress(Exception):
+        await q.edit_message_reply_markup(reply_markup=None)
+    await _run_veo_extend_chain(
+        update, context, str(metadata.get("prompt") or ""), int(metadata.get("duration_seconds") or 0),
+        resume_directory=directory, resume_only=True,
+    )
 
 
 async def _run_veo_multiscene(update: Update, context: ContextTypes.DEFAULT_TYPE, prompt: str, duration: int) -> bool:
@@ -20461,7 +20847,10 @@ async def cmd_veo_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     import os
     import hashlib
     from pathlib import Path
-    from neyrobot_prod.veo_extend_comet import extend_veo
+    from neyrobot_prod.veo_extend_15_pipeline import _write_video_atomically
+    from neyrobot_prod.veo_google_adapter import (
+        GoogleVeoClient, GoogleVeoPollUncertain, GoogleVeoSubmissionUncertain,
+    )
     if not OWNER_ID or update.effective_user.id != OWNER_ID:
         await update.effective_message.reply_text("Команда Veo Extend доступна владельцу.")
         return
@@ -20475,10 +20864,15 @@ async def cmd_veo_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not video_uri.startswith("https://") or not continuation:
         await update.effective_message.reply_text("Нужны HTTPS-ссылка на Veo-видео и текст продолжения.")
         return
-    if not COMET_API_KEY:
-        await update.effective_message.reply_text("COMET_API_KEY не настроен. Никаких списаний.")
+    provider = (os.getenv("VEO_EXTEND_PROVIDER") or "google").strip().lower()
+    google_key = (os.getenv("GEMINI_VIDEO_API_KEY") or os.getenv("GEMINI_API_KEY") or "").strip()
+    if provider != "google" or not google_key:
+        await update.effective_message.reply_text(
+            "CometAPI native Veo Extend отключён: подтверждённого production-маршрута нет. "
+            "Для команды нужен официальный Google Veo API и GEMINI_VIDEO_API_KEY. Никаких списаний."
+        )
         return
-    model = os.getenv("VEO_EXTEND_MODEL", "veo-3.1")
+    model = os.getenv("VEO_GOOGLE_MODEL", "veo-3.1-fast-generate-preview")
     root = Path(os.getenv("VEO_JOBS_DIR", "/data/veo_jobs")) / "extensions"
     root.mkdir(parents=True, exist_ok=True)
     job_hash = hashlib.sha256((str(update.effective_user.id) + "|" + str(update.effective_message.message_id) + "|" + raw).encode()).hexdigest()[:24]
@@ -20486,18 +20880,43 @@ async def cmd_veo_extend(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if journal.exists():
         await update.effective_message.reply_text("Эта команда уже зарегистрирована; повторный платный вызов запрещён. Журнал: " + job_hash)
         return
+
+    # Downloading the already-created source is free. The source must be a
+    # Veo-generated HTTPS MP4; cross-provider inputs are not presented as safe.
+    async with httpx.AsyncClient(timeout=300.0, follow_redirects=True) as client:
+        source_bytes = await _download_binary_from_url(
+            client, video_uri, accept="video/mp4,video/*,*/*;q=0.8", timeout_s=300.0)
+    if not source_bytes:
+        await update.effective_message.reply_text("Исходное видео не удалось безопасно скачать. Платный Extend не запускался.")
+        return
+    if len(source_bytes) > 100 * 1024 * 1024:
+        await update.effective_message.reply_text("Исходный MP4 слишком большой для безопасной передачи в Google Veo. Платный Extend не запускался.")
+        return
+
     journal.write_text(json.dumps({"status": "submitting", "source": video_uri, "prompt": continuation, "model": model}, ensure_ascii=False))
     await update.effective_message.reply_text("🎞️ Veo Extend: отправляю одно продление +7 секунд с native audio. Новые вызовы автоматически не повторяются.")
     try:
-        result_uri, payload = await extend_veo(COMET_BASE_URL, COMET_API_KEY, video_uri, continuation, model=model)
-        journal.write_text(json.dumps({"status": "accepted", "source": video_uri, "prompt": continuation, "model": model, "response": payload}, ensure_ascii=False, default=str))
-        if result_uri:
-            await update.effective_message.reply_text("✅ CometAPI вернул ссылку на продлённое видео: " + result_uri)
-        else:
-            await update.effective_message.reply_text("⏳ CometAPI принял запрос, но не вернул прямую ссылку на видео. Ответ сохранён в журнале " + job_hash + ". Не запускайте повторно — нужна проверка статуса задачи.")
+        google = GoogleVeoClient(
+            google_key,
+            base_url=os.getenv("GEMINI_VIDEO_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
+            model=model,
+        )
+        result = await google.extend(source_bytes, continuation)
+        result_path = root / (job_hash + ".mp4")
+        _write_video_atomically(result_path, result)
+        journal.write_text(json.dumps({"status": "accepted", "source": video_uri, "prompt": continuation,
+                                       "model": model, "result_artifact": result_path.name}, ensure_ascii=False))
+        await _reply_video_file(update, str(result_path), "✅ Google Veo 3.1 native Extend · +7 секунд", task_id=job_hash)
     except Exception as exc:
-        journal.write_text(json.dumps({"status": "uncertain_or_failed", "source": video_uri, "error": str(exc)}, ensure_ascii=False))
-        await update.effective_message.reply_text("⚠️ Veo Extend: " + str(exc)[:350] + ". Повтор автоматически запрещён.")
+        uncertain = isinstance(exc, (GoogleVeoSubmissionUncertain, GoogleVeoPollUncertain))
+        journal.write_text(json.dumps({"status": "uncertain" if uncertain else "rejected",
+                                       "source": video_uri, "model": model,
+                                       "error": str(exc)[:500]}, ensure_ascii=False))
+        await update.effective_message.reply_text(
+            ("⚠️ Google Veo Extend: результат запроса неопределён; проверьте существующую операцию "
+             "перед любым повтором. " if uncertain else "⚠️ Google Veo Extend отклонён; новый платный вызов не повторялся. ")
+            + str(exc)[:300]
+        )
 
 
 async def cmd_heygen(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -20971,10 +21390,6 @@ async def _run_runway_animate_photo(update: Update, context: ContextTypes.DEFAUL
             _provider_mark_failure("runway_direct", str(e))
             log.warning("Runway direct fallback failed: %s", e)
 
-    if RUNWAY_AUTO_FALLBACK_KLING and COMET_API_KEY:
-        await update.effective_message.reply_text(RUNWAY_PUBLIC_FALLBACK_TEXT)
-        return bool(await _run_comet_i2v(update, context, "kling", img_bytes, prompt, seconds, aspect))
-
     if RUNWAY_API_KEY:
         await update.effective_message.reply_text("⚠️ Официальный Runway не принял задачу. Проверьте RUNWAYML_API_SECRET (Environment/Secret File) и API-кредиты: /diag_runway auth")
     else:
@@ -21074,7 +21489,7 @@ async def on_successful_payment(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 # ───────── CryptoBot ─────────
-CRYPTO_PAY_API_TOKEN = os.environ.get("CRYPTO_PAY_API_TOKEN", "").strip()
+CRYPTO_PAY_API_TOKEN = _crypto_secret_value("CRYPTO_PAY_API_TOKEN")
 CRYPTO_BASE = "https://pay.crypt.bot/api"
 TON_USD_RATE = float(os.environ.get("TON_USD_RATE", "5.0") or "5.0")  # запасной курс
 
@@ -21232,19 +21647,16 @@ def _promo_quota_kv_key(user_id: int, feature: str, ymd: str | None = None) -> s
     safe = re.sub(r"[^a-z0-9_\-]+", "_", (feature or "function").lower())[:80]
     return f"promo5:{user_id}:{ymd or _today_ymd()}:{safe}"
 
-def _try_consume_promo_daily5_quota(user_id: int, username: str | None, engine: str, remember_kind: str = "") -> tuple[bool, int, int, str]:
+def _try_consume_promo_daily5_quota(user_id: int, username: str | None, engine: str, remember_kind: str = "") -> tuple[bool, int, int, str, str | None]:
     if not is_promo_daily5_user(user_id, username):
-        return False, 0, PROMO_DAILY5_PER_FUNCTION_LIMIT, ""
+        return False, 0, PROMO_DAILY5_PER_FUNCTION_LIMIT, "", None
     feature = _promo_feature_key(engine, remember_kind)
     limit = max(0, int(PROMO_DAILY5_PER_FUNCTION_LIMIT))
     if limit <= 0:
-        return False, 0, limit, feature
-    key = _promo_quota_kv_key(user_id, feature)
-    used = int(kv_get(key, "0") or "0")
-    if used >= limit:
-        return False, 0, limit, feature
-    kv_set(key, str(used + 1))
-    return True, max(0, limit - used - 1), limit, feature
+        return False, 0, limit, feature, None
+    from neyrobot_prod.promo_attempts_v1 import reserve
+    token, remaining = reserve(DB_PATH, _promo_quota_kv_key(user_id, feature), limit)
+    return bool(token), remaining, limit, feature, token
 
 
 # ───────── Попытка оплатить → выполнить ─────────
@@ -21255,6 +21667,7 @@ NEYRONIX_PAID_CONFIRM_ENABLED = os.environ.get("NEYRONIX_PAID_CONFIRM_ENABLED", 
 
 async def _neyronix_paid_quote_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     from neyronix_quotes import validate_confirmation
+    from neyrobot_prod.kling_finance_scope import run_scoped, OutcomeUnknown
     q = update.callback_query
     data = q.data or ""
     parts = data.split(":")
@@ -21288,7 +21701,7 @@ async def _neyronix_paid_quote_callback(update: Update, context: ContextTypes.DE
         return
     try:
         await q.message.reply_text("✅ Подтверждено. Генерация запущена.")
-        result = await coro_func()
+        result = await run_scoped(coro_func, "credit", tx_id, q.from_user.id, feature)
         if result is not True:
             _credit_release(tx_id, "released")
             if not silent_failure:
@@ -21299,6 +21712,9 @@ async def _neyronix_paid_quote_callback(update: Update, context: ContextTypes.DE
             await q.message.reply_text("Результат получен, но списание не подтверждено. Обратитесь в поддержку.")
             return
         await q.message.reply_text(f"✅ Списано: {_retail_credits(provider_cost):g} кр.")
+    except OutcomeUnknown:
+        await q.message.reply_text("⚠️ Статус задачи уточняется. Резерв сохранён; не запускайте повторно до проверки.")
+        return
     except Exception:
         _credit_release(tx_id, "released")
         log.exception("Confirmed paid generation failed")
@@ -21318,6 +21734,7 @@ async def _try_pay_then_do(
     silent_failure: bool = False,
 ):
     """Reserve capacity, run provider, and charge only after the action explicitly returns True."""
+    from neyrobot_prod.kling_finance_scope import run_scoped, OutcomeUnknown
     username = (update.effective_user.username or "")
     # Some provider failures are already explained in a safe, actionable message.
     # Avoid following them with a confusing duplicate generic failure notice.
@@ -21326,18 +21743,35 @@ async def _try_pay_then_do(
     def _provider_failure_already_reported() -> bool:
         return bool(context.user_data.pop("_provider_failure_already_reported", False))
 
-    promo_ok, promo_left, promo_limit, promo_feature = _try_consume_promo_daily5_quota(user_id, username, engine, remember_kind)
+    promo_ok, promo_left, promo_limit, promo_feature, promo_token = _try_consume_promo_daily5_quota(user_id, username, engine, remember_kind)
     if promo_ok:
         try:
             with contextlib.suppress(Exception):
                 await update.effective_message.reply_text(f"🎁 Промо-доступ: функция «{promo_feature}». Осталось сегодня: {promo_left}/{promo_limit}.")
-            result = await coro_func()
+            result = await run_scoped(coro_func, "promo", promo_token, user_id, remember_kind)
             if result is False:
                 raise RuntimeError("provider returned unsuccessful result")
+        except OutcomeUnknown:
+            await update.effective_message.reply_text("⚠️ Статус задачи уточняется. Промо-попытка сохранена; не запускайте повторно до проверки.")
+            return
         except Exception as e:
             log.exception("promo daily5 action failed: %s", e)
-            if not silent_failure and not _provider_failure_already_reported():
-                await update.effective_message.reply_text("❌ Задача не выполнена. Промо-кредиты не списываются.")
+            try:
+                from neyrobot_prod.promo_attempts_v1 import finish
+                if not finish(DB_PATH, promo_token, success=False):
+                    raise RuntimeError("promo reservation not released")
+            except Exception:
+                log.exception("Failed to release promo reservation")
+                await update.effective_message.reply_text("⚠️ Не удалось подтвердить возврат промо-попытки. Обратитесь в поддержку.")
+            else:
+                if not silent_failure and not _provider_failure_already_reported():
+                    await update.effective_message.reply_text("❌ Задача не выполнена. Промо-попытка возвращена.")
+        else:
+            try:
+                from neyrobot_prod.promo_attempts_v1 import finish
+                finish(DB_PATH, promo_token, success=True)
+            except Exception:
+                log.exception("Failed to finalize promo reservation")
         return
     if is_promo_daily5_user(user_id, username) and promo_feature:
         await update.effective_message.reply_text(f"Промо-лимит на функцию «{promo_feature}» сегодня исчерпан: {promo_limit}/{promo_limit}. GPT-чат остаётся безлимитным.")
@@ -21441,7 +21875,7 @@ async def _try_pay_then_do(
         await update.effective_message.reply_text(f"🪙 Стоимость: {price_credits} кр. Списание произойдёт только после успешного результата. После выполнения останется: {after_cr} кр.")
 
     try:
-        result = await coro_func()
+        result = await run_scoped(coro_func, "credit", tx_id, user_id, remember_kind)
         if result is not True:
             _credit_release(tx_id, "released")
             if not silent_failure and not _provider_failure_already_reported():
@@ -21453,6 +21887,9 @@ async def _try_pay_then_do(
             return
         with contextlib.suppress(Exception):
             await update.effective_message.reply_text(f"✅ Списано: {price_credits} кр.")
+    except OutcomeUnknown:
+        await update.effective_message.reply_text("⚠️ Статус задачи уточняется. Резерв сохранён; не запускайте повторно до проверки.")
+        return
     except Exception as e:
         _credit_release(tx_id, "released")
         log.exception("paid action failed: %s", e)
@@ -23465,6 +23902,10 @@ async def on_cb_fun(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     if action == "video_translation":
+        from neyrobot_prod.translation_telegram_flow import enabled_for_user, open_menu
+        if enabled_for_user(q.from_user.id, OWNER_ID):
+            await open_menu(update, context, globals())
+            return
         await q.answer("Перевод и озвучка")
         _clear_transient_flows(context)
         _set_mode_clean(q.from_user.id, "Нейро Продакшен", "video_translation")
@@ -23858,6 +24299,7 @@ def _direct_lipsync_mux_audio_sync(video_bytes: bytes, audio_bytes: bytes, durat
             return fh.read()
 
 async def cmd_lip_sync_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    _clear_transient_flows(context)
     _direct_lipsync_clear(context)
     context.user_data[_DIRECT_LIPSYNC_STAGE] = "video"
     await update.effective_message.reply_text(
@@ -23882,6 +24324,29 @@ async def cmd_lip_sync_video(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
     await _cmd_lip_sync_video_impl(update, context)
 
+
+def _direct_lipsync_fit_audio_sync(raw: bytes, source_duration: float, video_duration: float) -> bytes:
+    # Leave room for MP3 encoder delay and provider timestamp rounding.
+    target = video_duration - 0.35
+    if target < 2.0 or source_duration / target > 1.35:
+        raise ValueError("Речь не помещается в видео. Сократите текст или выберите более длинный ролик.")
+    with tempfile.TemporaryDirectory(prefix="neyronix_lipsync_fit_") as td:
+        src, out = os.path.join(td, "source.mp3"), os.path.join(td, "fitted.mp3")
+        with open(src, "wb") as fh:
+            fh.write(raw)
+        result = subprocess.run(
+            [_ffmpeg_exe(), "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-i", src,
+             "-filter:a", f"atempo={source_duration / target:.6f}", "-c:a", "libmp3lame", "-b:a", "128k", out],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90,
+        )
+        if result.returncode or not os.path.isfile(out):
+            raise RuntimeError("Не удалось подогнать речь по длительности видео.")
+        with open(out, "rb") as fh:
+            fitted = fh.read()
+        actual = _direct_lipsync_duration_sync(fitted, ".mp3")
+        if actual < 2.0 or actual > video_duration - 0.10:
+            raise ValueError("Речь не помещается в видео. Сократите текст или выберите более длинный ролик.")
+        return fitted
 
 async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_TYPE, audio_bytes: bytes, audio_name: str):
     video_bytes = context.user_data.get("direct_lipsync_video_bytes") or b""
@@ -23910,7 +24375,7 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
         os.getenv("HEYGEN_API_KEY", "").strip()
         or os.getenv("HEYGEN_API_TOKEN", "").strip()
     )
-    if heygen_key:
+    if heygen_key and not video_bytes:
         await update.effective_message.reply_text(
             f"🤖 Запускаю HeyGen Avatar IV: {audio_s:.1f} сек. "
             "Синхронизирую речь с роботом и сохраню фирменный образ NEYRONIX."
@@ -24002,12 +24467,27 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
             # Always release the direct lip-sync session, including HeyGen errors.
             _direct_lipsync_clear(context)
 
+    if not video_bytes:
+        _direct_lipsync_clear(context)
+        await update.effective_message.reply_text("❌ Для анимации фотографии нужен настроенный HeyGen Avatar IV.")
+        return
     if not (KLING_LIPSYNC_ENABLED and (KLING_API_KEY or COMET_API_KEY)):
         _direct_lipsync_clear(context)
-        await update.effective_message.reply_text(
-            "❌ Для NEYRONIX нужен HEYGEN_API_KEY: Kling Lip Sync распознаёт только человеческие лица."
-        )
+        await update.effective_message.reply_text("❌ Kling Lip Sync для обработки видео сейчас не настроен.")
         return
+    video_s = await asyncio.to_thread(_direct_lipsync_duration_sync, video_bytes, ".mp4")
+    if not 2.0 <= video_s <= 10.0:
+        _direct_lipsync_clear(context)
+        await update.effective_message.reply_text("❌ Для Kling Lip Sync нужен ролик длительностью от 2 до 10 секунд.")
+        return
+    if audio_s > video_s - 0.15:
+        try:
+            audio_bytes = await asyncio.to_thread(_direct_lipsync_fit_audio_sync, audio_bytes, audio_s, video_s)
+            audio_s = await asyncio.to_thread(_direct_lipsync_duration_sync, audio_bytes, ".mp3")
+        except (ValueError, RuntimeError) as exc:
+            _direct_lipsync_clear(context)
+            await update.effective_message.reply_text(f"❌ {exc}")
+            return
     await update.effective_message.reply_text(
         f"🎭 Запускаю Kling Lip Sync: {audio_s:.1f} сек. Исходный звук будет выключен, останется только новая речь."
     )
@@ -24019,7 +24499,7 @@ async def _direct_lipsync_render(update: Update, context: ContextTypes.DEFAULT_T
             video_url, audio_url, duration_ms=int(round(audio_s * 1000)),
             max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
         )
-        final = await asyncio.to_thread(_direct_lipsync_mux_audio_sync, synced, audio_bytes, audio_s)
+        final = await asyncio.to_thread(_direct_lipsync_mux_audio_sync, synced, audio_bytes, video_s)
         bio = BytesIO(final)
         bio.name = "NEYRONIX_lipsync.mp4"
         await update.effective_message.reply_video(
@@ -24112,7 +24592,7 @@ async def on_direct_lipsync_text(update: Update, context: ContextTypes.DEFAULT_T
         return
     if len(text) > TTS_MAX_CHARS:
         await update.effective_message.reply_text("Слишком длинный текст для этой короткой сцены.")
-        return
+        raise ApplicationHandlerStop()
     try:
         voice = _avatar_tts_voice_get(context)
         audio = await asyncio.to_thread(_tts_bytes_sync, text, "mp3", voice)
@@ -24227,14 +24707,62 @@ def _mux_translated_audio_sync(video_bytes: bytes, audio_bytes: bytes, duration_
             return fh.read()
 
 
-def _translation_target_from_caption(caption: str) -> str:
+def _translation_target_from_caption(caption: str, default: str = "Russian") -> str:
     text = (caption or "").strip()
-    match = re.search(r"(?:на|to)\s+([A-Za-zА-Яа-яЁё\- ]{2,40})", text, re.I)
-    return (match.group(1).strip() if match else "Russian")
+    match = re.search(r"(?:^|\s)(?:на|to)\s+([A-Za-zА-Яа-яЁё\- ]{2,40})", text, re.I)
+    return match.group(1).strip() if match else default
+
+
+def _can_run_translation_test(user_id: int) -> bool:
+    configured = os.getenv("VIDEO_TRANSLATION_TEST_USER_ID", "").strip()
+    if not configured:
+        try:
+            path = os.path.join(os.path.dirname(DB_PATH), ".video_translation_test_user")
+            with open(path, "r", encoding="ascii") as fh:
+                configured = fh.read(32).strip()
+        except (OSError, UnicodeError):
+            configured = ""
+    return bool(user_id and ((OWNER_ID and user_id == OWNER_ID) or
+                             (configured.isdecimal() and str(user_id) == configured)))
+
+
+async def cmd_owner_translation_sync_test(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not _can_run_translation_test(update.effective_user.id):
+        await update.effective_message.reply_text("❌ Этот тест доступен только владельцу.")
+        return
+    _clear_transient_flows(context)
+    context.user_data["awaiting_video_translation_upload"] = True
+    context.user_data["video_translation_lipsync_test"] = True
+    await update.effective_message.reply_text(
+        "🌍 Тест перевода с синхронизацией: отправьте MP4 с речью длительностью от 2 до 10 секунд. "
+        "По умолчанию речь будет переведена на английский. Используются платные провайдеры."
+    )
+
+
+async def _sync_owner_translated_video(video_bytes: bytes, duration: float) -> bytes:
+    from neyrobot_prod.translation_segments import sync_translated_video, kling_sync_segment
+
+    async def provider(video_url, audio_url, duration_ms):
+        return await _run_kling_lipsync_result_bytes(
+            video_url, audio_url, duration_ms=duration_ms,
+            on_provider_state=lambda key, value: log.info("translation lip-sync %s=%s", key, value),
+        )
+
+    async def one_segment(video, audio, duration_ms):
+        return await kling_sync_segment(video, audio, duration_ms, _provider_input_url_from_bytes, provider)
+
+    return await sync_translated_video(video_bytes, duration, one_segment)
 
 
 async def _run_video_translation(update: Update, context: ContextTypes.DEFAULT_TYPE, video_bytes: bytes, target_language: str):
+    sync_test = bool(context.user_data.pop("video_translation_lipsync_test", False))
+    if sync_test and (not update.effective_user or not _can_run_translation_test(update.effective_user.id)):
+        await update.effective_message.reply_text("❌ Этот тест доступен только владельцу.")
+        return False
     duration = await asyncio.to_thread(_generated_video_duration_seconds_sync, video_bytes)
+    if sync_test and not 2.0 <= duration <= 10.0:
+        await update.effective_message.reply_text("❌ Для теста синхронизации нужен MP4 от 2 до 10 секунд.")
+        return False
     if not 1.0 <= duration <= 180.0:
         await update.effective_message.reply_text("❌ Поддерживаются MP4 длительностью от 1 до 180 секунд.")
         return False
@@ -24257,10 +24785,13 @@ async def _run_video_translation(update: Update, context: ContextTypes.DEFAULT_T
             raise RuntimeError("TTS не вернул озвучку.")
         speech = await asyncio.to_thread(_concat_audio_mp3_sync, [item for item in generated if item])
         final = await asyncio.to_thread(_mux_translated_audio_sync, video_bytes, speech, duration)
-        await _reply_video_bytes(
-            update, final,
-            f"✅ Перевод и озвучка готовы · язык: {target_language}. Длительность новой аудиодорожки синхронизирована с роликом.",
-        )
+        if sync_test:
+            await update.effective_message.reply_text("🎭 Тест: применяю Kling Lip Sync к переведённой речи…")
+            final = await _sync_owner_translated_video(final, duration)
+        caption = f"✅ Перевод и озвучка готовы · язык: {target_language}."
+        if sync_test:
+            caption += " Тест Kling Lip Sync завершён."
+        await _reply_video_bytes(update, final, caption)
         return True
     except Exception as exc:
         log.exception("video translation failed")
@@ -24276,7 +24807,14 @@ async def _run_video_continuation(update: Update, context: ContextTypes.DEFAULT_
     if not frame:
         await update.effective_message.reply_text("❌ Не удалось извлечь последний кадр исходного MP4.")
         return False
-    duration, aspect = 8, "16:9"
+    from neyrobot_prod.continuation_media import source_aspect, join_continuation
+    try:
+        aspect = await asyncio.to_thread(source_aspect, source)
+    except Exception:
+        log.exception("video continuation source probe failed")
+        await update.effective_message.reply_text("❌ Не удалось определить формат исходного MP4. Генерация не запущена.")
+        return False
+    duration = 8
     cost = _video_provider_cost_usd("seedance", duration)
     async def _go():
         await update.effective_message.reply_text("➕ Создаю следующий фрагмент от последнего кадра и склеиваю ролик…")
@@ -24288,10 +24826,7 @@ async def _run_video_continuation(update: Update, context: ContextTypes.DEFAULT_
                 reference_name="continuation_last_frame.jpg", reference_mime="image/jpeg",
                 create_path=SEEDANCE_CREATE_PATH, max_wait_s=VOCAL_CLIP_KLING_MAX_WAIT_S,
             )
-            original_duration = await asyncio.to_thread(_generated_video_duration_seconds_sync, source)
-            final = await asyncio.to_thread(
-                _concat_video_segments_sync, [source, continuation], int(max(1, round(original_duration + duration)))
-            )
+            final = await asyncio.to_thread(join_continuation, source, continuation)
             if not final:
                 raise RuntimeError("Не удалось склеить исходный и новый фрагменты.")
             await _reply_video_bytes(update, final, "✅ Видео продолжено и собрано в один MP4.")
@@ -24609,6 +25144,8 @@ async def on_media_workflow_video(update: Update, context: ContextTypes.DEFAULT_
         mime = (getattr(media, "mime_type", "") or "").lower()
         if update.effective_message.document and not (filename.endswith(".mp4") or mime.startswith("video/")):
             raise RuntimeError("Нужен файл MP4.")
+        if context.user_data.get("video_translation_lipsync_public") and (getattr(media, "file_size", 0) or 0) > 50 * 1024 * 1024:
+            raise RuntimeError("MP4 должен быть до 50 МБ.")
         tg_file = await _telegram_media_get_file_with_retry(media, label="postproduction video")
         raw = bytes(await tg_file.download_as_bytearray())
         if context.user_data.get("awaiting_hero_replace_video"):
@@ -24650,12 +25187,18 @@ async def on_media_workflow_video(update: Update, context: ContextTypes.DEFAULT_
             context.user_data["video_continue_source"] = raw
             context.user_data["awaiting_video_continue_prompt"] = True
             await update.effective_message.reply_text(
-                "✅ Исходное видео получено. Опишите, что должно происходить в следующем фрагменте (по умолчанию 8 секунд, 16:9)."
+                "✅ Исходное видео получено. Опишите, что должно происходить в следующем фрагменте (8 секунд; формат определяется по исходному видео)."
             )
         else:
             context.user_data.pop("awaiting_video_translation_upload", None)
-            target = _translation_target_from_caption(getattr(update.effective_message, "caption", ""))
-            await _run_video_translation(update, context, raw, target)
+            caption = getattr(update.effective_message, "caption", "") or ""
+            default_language = "English" if context.user_data.get("video_translation_lipsync_test") else "Russian"
+            target = _translation_target_from_caption(caption, default=default_language)
+            if context.user_data.pop("video_translation_lipsync_public", False):
+                from neyrobot_prod.translation_telegram_flow import prepare
+                await prepare(update, context, raw, globals())
+            else:
+                await _run_video_translation(update, context, raw, target)
     except Exception as exc:
         await update.effective_message.reply_text(f"❌ Не удалось принять MP4: {str(exc)[:300]}")
     raise ApplicationHandlerStop()
@@ -24722,10 +25265,10 @@ def _music_video_text_state(context: ContextTypes.DEFAULT_TYPE, user_id: int | N
     """Активный этап PHOTO -> SONG -> VIDEO. Он всегда выше generic media/capability intents."""
     if context.user_data.get("awaiting_music_video_lyrics_fix"):
         return "lyrics_fix"
-    if context.user_data.get("music_video_auto_prompt_active"):
-        return "video_auto"
     if context.user_data.get("awaiting_music_video_segment_start"):
         return "segment_start"
+    if context.user_data.get("music_video_auto_prompt_active"):
+        return "video_auto"
     if context.user_data.get("awaiting_music_video_audio_prompt_edit") or context.user_data.get("music_video_audio_generation_id"):
         return "audio_job"
     if context.user_data.get("awaiting_music_video_duration"):
@@ -25237,7 +25780,7 @@ async def _post_init_bot_profile(app):
         except Exception as e:
             log.warning("Telegram bot profile update skipped: %s", e)
 
-    if AUTO_SET_BOT_MENU:
+    if AUTO_SET_BOT_MENU and not NEYRONIX_MODE:
         try:
             await app.bot.set_chat_menu_button(
                 menu_button=MenuButtonWebApp(
@@ -25248,6 +25791,82 @@ async def _post_init_bot_profile(app):
             log.info("Telegram menu button updated: %s -> %s", BOT_MENU_TEXT, BOT_MENU_URL)
         except Exception as e:
             log.warning("Telegram menu button update skipped: %s", e)
+
+    if NEYRONIX_MODE:
+        try:
+            from neyrobot_prod.neyronix_telegram import (
+                configure_shell,
+                provider_configuration_status,
+            )
+            log.info(
+                "NEYRONIX_PROVIDER_CONFIGURATION %s",
+                json.dumps(
+                    provider_configuration_status({
+                        **os.environ,
+                        "CRYPTO_PAY_API_TOKEN": CRYPTO_PAY_API_TOKEN,
+                        "YOOKASSA_PROVIDER_TOKEN": YOOKASSA_PROVIDER_TOKEN,
+                        "YOO_SHOP_ID": YOO_SHOP_ID,
+                        "YOO_SECRET_KEY": YOO_SECRET_KEY,
+                    }),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                ),
+            )
+            studio_menu_url = "https://neyronix-web.onrender.com/miniapp.html?bot=neyronixbot"
+            snapshot = await configure_shell(
+                app.bot,
+                expected_username=(BOT_USERNAME or "neyronixbot"),
+                menu_url=studio_menu_url,
+            )
+            log.info(
+                "NEYRONIX_TELEGRAM_STATUS %s",
+                json.dumps(snapshot, ensure_ascii=False, sort_keys=True),
+            )
+        except Exception as e:
+            # Never log Telegram request URLs or raw responses: they can include
+            # the token. The exception type is sufficient for the startup gate.
+            log.error(
+                "NEYRONIX_TELEGRAM_STATUS failed error_type=%s",
+                type(e).__name__,
+            )
+            raise
+
+    if NEYRONIX_MODE:
+        async def _run_restart_recovery():
+            try:
+                from property_video_execution import recover_after_restart
+                await recover_after_restart(app)
+            except Exception as e:
+                log.warning("Property video restart recovery failed: %s", e)
+
+            if app.bot_data.get("marketplace_usd_ledger") is not None:
+                try:
+                    await _recover_marketplace_after_restart(app)
+                except Exception as e:
+                    log.warning("Marketplace restart recovery failed: %s", e)
+
+        async def _defer_restart_recovery_until_running():
+            # PTB invokes post_init before Application.start(). Application.create_task
+            # at that point is not tracked for shutdown and emits PTBUserWarning.
+            for _ in range(600):
+                if app.running:
+                    break
+                await asyncio.sleep(0.1)
+            if not app.running:
+                log.warning("NEYRONIX restart recovery skipped: application did not start")
+                return
+            app.create_task(
+                _run_restart_recovery(),
+                update=None,
+                name="neyronix-restart-recovery",
+            )
+
+        bootstrap = asyncio.create_task(
+            _defer_restart_recovery_until_running(),
+            name="neyronix-recovery-bootstrap",
+        )
+        app.bot_data["neyronix_recovery_bootstrap"] = bootstrap
+        return
 
     try:
         from property_video_execution import recover_after_restart
@@ -25385,6 +26004,7 @@ def build_application() -> "Application":
     app.add_handler(CommandHandler("veo_extend", cmd_veo_extend))
     app.add_handler(CommandHandler("start",        cmd_start))
     app.add_handler(CommandHandler("help",         cmd_help))
+    app.add_handler(CommandHandler("menu",         cmd_menu))
     app.add_handler(CommandHandler("examples",     cmd_examples))
     from neyrobot_prod.studio_prompt_handlers import cmd_studio_prompts, cb_studio_prompts
     app.add_handler(CommandHandler("prompts", cmd_studio_prompts))
@@ -25521,7 +26141,7 @@ def build_application() -> "Application":
         _set_text_video_wait(context, "seedance")
         await q.answer(f"Seedance: {seconds} сек")
         await q.message.reply_text(
-            f"✅ Seedance 2.5 · {seconds} секунд · 9:16. Теперь отправьте промпт. "
+            f"✅ Seedance 2.5 · {seconds} секунд · {context.user_data.get('seedance_text_aspect', '9:16')}. Теперь отправьте промпт. "
             "Стоимость будет рассчитана для выбранной длительности.",
             reply_markup=_seedance_duration_keyboard(context),
         )
@@ -25532,6 +26152,31 @@ def build_application() -> "Application":
         pattern=r"^seedance_duration:(?:4|8|10|15|20|30)$"
     ), group=-2)
 
+    async def _on_seedance_aspect_callback(update, context):
+        q = update.callback_query
+        aspect = (q.data or "").removeprefix("seedance_aspect:")
+        if not context.user_data.get("awaiting_text_video_prompt") or context.user_data.get("text_video_engine") != "seedance":
+            await q.answer("Откройте Seedance заново", show_alert=True)
+            raise ApplicationHandlerStop
+        if aspect not in ("9:16", "16:9", "1:1"):
+            await q.answer("Недоступный формат", show_alert=True)
+            raise ApplicationHandlerStop
+        context.user_data["seedance_text_aspect"] = aspect
+        await q.answer(f"Формат: {aspect}")
+        with contextlib.suppress(Exception):
+            await q.message.edit_reply_markup(reply_markup=_seedance_duration_keyboard(context))
+        seconds = int(context.user_data.get("seedance_text_duration", 10))
+        await q.message.reply_text(
+            f"✅ Seedance 2.5 · {seconds} секунд · {aspect}. Теперь отправьте промпт.",
+            reply_markup=_seedance_duration_keyboard(context),
+        )
+        raise ApplicationHandlerStop
+
+    app.add_handler(CallbackQueryHandler(
+        _on_seedance_aspect_callback,
+        pattern=r"^seedance_aspect:(?:9:16|16:9|1:1)$"
+    ), group=-2)
+
     app.add_handler(CallbackQueryHandler(
         _on_video_studio_engine_callback,
         pattern=r"^(?:fun:|act:fun:)tv_engine_(?:seedance|veo|kling|sora|runway)$"
@@ -25540,7 +26185,8 @@ def build_application() -> "Application":
     # 2) Новые режимы/подменю: mode:* и act:* (Учёба/Работа/Развлечения/Медицина)
     app.add_handler(CallbackQueryHandler(on_mode_cb, pattern=r"^(?:mode:|act:)"), group=0)
     app.add_handler(CallbackQueryHandler(_on_kling_video_option, pattern=r"^tvopt:(?:dur:(?:5|10|15|30|60)|sound:(?:on|off))$"), group=0)
-    app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|60)$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_veo_video_option, pattern=r"^veoopt:dur:(?:8|15|24|30|45|60|90|120|148)$"), group=0)
+    app.add_handler(CallbackQueryHandler(_on_veo_resume_callback, pattern=r"^veoresume:[0-9a-f]{24}$"), group=0)
 
     # Music-video draft approval: consumed once before the generic callback router.
     app.add_handler(CallbackQueryHandler(_on_vocal_portrait_review_callback, pattern=r"^vportrait:(?:approve|cancel|retry):[0-9a-f]{12}$"), group=0)
@@ -25571,8 +26217,30 @@ def build_application() -> "Application":
     # 3b) Подменю Suno: свободный запрос и пресеты
     app.add_handler(CallbackQueryHandler(on_cb_suno,  pattern=r"^suno:"), group=0)
 
+    async def _translation_callback(update, context):
+        from neyrobot_prod.translation_telegram_flow import callback, enabled_for_user
+        if not update.effective_user or not enabled_for_user(update.effective_user.id, OWNER_ID):
+            await update.callback_query.answer('Доступ к тесту отключён.', show_alert=True)
+            return
+        await callback(update, context, globals())
+
+    app.add_handler(CallbackQueryHandler(_translation_callback, pattern=r"^vtr:(?:lang:(?:ru|en|th|es)|(?:yes|no):[0-9a-f]{32})$"), group=0)
+
     # Paid quote confirmation must be handled before the generic callback router.
-    app.add_handler(CallbackQueryHandler(_neyronix_paid_quote_callback, pattern=r"^nq:(?:yes|no):[0-9a-f]{32}$"), group=0)
+    async def _neyronix_paid_quote_dispatch(update, context):
+        q = update.callback_query
+        parts = (q.data or "").split(":")
+        pending = context.application.bot_data.get("_neyronix_pending_quotes", {})
+        record = pending.get(parts[2]) if len(parts) == 3 else None
+        if (len(parts) == 3 and parts[1] == "yes" and record
+                and record[4] == "image_to_video_kling"
+                and record[0].user_id == q.from_user.id):
+            from neyrobot_prod.kling_background import schedule_confirmation
+            await schedule_confirmation(update, context, _neyronix_paid_quote_callback)
+            return
+        await _neyronix_paid_quote_callback(update, context)
+
+    app.add_handler(CallbackQueryHandler(_neyronix_paid_quote_dispatch, pattern=r"^nq:(?:yes|no):[0-9a-f]{32}$"), group=0)
 
     # 4) Остальной catch-all (pedit/topup/engine/buy и т.п.)
     # Размещаем в приоритетной группе, чтобы колбэки обрабатывались сразу
@@ -25605,7 +26273,7 @@ def build_application() -> "Application":
     # Active AI-videoclip state owns text before presentation/capability/generic media routing.
     app.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, on_music_video_text_priority),
-        group=-2,
+        group=-90,
     )
 
     # Presentation Studio owns active presentation/catalog chats before every other text handler.
@@ -25675,10 +26343,40 @@ def build_application() -> "Application":
         group=-5,
     )
     app.add_handler(CommandHandler("lip_sync_video", cmd_lip_sync_video), group=-4)
+    app.add_handler(CommandHandler("video_translation_sync_test", cmd_owner_translation_sync_test), group=-4)
+    from neyrobot_prod.voice_quality_handler import run_voice_quality
+    async def cmd_voice_quality_test(update, context):
+        await run_voice_quality(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_quality_test", cmd_voice_quality_test), group=-4)
+    from neyrobot_prod.voice_studio_handler import run_voice_studio
+    async def cmd_voice_studio_test(update, context):
+        await run_voice_studio(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_studio_test", cmd_voice_studio_test), group=-4)
+    from neyrobot_prod.russian_voice_qa_handler import run_russian_voice_qa
+    async def cmd_russian_voice_test(update, context):
+        await run_russian_voice_qa(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("russian_voice_test", cmd_russian_voice_test), group=-4)
+    from neyrobot_prod.voice_catalog_handler import run_catalog_command, install_startup
+    async def cmd_voice_catalog_test(update, context):
+        await run_catalog_command(update, context, OWNER_ID)
+    app.add_handler(CommandHandler("voice_catalog_test", cmd_voice_catalog_test), group=-4)
+    install_startup(app, OWNER_ID)
+    from telegram.ext import CallbackQueryHandler as VoiceStudioCallbackHandler
+    from neyrobot_prod.voice_public_ui import open_studio, studio_callback
+    async def cmd_voice_studio_ui(update, context):
+        await open_studio(update, context, OWNER_ID)
+    async def cmd_voice_exit_menu(update, context):
+        _clear_transient_flows(context)
+        await update.effective_message.reply_text("🏠 Главное меню", reply_markup=main_kb)
+    async def cb_voice_studio_ui(update, context):
+        await studio_callback(update, context, OWNER_ID, cmd_voice_exit_menu)
+    app.add_handler(CommandHandler("voice_studio", cmd_voice_studio_ui), group=-5)
+    app.add_handler(VoiceStudioCallbackHandler(cb_voice_studio_ui, pattern=r"^vstudio:"), group=-5)
+
     app.add_handler(MessageHandler(filters.PHOTO, on_direct_lipsync_photo), group=-4)
     app.add_handler(MessageHandler(filters.VIDEO, on_direct_lipsync_video), group=-4)
     app.add_handler(MessageHandler(filters.AUDIO | filters.VOICE | filters.Document.ALL, on_direct_lipsync_audio), group=-4)
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_direct_lipsync_text), group=-4)
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_direct_lipsync_text), group=-6)
     app.add_handler(MessageHandler(filters.Regex(_CAPS_PATTERN), on_capabilities_qa), group=1)
 
     # Медиа (фото/доки/видео/гиф) — тоже перед общим текстом

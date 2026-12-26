@@ -11,7 +11,7 @@ class OpenAIImageModelCurrentTests(unittest.TestCase):
     def test_main_defaults_to_supported_images_model(self):
         source = (ROOT / "main.py").read_text(encoding="utf-8")
         self.assertIn(
-            'os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2.5-sunburst")',
+            'os.environ.get("OPENAI_IMAGE_MODEL", "gpt-image-2.6-flare")',
             source,
         )
         tree = ast.parse(source)

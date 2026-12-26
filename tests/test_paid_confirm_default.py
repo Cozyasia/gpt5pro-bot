@@ -22,7 +22,8 @@ class PaidConfirmDefaultTests(unittest.TestCase):
         self.assertIn('InlineKeyboardButton("✅ Подтвердить", callback_data=f"nq:yes:{quote.token}")', MAIN)
         self.assertIn("Баланс: {float(summary['balance_credits']):g} кр.", MAIN)
         self.assertIn('callback_data=f"nq:no:{quote.token}"', MAIN)
-        self.assertRegex(MAIN, r'CallbackQueryHandler\(_neyronix_paid_quote_callback, pattern=r"\^nq:')
+        self.assertRegex(MAIN, r'CallbackQueryHandler\(_neyronix_paid_quote_dispatch, pattern=r"\^nq:')
+        self.assertIn("await _neyronix_paid_quote_callback(update, context)", MAIN)
 
 
 if __name__ == "__main__":

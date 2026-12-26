@@ -52,8 +52,9 @@ class VeoContinuityTests(unittest.TestCase):
         self.assertIn("_get_cached_photo", preflight)
         self.assertIn("JPEG", preflight)
         self.assertIn("return False", preflight)
-        self.assertIn("Native Veo audio", preflight)
-        self.assertNotIn("extract_spoken_script", preflight)
+        # Long Veo needs the official native Extend; without it nothing is charged.
+        self.assertIn("платный вызов и списание не выполнялись", preflight)
+        self.assertIn("begin_veo_job", preflight)
 
 
 if __name__ == "__main__":

@@ -8,10 +8,6 @@ class WiringTest(unittest.IsolatedAsyncioTestCase):
  def setUp(self):
   with tempfile.TemporaryDirectory() as td:
    p=Path(td)/'main.py';p.write_bytes((ROOT/'main.py').read_bytes())
-   for name in ('main_kling_billing_failures.patch','main_promo_attempts_v1.patch','main_kling_no_duplicate.patch','main_kling_aspect_delivery.patch','main_kling_delivery_claim.patch'):
-    subprocess.run(['patch','--batch','-p1','-i',str(ROOT/'ops'/name)],cwd=td,check=True,stdout=subprocess.DEVNULL)
-   additional=ROOT/'ops/main_kling_finance_recovery.patch'
-   if additional.exists(): subprocess.run(['patch','--batch','-p1','-i',str(additional)],cwd=td,check=True,stdout=subprocess.DEVNULL)
    self.source=p.read_text();tree=ast.parse(self.source)
   names={'_poll_video_task_generic','_credit_release_stale'}
   funcs=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]

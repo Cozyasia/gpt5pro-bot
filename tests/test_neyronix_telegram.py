@@ -208,23 +208,9 @@ def test_configure_shell_waits_for_eventually_consistent_menu_readback():
     assert [name for name, _ in bot.calls].count("set_chat_menu_button") == 1
 
 
-def test_main_patch_applies_and_wires_fast_start_menu_and_shell(tmp_path):
-    patch_path = ROOT / "ops" / "main_neyronix.patch"
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert patch_path.is_file()
-    assert "main_neyronix.patch" in dockerfile
-
-    target = tmp_path / "repo"
-    target.mkdir()
-    shutil.copy2(ROOT / "main.py", target / "main.py")
-    result = subprocess.run(
-        ["patch", "--batch", "--forward", "-p1", "-i", str(patch_path)],
-        cwd=target,
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    patched = (target / "main.py").read_text(encoding="utf-8")
+def test_main_wires_fast_start_menu_and_shell():
+    # The former ops/main_neyronix.patch is merged into main.py.
+    patched = (ROOT / "main.py").read_text(encoding="utf-8")
     ast.parse(patched)
     assert 'CommandHandler("menu",         cmd_menu)' in patched
     assert "NEYRONIX_MODE" in patched
@@ -252,23 +238,9 @@ def test_main_patch_applies_and_wires_fast_start_menu_and_shell(tmp_path):
     assert "        return\n" in neyronix_branch
 
 
-def test_cryptobot_secret_patch_applies_and_docker_runs_it(tmp_path):
-    patch_path = ROOT / "ops" / "main_cryptobot_secret.patch"
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    assert patch_path.is_file()
-    assert "main_cryptobot_secret.patch" in dockerfile
-
-    target = tmp_path / "repo"
-    target.mkdir()
-    shutil.copy2(ROOT / "main.py", target / "main.py")
-    result = subprocess.run(
-        ["patch", "--batch", "--forward", "-p1", "-i", str(patch_path)],
-        cwd=target,
-        text=True,
-        capture_output=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    patched = (target / "main.py").read_text(encoding="utf-8")
+def test_cryptobot_secret_docker_runs_it():
+    # The former ops/main_cryptobot_secret.patch is merged into main.py.
+    patched = (ROOT / "main.py").read_text(encoding="utf-8")
     ast.parse(patched)
     assert '"/etc/secrets/cryptobot.env"' in patched
     assert patched.count('CRYPTO_PAY_API_TOKEN = _crypto_secret_value("CRYPTO_PAY_API_TOKEN")') == 2

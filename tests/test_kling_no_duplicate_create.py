@@ -9,8 +9,6 @@ class TestNoDuplicateKling(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / 'main.py'
             p.write_bytes((ROOT / 'main.py').read_bytes())
-            for patch in ('main_kling_billing_failures.patch', 'main_kling_no_duplicate.patch'):
-                subprocess.run(['patch', '--batch', '-p1', '-i', str(ROOT / 'ops' / patch)], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
             tree = ast.parse(p.read_text())
         func = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == '_create_and_poll_i2v')
         self.ns = {'__name__':'test', 'time':time, 'json':json, 'asyncio':asyncio, 'log':logging.getLogger('test'), 'Update':object, 'ContextTypes':SimpleNamespace(DEFAULT_TYPE=object), '_extract_first_url':lambda v:None, '_api_error_preview':lambda r:'', 'LUMA_MAX_WAIT_S':10, 'RUNWAY_MAX_WAIT_S':10}

@@ -7,8 +7,6 @@ class TestLipSyncDuration(unittest.TestCase):
  def setUpClass(cls):
   with tempfile.TemporaryDirectory() as td:
    main=Path(td)/'main.py'; main.write_text(patched_source())
-   for file in ('main_lipsync_video_provider.patch','main_lipsync_duration.patch'):
-    subprocess.run(['patch','--batch','--forward','-p1','-i',str(ROOT/'ops'/file)],cwd=td,check=True,capture_output=True)
    tree=ast.parse(main.read_text())
   names={'_direct_lipsync_duration_sync','_direct_lipsync_fit_audio_sync'}
   funcs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names]

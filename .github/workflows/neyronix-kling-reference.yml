@@ -4,7 +4,6 @@ on:
     branches: [work/neyronix-migration-20261028]
     paths:
       - 'main.py'
-      - 'ops/main_kling_billing_failures.patch'
       - 'tests/test_kling_billing_failure.py'
       - 'tests/test_kling_i2v_safe_reference.py'
       - 'tests/test_provider_input_artifacts.py'

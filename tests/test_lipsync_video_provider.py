@@ -15,7 +15,6 @@ class TestVideoProvider(unittest.IsolatedAsyncioTestCase):
   with tempfile.TemporaryDirectory() as td:
    target=Path(td)/'main.py'
    target.write_text(patched_source())
-   subprocess.run(['patch','--batch','--forward','-p1','-i',str(ROOT/'ops/main_lipsync_video_provider.patch')],cwd=td,check=True,capture_output=True)
    tree=ast.parse(target.read_text())
   fn=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='_direct_lipsync_render')
   kling=AsyncMock(return_value=b'video'); heygen=AsyncMock()
@@ -26,7 +25,8 @@ class TestVideoProvider(unittest.IsolatedAsyncioTestCase):
    _run_kling_lipsync_result_bytes=kling,VOCAL_CLIP_KLING_MAX_WAIT_S=100,
    _direct_lipsync_mux_audio_sync=lambda video,audio,duration:video,InputFile=lambda bio:bio,
    _direct_lipsync_clear=Mock(),create_image_audio_video=heygen,log=Mock(),
-   _prepare_vocal_lipsync_driver_audio=AsyncMock(side_effect=lambda audio,*a,**k:audio))
+   _prepare_vocal_lipsync_driver_audio=AsyncMock(side_effect=lambda audio,*a,**k:audio),
+   _direct_lipsync_fit_audio_sync=lambda audio,ext,*a,**k:audio)
   exec(compile(ast.fix_missing_locations(ast.Module(body=[fn],type_ignores=[])),'<route>','exec'),env)
   message=SimpleNamespace(reply_text=AsyncMock(),reply_video=AsyncMock())
   ctx=SimpleNamespace(user_data={'direct_lipsync_video_bytes':b'video'})

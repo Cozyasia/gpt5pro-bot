@@ -32,8 +32,6 @@ class PromoWiringTests(unittest.TestCase):
         else:
             target = Path(self.tmp.name) / 'main.py'
             target.write_bytes(SOURCE.read_bytes())
-            patch = Path(__file__).resolve().parents[1] / 'ops/main_promo_attempts_v1.patch'
-            subprocess.run(['patch','--batch','-p1','-i',str(patch)], cwd=self.tmp.name, check=True, stdout=subprocess.DEVNULL)
             source = target.read_text()
         tree=ast.parse(source);names={'_promo_quota_kv_key','_try_consume_promo_daily5_quota','_try_pay_then_do'}
         funcs=[n for n in tree.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in names]

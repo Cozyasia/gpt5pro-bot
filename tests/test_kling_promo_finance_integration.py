@@ -6,8 +6,6 @@ class PromoUnknownTest(PromoWiringTests):
  def setUp(self):
   root=Path(__file__).resolve().parents[1]
   self.patched_tmp=tempfile.TemporaryDirectory();target=Path(self.patched_tmp.name)/'main.py';target.write_bytes((root/'main.py').read_bytes())
-  for name in ('main_kling_billing_failures.patch','main_promo_attempts_v1.patch','main_kling_no_duplicate.patch','main_kling_aspect_delivery.patch','main_kling_delivery_claim.patch','main_kling_finance_recovery.patch'):
-   subprocess.run(['patch','--batch','-p1','-i',str(root/'ops'/name)],cwd=self.patched_tmp.name,check=True,stdout=subprocess.DEVNULL)
   self.previous_source=os.environ.get('PROMO_TEST_SOURCE');os.environ['PROMO_TEST_SOURCE']=str(target)
   import tests.test_promo_attempt_wiring as promo_tests
   self.previous_constant=promo_tests.SOURCE;promo_tests.SOURCE=target

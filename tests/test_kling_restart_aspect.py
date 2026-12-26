@@ -61,8 +61,6 @@ class KlingDeliveryIntegrationTest(unittest.IsolatedAsyncioTestCase):
         root=Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'main.py';p.write_bytes((root/'main.py').read_bytes())
-            for name in ('main_kling_billing_failures.patch','main_promo_attempts_v1.patch','main_kling_no_duplicate.patch','main_kling_aspect_delivery.patch','main_kling_delivery_claim.patch'):
-                subprocess.run(['patch','--batch','-p1','-i',str(root/'ops'/name)],cwd=tmp,check=True,stdout=subprocess.DEVNULL)
             tree=ast.parse(p.read_text())
             wanted={'_claim_kling_video_delivery','_reply_video_bytes'}
             nodes=[n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name in wanted]

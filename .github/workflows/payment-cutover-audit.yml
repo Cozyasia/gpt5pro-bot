@@ -17,5 +17,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install tornado==6.5.1
-      - run: python -m py_compile neyrobot_prod/web_payment_audit.py ops/apply_web_entitlements.py
+      - run: python -m py_compile neyrobot_prod/web_payment_audit.py
       - run: python -m unittest discover -s tests -p test_web_payment_audit.py -v

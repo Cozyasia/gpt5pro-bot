@@ -4,7 +4,6 @@ on:
     branches: [work/neyronix-migration-20261028]
     paths:
       - 'main.py'
-      - 'ops/main_promo_attempts_v1.patch'
       - 'neyrobot_prod/promo_attempts_v1.py'
       - 'tests/test_promo_attempt*.py'
       - '.github/workflows/neyronix-promo-attempts.yml'

@@ -19,7 +19,7 @@ class WalletReservationIntegrityTests(unittest.TestCase):
                 CREATE TABLE credit_ledger(user_id INTEGER, retail_usd REAL, status TEXT);
                 INSERT INTO wallet VALUES (1, 10);
                 INSERT INTO credit_ledger VALUES (1, 8, 'reserved');""")
-            env = {'sqlite3': sqlite3, 'math': math, 'DB_PATH': path}
+            env = {'sqlite3': sqlite3, 'math': math, 'DB_PATH': path, '_credit_release_stale': lambda cur, uid: None}
             exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), '<wallet>', 'exec'), env)
             self.assertFalse(env['_wallet_total_take'](1, 3))
             self.assertFalse(env['_wallet_total_take'](1, float('nan')))
@@ -38,7 +38,7 @@ class WalletReservationIntegrityTests(unittest.TestCase):
                 CREATE TABLE credit_ledger(user_id INTEGER, retail_usd REAL, status TEXT);
                 INSERT INTO wallet VALUES (1, 10);
                 INSERT INTO credit_ledger VALUES (1, 8, 'reserved');""")
-            env = {'sqlite3': sqlite3, 'math': math, 'DB_PATH': path}
+            env = {'sqlite3': sqlite3, 'math': math, 'DB_PATH': path, '_credit_release_stale': lambda cur, uid: None}
             exec(compile(ast.fix_missing_locations(ast.Module(body=[fn], type_ignores=[])), '<wallet>', 'exec'), env)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(lambda _: env['_wallet_total_take'](1, 2), range(2)))

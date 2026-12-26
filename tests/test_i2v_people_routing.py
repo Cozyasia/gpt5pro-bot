@@ -44,6 +44,9 @@ class ImageToVideoPeopleRoutingTests(unittest.TestCase):
         self.assertTrue(
             helpers["_i2v_reference_has_detected_person"](context, 42)
         )
+        # Kling image-to-video is hidden by default (I2V_KLING_ENABLED off).
+        self.assertEqual(("runway",), helpers["_i2v_allowed_engines"](context, 42))
+        helpers["I2V_KLING_ENABLED"] = True
         self.assertEqual(
             ("kling", "runway"),
             helpers["_i2v_allowed_engines"](context, 42),
@@ -60,6 +63,8 @@ class ImageToVideoPeopleRoutingTests(unittest.TestCase):
         self.assertFalse(
             helpers["_i2v_reference_has_detected_person"](context, 42)
         )
+        self.assertEqual(("seedance", "runway", "sora"), helpers["_i2v_allowed_engines"](context, 42))
+        helpers["I2V_KLING_ENABLED"] = True
         self.assertEqual(
             ("seedance", "kling", "runway", "sora"),
             helpers["_i2v_allowed_engines"](context, 42),

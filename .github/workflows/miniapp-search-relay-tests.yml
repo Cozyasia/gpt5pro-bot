@@ -17,5 +17,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install tornado==6.5.1
-      - run: python -m py_compile neyrobot_prod/web_live_search.py ops/apply_web_entitlements.py
+      - run: python -m py_compile neyrobot_prod/web_live_search.py
       - run: python -m unittest discover -s tests -p test_web_live_search.py -v

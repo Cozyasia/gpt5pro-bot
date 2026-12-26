@@ -8,8 +8,6 @@ class TestWiring(unittest.TestCase):
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'main.py';p.write_bytes((ROOT/'main.py').read_bytes())
-            for name in ('main_kling_billing_failures.patch','main_promo_attempts_v1.patch','main_kling_no_duplicate.patch','main_kling_aspect_delivery.patch'):
-                subprocess.run(['patch','--batch','-p1','-i',str(ROOT/'ops'/name)],cwd=tmp,check=True,stdout=subprocess.DEVNULL)
             cls.source=p.read_text();tree=ast.parse(cls.source)
         cls.nodes={n.name:n for n in tree.body if isinstance(n,ast.AsyncFunctionDef)}
     def test_aspect_forwarded_only_from_kling_i2v(self):
