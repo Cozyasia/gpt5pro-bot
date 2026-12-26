@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install image dependency
+        # The product-ad scenario hands off to the marketplace intake, which renders with Pillow.
+        run: python -m pip install --disable-pip-version-check 'Pillow>=10,<12'
       - name: Compile entertainment package
         run: python -m compileall -q neyrobot_prod/entertainment
       - name: Run isolated entertainment unit tests
