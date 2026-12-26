@@ -25,7 +25,8 @@ class TestVideoProvider(unittest.IsolatedAsyncioTestCase):
    _provider_input_url_from_bytes=lambda data,name:'https://example.invalid/'+name,
    _run_kling_lipsync_result_bytes=kling,VOCAL_CLIP_KLING_MAX_WAIT_S=100,
    _direct_lipsync_mux_audio_sync=lambda video,audio,duration:video,InputFile=lambda bio:bio,
-   _direct_lipsync_clear=Mock(),create_image_audio_video=heygen,log=Mock())
+   _direct_lipsync_clear=Mock(),create_image_audio_video=heygen,log=Mock(),
+   _prepare_vocal_lipsync_driver_audio=AsyncMock(side_effect=lambda audio,*a,**k:audio))
   exec(compile(ast.fix_missing_locations(ast.Module(body=[fn],type_ignores=[])),'<route>','exec'),env)
   message=SimpleNamespace(reply_text=AsyncMock(),reply_video=AsyncMock())
   ctx=SimpleNamespace(user_data={'direct_lipsync_video_bytes':b'video'})
