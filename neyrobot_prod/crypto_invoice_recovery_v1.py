@@ -6,6 +6,7 @@ import logging
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+from neyrobot_prod.crypto_api import CryptoApiUnavailable
 from neyrobot_prod.db import connect, init_schema
 from neyrobot_prod.payments import process_once
 
@@ -80,6 +81,9 @@ async def reconcile_once(mod: Any, bot: Any, status_fn: Any) -> None:
             elif status in {'expired', 'cancelled', 'canceled'}:
                 with connect(path) as con:
                     con.execute("UPDATE crypto_store_invoices SET status='expired' WHERE invoice_id=? AND status='pending'", (invoice_id,))
+        except CryptoApiUnavailable as exc:
+            # Provider-side answer, not a bot error: one line, the invoice stays pending and is checked again.
+            log.warning('Crypto status check unavailable for invoice %s: %s', invoice_id, exc)
         except Exception:
             log.exception('Crypto reconciliation failed for invoice %s', invoice_id)
 

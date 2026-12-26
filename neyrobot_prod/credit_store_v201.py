@@ -237,10 +237,12 @@ async def _create_telegram_invoice(mod: Any, update: Any, context: Any, pack: Cr
 
 
 async def _crypto_status(token: str, invoice_id: str) -> dict[str, Any]:
-    headers = {"Crypto-Pay-API-Token": token}
+    from neyrobot_prod.crypto_api import parse_response
+    # POST with a JSON body, the same request shape as createInvoice, which works in production.
+    headers = {"Crypto-Pay-API-Token": token, "Content-Type": "application/json"}
     async with httpx.AsyncClient(timeout=25.0) as client:
-        response = await client.get("https://pay.crypt.bot/api/getInvoices", headers=headers, params={"invoice_ids": invoice_id})
-        data = response.json()
+        response = await client.post("https://pay.crypt.bot/api/getInvoices", headers=headers, json={"invoice_ids": str(invoice_id)})
+        data = parse_response(response)
     if not data.get("ok"):
         raise RuntimeError(str(data)[:700])
     items = ((data.get("result") or {}).get("items") or [])
