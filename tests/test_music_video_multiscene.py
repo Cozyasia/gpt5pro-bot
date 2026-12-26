@@ -45,7 +45,7 @@ def test_multiscene_uses_previous_last_frame_for_continuity():
     assert "def _extract_last_video_frame_file_sync" in TEXT
     start = TEXT.index("async def _start_vocal_clip")
     block = TEXT[start:TEXT.index("\nasync def ", start + 40)]
-    assert "continuation_bytes, continuation_url = img_bytes, keyframe_url" in block
+    assert "continuation_bytes, continuation_url = scene_img_bytes, keyframe_url" in block
     assert "_extract_last_video_frame_file_sync, scene_path" in block
     assert "reanchored = await synth_fn(" in block
     assert 'refs["face_front"], refs["face_3q"], refs["body_full"], None' in block

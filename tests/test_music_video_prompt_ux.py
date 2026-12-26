@@ -8,7 +8,7 @@ RENDER_BLUEPRINT = Path("render.yaml").read_text(encoding="utf-8")
 
 class MusicVideoPromptUXSourceTests(unittest.TestCase):
     def test_duration_callbacks_are_registered(self):
-        self.assertIn("dur10|dur30|dur60|dur90", TEXT)
+        self.assertIn("dur10|dur15|dur30|dur60|dur90", TEXT)
 
     def test_render_duration_cap_covers_every_offered_button(self):
         self.assertRegex(
@@ -17,7 +17,7 @@ class MusicVideoPromptUXSourceTests(unittest.TestCase):
         )
 
     def test_duration_callback_is_authoritative_without_repeating_current_review(self):
-        start = TEXT.index('if action in ("dur10", "dur30", "dur60", "dur90")')
+        start = TEXT.index('if action in ("dur10", "dur15", "dur30", "dur60", "dur90")')
         block = TEXT[start:TEXT.index('if action == "voice"', start)]
         self.assertIn('if seconds == int(draft.get("duration") or 0):', block)
         self.assertIn("edit_reply_markup", block)

@@ -6,7 +6,7 @@ SRC = Path("main.py").read_text(encoding="utf-8")
 def test_approved_audio_resume_loads_identity_pack_before_pending_keyframe_branch():
     start = SRC.index("async def _start_vocal_clip")
     block = SRC[start:start + 18000]
-    load = block.index("refs = pack_fn(user_id) if high_fidelity else {}")
+    load = block.index("refs = approved_refs or (pack_fn(user_id) if high_fidelity else {})")
     pending = block.index("if high_fidelity and pending_keyframe:")
     reanchor = block.index('refs["face_front"]')
     assert load < pending < reanchor
@@ -29,4 +29,5 @@ def test_scene_plan_survives_audio_review_resume():
     assert 'music_video_pending_scene_plan' in block
     assert 'scene_plan_from_dict(' in block
     assert 'context.user_data["music_video_pending_scene_plan"] = scene_plan' in block
-    assert 'await _start_vocal_clip(' in block
+    # After audio approval the user picks the exact segment; that step starts the clip.
+    assert 'await _request_music_video_segment_start(' in block

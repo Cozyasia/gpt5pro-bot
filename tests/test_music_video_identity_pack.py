@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 import ast
 
@@ -42,7 +43,7 @@ def test_vocal_action_path_uses_synthesized_keyframe_and_not_avatar():
     assert "reference_bytes=continuation_bytes" in block
     assert "_apply_kling_lipsync_to_scene_file(" in block
     assert "Compatibility only for isolated legacy unit-test harnesses" in block
-    assert "verified_lipsync(contract" in block
+    assert "Не удалось подтвердить вокал в утверждённых интервалах lip-sync" in block
 
 
 def test_scene_state_prevents_magic_prop_changes_and_future_actions():
@@ -71,11 +72,11 @@ def test_music_video_audio_approval_and_fidelity_contracts():
     source = SRC.read_text(encoding="utf-8")
     assert 'base_payload = {"mv": SUNO_MODEL, "gpt_description_prompt": brief}' in source
     assert "Only explicit WHOLE-TRACK instrumental requests may disable vocals." in source
-    assert "ABSOLUTE authority for the person's CURRENT FACE" in source
+    assert "FACE_FRONT is the original uploaded portrait and the primary authority for the person's face and hair." in source
     assert "THIS IS A NARRATIVE ACTION SHOT, NOT A DANCE OR PERFORMANCE SHOT" in source
     assert "Подтвердить это аудио" in source
     assert "Сгенерировать другое аудио" in source
-    assert "_vocal_song_kb(song_token, pending=True)" in source
+    assert re.search(r"_vocal_song_kb\(\s*song_token, pending=True", source)
     assert "Видео ещё НЕ запускаю" in source
     assert "with contextlib.suppress(BadRequest):" in source
 
@@ -84,9 +85,9 @@ def test_suno_intro_does_not_force_whole_track_instrumental_and_review_callbacks
     source = SRC.read_text(encoding="utf-8")
     assert "intro_only = bool(re.search" in source
     assert "instrumental = (not intro_only)" in source
-    assert 'pattern=r"^mvfile:(?:audio|use|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"' in source
+    assert 'pattern=r"^mvfile:(?:audio|use|usecustom|video|approveaudio|regenaudio|editaudio|resume):[0-9a-f]{12}$"' in source
     assert 'context.user_data["music_video_pending_music_brief"] = music_brief' in source
-    assert "fresh = await _run_suno_music_result_bytes(update, brief)" in source
+    assert "fresh = await _run_suno_music_result_bytes(update, brief, target_duration_s=duration)" in source
     assert "return False" in source
 
 

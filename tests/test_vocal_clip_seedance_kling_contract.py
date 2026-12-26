@@ -14,7 +14,8 @@ class VocalClipSeedanceKlingContractTests(unittest.TestCase):
         self.assertIn("seedance_generate(", flow)
         self.assertIn("reference_bytes=continuation_bytes", flow)
         self.assertIn("existing_task_id=existing_seedance_task", flow)
-        self.assertIn('f"scene_{i}_seedance_task_id"', flow)
+        # Task ids are stored per clip and scene, so a restart resumes instead of paying again.
+        self.assertIn('f"clip_{clip_checkpoint_token}_scene_{i}_seedance_task_id"', flow)
         self.assertNotIn("audio_urls", flow)
 
     def test_real_audio_lipsync_and_original_track_mux_remain_required(self):
@@ -22,9 +23,9 @@ class VocalClipSeedanceKlingContractTests(unittest.TestCase):
         end = SOURCE.index("async def _run_kling_text_shorts", start)
         flow = SOURCE[start:end]
         self.assertIn("_apply_kling_lipsync_to_scene_file(", flow)
-        self.assertIn("genuine audio-driven", flow)
+        self.assertIn("audio-driven Kling lip-sync", flow)
         self.assertIn("_mux_video_audio_files_sync", flow)
-        self.assertIn("несинхронизированный клип не отправляю", flow)
+        self.assertIn("Несинхронизированный вокальный клип не отправляю", flow)
 
     def test_final_mux_never_loops_the_source_audio(self):
         start = SOURCE.index("def _mux_video_audio_files_sync")
