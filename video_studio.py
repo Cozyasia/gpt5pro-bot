@@ -287,8 +287,9 @@ async def seedance_generate(
                 code = str(_first_value(detail, ("code",)) or _first_value(payload, ("code",)) or "")
                 if "PolicyViolation" in code or "SensitiveContentDetected" in code:
                     raise SeedancePolicyRejection(
-                        "Seedance rejected a scene during content review "
-                        f"({code or 'provider policy'}); the provider did not return a more specific reason."
+                        "Seedance отклонил сцену на проверке контента; провайдер не указал точную причину. "
+                        "Кредиты не списаны, автоматический повтор отключён. "
+                        f"Код провайдера: {code or 'policy'}."
                     )
                 raise SeedanceError(f"Seedance завершился с ошибкой: {detail or status}.")
 

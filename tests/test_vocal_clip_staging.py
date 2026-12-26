@@ -2,6 +2,8 @@ import ast
 import asyncio
 import contextlib
 import hashlib
+import math
+import os
 from pathlib import Path
 import re
 import unittest
@@ -17,12 +19,12 @@ def load_entry_points():
     selected = [
         node for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name in {"_music_video_split_briefs", "_photo_clip_target_duration", "_start_vocal_clip", "_vocal_clip_provider_cost_usd"}
+        and node.name in {"_music_video_split_briefs", "_photo_clip_target_duration", "_start_vocal_clip", "_vocal_clip_provider_cost_usd", "_vocal_clip_lipsync_provider"}
     ]
     module = ast.Module(body=selected, type_ignores=[])
     code = compile(ast.fix_missing_locations(module), str(MAIN), "exec")
     env = {
-        "asyncio": asyncio, "hashlib": hashlib, "re": re, "uuid": uuid,
+        "asyncio": asyncio, "hashlib": hashlib, "math": math, "os": os, "re": re, "uuid": uuid,
         "Update": object, "ContextTypes": SimpleNamespace(DEFAULT_TYPE=object),
         "PHOTO_CLIP_DEFAULT_DURATION_S": 15, "PHOTO_CLIP_MAX_DURATION_S": 90,
         "PHOTO_CLIP_SCENE_SECONDS": 10, "PHOTO_CLIP_MAX_SCENES": 9,
@@ -37,6 +39,8 @@ def load_entry_points():
         "SUNO_ENABLED": True, "SUNO_API_KEY": "test-key",
         "ChatAction": SimpleNamespace(RECORD_VIDEO="record_video"),
         "log": SimpleNamespace(exception=lambda *args: None),
+        "SeedancePolicyRejection": type("SeedancePolicyRejection", (Exception,), {}),
+        "_vocal_song_kb": lambda *args, **kwargs: None,
     }
     exec(code, env)
     return env
@@ -124,7 +128,7 @@ class VocalClipStagingTests(unittest.TestCase):
             effective_user=SimpleNamespace(id=42),
             effective_chat=SimpleNamespace(id=42),
         )
-        context = SimpleNamespace(bot=SimpleNamespace(send_chat_action=send_chat_action))
+        context = SimpleNamespace(bot=SimpleNamespace(send_chat_action=send_chat_action), user_data={})
 
         asyncio.run(env["_start_vocal_clip"](update, context, b"photo", "Клип, 10 секунд"))
 
