@@ -37,7 +37,7 @@ class FakeClient:
     async def __aexit__(self, *_):
         pass
 
-    async def post(self, url, headers, json):
+    async def post(self, url, headers, json, **_kwargs):
         self.posts.append((url, json))
         return FakeResponse({"data": {"task_id": "task-1"}})
 
@@ -60,7 +60,15 @@ def load_avatar_transport():
     }
     nodes = [n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names]
     code = compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(MAIN), "exec")
-    fake_httpx = SimpleNamespace(AsyncClient=FakeClient)
+    import httpx as _real_httpx
+    # Only the client is faked; timeouts and exception classes are httpx's own.
+    fake_httpx = SimpleNamespace(
+        AsyncClient=FakeClient,
+        Timeout=_real_httpx.Timeout,
+        TimeoutException=_real_httpx.TimeoutException,
+        RemoteProtocolError=_real_httpx.RemoteProtocolError,
+        ReadError=_real_httpx.ReadError,
+    )
 
     async def no_delay(_delay):
         pass

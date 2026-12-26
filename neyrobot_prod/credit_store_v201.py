@@ -18,6 +18,8 @@ from typing import Any
 
 import httpx
 
+from neyronix_pricing import CREDIT_PACKAGES
+
 VERSION = "v201-credit-store-2026-07-25"
 _BUILDER_HOOKED = False
 _WORKER_STARTED = False
@@ -47,11 +49,17 @@ def _normalise_credits(raw: int, canonical: int) -> int:
 
 
 def catalog() -> tuple[CreditPack, ...]:
-    specs = (
-        ("small", "CREDIT_PACK_SMALL_CREDITS", 1000, "CREDIT_PACK_SMALL_RUB", 990),
-        ("mid", "CREDIT_PACK_MID_CREDITS", 3000, "CREDIT_PACK_MID_RUB", 2490),
-        ("big", "CREDIT_PACK_BIG_CREDITS", 7000, "CREDIT_PACK_BIG_RUB", 4990),
+    specs = tuple(
+        (key, f"CREDIT_PACK_{key.upper()}_CREDITS", credits, f"CREDIT_PACK_{key.upper()}_RUB", rub)
+        for key, credits, rub in CREDIT_PACKAGES
     )
+    runtime = _runtime_module()
+    runtime_catalog = getattr(runtime, "CREDIT_PACKAGES_RUB", None) if runtime is not None else None
+    if isinstance(runtime_catalog, dict) and runtime_catalog:
+        pairs = sorted((int(credits), int(rub)) for credits, rub in runtime_catalog.items())
+        if len(pairs) != 3 or any(credits <= 0 or rub <= 0 for credits, rub in pairs):
+            raise ValueError("Invalid runtime credit catalog")
+        return tuple(CreditPack(key, credits, rub) for key, (credits, rub) in zip(("small", "mid", "big"), pairs))
     packs: list[CreditPack] = []
     for key, credits_name, canonical_credits, rub_name, default_rub in specs:
         credits = _normalise_credits(_int_env(credits_name, canonical_credits), canonical_credits)
@@ -131,7 +139,7 @@ def store_text(mod: Any, user_id: int = 0) -> str:
     return (
         "🪙 Покупка кредитов\n\n"
         "Кредиты используются для видео, музыки, AI-фото, FaceSwap, говорящего аватара и других тяжёлых генераций.\n"
-        "1 кредит = 1 ₽. Выберите пакет; на следующем шаге будут показаны доступные способы оплаты."
+        "Выберите пакет по указанной цене; на следующем шаге будут показаны доступные способы оплаты."
         + balance
     )
 
@@ -197,18 +205,16 @@ async def _create_yoo(mod: Any, update: Any, context: Any, pack: CreditPack, met
     url = confirmation.get("confirmation_url") or confirmation.get("external_url") or ""
     if not payment_id or not url:
         raise RuntimeError("ЮKassa не вернула id или ссылку подтверждения")
+    from neyrobot_prod.crypto_invoice_recovery_v1 import register_yoo
+    register_yoo(str(getattr(mod, "DB_PATH", "") or ""), payment_id, int(update.effective_user.id), pack.credits, pack.rub)
     label = _method_label(mod, method)
     markup = _kb(mod, [[(f"{label} — оплатить", "url", url)], [("⬅️ К способам", "cb", f"credit:v201:pack:{pack.key}")]])
-    msg = await update.effective_message.reply_text(
+    await update.effective_message.reply_text(
         f"🪙 {_fmt_int(pack.credits)} кредитов за {_fmt_int(pack.rub)} ₽.\n"
         f"Способ: {label}. Откройте ссылку; после подтверждения кредиты начислятся автоматически.",
         reply_markup=markup,
     )
-    poller = getattr(mod, "_poll_yoo_credit_payment", None)
-    if callable(poller):
-        context.application.create_task(
-            poller(context, msg.chat.id, msg.message_id, update.effective_user.id, payment_id, pack.credits, pack.rub)
-        )
+
 
 
 async def _create_telegram_invoice(mod: Any, update: Any, context: Any, pack: CreditPack) -> None:
@@ -220,7 +226,7 @@ async def _create_telegram_invoice(mod: Any, update: Any, context: Any, pack: Cr
     await context.bot.send_invoice(
         chat_id=update.effective_chat.id,
         title=f"{_fmt_int(pack.credits)} кредитов",
-        description=f"Пополнение баланса Neyro-Bot на {_fmt_int(pack.credits)} кредитов.",
+        description=f"Пополнение баланса NEYRONIX на {_fmt_int(pack.credits)} кредитов.",
         payload=f"topup:{pack.credits}:{pack.rub}",
         provider_token=token,
         currency="RUB",
@@ -286,7 +292,7 @@ async def _create_crypto(mod: Any, update: Any, context: Any, pack: CreditPack) 
     body = {
         "asset": str(getattr(mod, "CRYPTO_ASSET", "USDT") or "USDT"),
         "amount": f"{amount:.2f}",
-        "description": f"{pack.credits} Neyro-Bot credits",
+        "description": f"{pack.credits} NEYRONIX credits",
         "payload": payload,
         "allow_comments": False,
         "allow_anonymous": True,
@@ -301,13 +307,15 @@ async def _create_crypto(mod: Any, update: Any, context: Any, pack: CreditPack) 
     url = item.get("bot_invoice_url") or item.get("pay_url") or item.get("mini_app_invoice_url") or ""
     if not invoice_id or not url:
         raise RuntimeError("CryptoBot не вернул invoice_id/pay_url")
+    from neyrobot_prod.crypto_invoice_recovery_v1 import register
+    register(str(getattr(mod, "DB_PATH", "") or ""), invoice_id, int(update.effective_user.id),
+             pack.credits, pack.rub, body["amount"], body["asset"], payload)
     markup = _kb(mod, [[("💠 Открыть CryptoBot", "url", url)], [("⬅️ К способам", "cb", f"credit:v201:pack:{pack.key}")]])
-    msg = await update.effective_message.reply_text(
+    await update.effective_message.reply_text(
         f"🪙 {_fmt_int(pack.credits)} кредитов за {_fmt_int(pack.rub)} ₽ · примерно {amount:.2f} USDT.\n"
         "Курс для CryptoBot фиксируется настройкой магазина; после оплаты кредиты начислятся автоматически.",
         reply_markup=markup,
     )
-    context.application.create_task(_poll_crypto(mod, context, msg, pack, invoice_id, int(update.effective_user.id)))
 
 
 async def callback(update: Any, context: Any) -> None:
@@ -400,6 +408,16 @@ def install_builder_hook() -> bool:
         if not getattr(app, class_flag, False):
             app.add_handler(CallbackQueryHandler(callback, pattern=r"^(?:topup(?:$|:)|credit:v201:)"), group=-31)
             app.add_handler(CommandHandler("diag_credit_store", diag), group=-31)
+            original_post_init = app.post_init
+            async def post_init(application):
+                if original_post_init is not None:
+                    await original_post_init(application)
+                mod = _runtime_module()
+                if mod is not None:
+                    from neyrobot_prod.crypto_invoice_recovery_v1 import worker
+                    application.bot_data["_credit_store_recovery_task"] = asyncio.create_task(
+                        worker(mod, application.bot, _crypto_status), name="credit-store-payment-recovery")
+            app.post_init = post_init
             setattr(app, class_flag, True)
         return app
     ApplicationBuilder.build = build

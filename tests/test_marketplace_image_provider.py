@@ -38,7 +38,7 @@ class ProductImageProviderTests(unittest.TestCase):
             generate_product_image(self.request, (self.references[0], self.references[0]), client=client)
         client.images.edit.assert_not_called()
 
-    def test_accepts_thirty_downloads_but_sends_first_sixteen_in_upload_order(self):
+    def test_accepts_thirty_downloads_and_builds_ordered_sheet_from_primary_sixteen(self):
         request = GenerationRequest(
             Output.PHOTOS, "ozon", tuple(f"photo-{i}" for i in range(30)), "Чашка"
         )

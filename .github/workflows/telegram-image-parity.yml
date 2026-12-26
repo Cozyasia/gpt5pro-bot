@@ -1,0 +1,37 @@
+name: Telegram image parity
+on:
+  push:
+    branches:
+      - work/telegram-image-parity-20261213
+      - work/telegram-image-probe-trigger-20261213
+      - work/telegram-image-activate-20261213
+      - work/canonical-image-cost-20261214
+      - work/welcome-transfer-receiver-20261214
+      - work/shared-topup-routing-20261214
+      - work/shared-welcome-onboarding-bot-20261214
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Pillow==10.4.0 tornado httpx==0.27.2 openai==1.51.0
+      - run: python -m py_compile neyrobot_prod/image_parity.py neyrobot_prod/web_pricing.py
+      - run: sh -n ops/start_telegram_local.sh
+      - run: python -m unittest discover -s tests -p test_telegram_image_parity.py -v
+      - run: python -m unittest discover -s tests -p test_web_pricing.py -v
+      - run: python -m unittest discover -s tests -p test_neyronix_pricing_regression.py -v
+      - run: python -m unittest discover -s tests -p test_canonical_image_cost.py -v
+      - run: python -m unittest discover -s tests -p test_web_wallet_transactions.py -v
+      - run: python -m unittest discover -s tests -p test_welcome_transfer_receiver.py -v
+      - run: python -m unittest discover -s tests -p test_shared_topup.py -v
+      - run: python -m unittest discover -s tests -p test_signed_onboarding.py -v
+      - run: python -m unittest discover -s tests -p test_web_payment_audit.py -v
+      - run: python -m unittest discover -s tests -p test_neyronix_offline_payment_e2e.py -v

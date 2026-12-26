@@ -9,10 +9,9 @@ from neyrobot_prod.veo_start_guard import begin_veo_job, end_veo_job, is_veo_job
 
 class VeoStartGuardTests(unittest.TestCase):
     def test_docker_applies_start_guard_after_veo_production_patch(self):
-        dockerfile = Path(__file__).parents[1].joinpath("Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("main_veo.patch", dockerfile)
-        self.assertIn("main_veo_start_guard.patch", dockerfile)
-        self.assertLess(dockerfile.index("main_veo.patch"), dockerfile.index("main_veo_start_guard.patch"))
+        source = Path(__file__).parents[1].joinpath("main.py").read_text(encoding="utf-8")
+        self.assertIn("from neyrobot_prod.veo_start_guard import begin_veo_job", source)
+        self.assertIn("У вас уже выполняется Veo-задача", source)
 
     def test_active_veo_job_suppresses_start_until_finished(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(

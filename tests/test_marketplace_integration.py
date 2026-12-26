@@ -56,7 +56,7 @@ class MarketplaceIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(load(restarted_context.user_data).reference_ids, ("porcelain-1",))
             self.assertIn("1/30", photo_message.reply_text.await_args.args[0])
 
-    async def test_brief_shows_confirmation_button(self):
+    async def test_brief_asks_four_questions_before_confirmation(self):
         data = {}
         project = ProductProject(stage=Stage.BRIEF, reference_ids=("photo1",))
         save(data, project)

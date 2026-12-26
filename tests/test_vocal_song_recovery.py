@@ -2,6 +2,7 @@ import ast
 import asyncio
 import contextlib
 import hashlib
+import math
 import os
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+import unittest.mock
 import uuid
 
 
@@ -22,13 +24,14 @@ def load_recovery(root):
         "_save_vocal_artifact_file", "_load_vocal_artifact_path", "_load_vocal_artifact",
         "_write_video_segment_file", "_photo_clip_target_duration", "_vocal_clip_provider_cost_usd",
         "_music_video_split_briefs", "_vocal_song_kb", "_start_vocal_clip", "_on_vocal_artifact_callback",
+        "_vocal_clip_lipsync_provider", "_vocal_clip_reserve_usd", "_format_music_video_timecode",
     }
     nodes = [
         node for node in ast.parse(MAIN.read_text(encoding="utf-8")).body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
     ]
     env = {
-        "os": os, "re": re, "uuid": uuid, "time": time, "contextlib": contextlib, "shutil": shutil,
+        "math": math, "os": os, "re": re, "uuid": uuid, "time": time, "contextlib": contextlib, "shutil": shutil,
         "asyncio": asyncio, "hashlib": hashlib, "tempfile": tempfile,
         "VOCAL_CLIP_ARTIFACT_DIR": str(root),
         "PHOTO_CLIP_DEFAULT_DURATION_S": 15, "PHOTO_CLIP_MAX_DURATION_S": 90,
@@ -53,7 +56,8 @@ def load_recovery(root):
         "_music_video_progress_event": asyncio.Event,
         "_music_video_progress_task": asyncio.create_task,
         "_vocal_clip_role_plan": lambda *_: {"mode": "solo"},
-        "log": SimpleNamespace(exception=lambda *args: None),
+        "log": SimpleNamespace(exception=lambda *args: None, warning=lambda *args: None, info=lambda *args: None),
+        "SeedancePolicyRejection": type("SeedancePolicyRejection", (Exception,), {}),
     }
     exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), str(MAIN), "exec"), env)
     return env
@@ -128,12 +132,12 @@ class VocalSongRecoveryTests(unittest.TestCase):
             async def result(*_args):
                 provider_calls.append("sent")
 
-            async def immediate_thread(fn, *args):
-                return fn(*args)
+            async def immediate_thread(fn, *args, **kwargs):
+                return fn(*args, **kwargs)
 
             env.update({
                 "_try_pay_then_do": try_pay, "_run_suno_music_result_bytes": suno,
-                "_trim_audio_for_vocal_clip": lambda audio, duration: asyncio.sleep(0, result=audio),
+                "_trim_audio_for_vocal_clip": lambda audio, duration, start=0.0: asyncio.sleep(0, result=audio),
                 "_extract_audio_segment_bytes": lambda *_: asyncio.sleep(0, result=b"ID3" + b"m" * 1024),
                 "_upload_bytes_to_telegram_file_url": lambda *_: asyncio.sleep(0, result="https://example.test/a.mp3"),
                 "_provider_input_url_from_bytes": lambda *_: "https://example.test/provider-input.mp3",
@@ -143,8 +147,8 @@ class VocalSongRecoveryTests(unittest.TestCase):
                 "_music_video_aspect": lambda *_: "9:16",
                 "seedance_generate": seedance,
                 "_concat_video_segment_files_sync": lambda paths, _duration, out: (Path(out).write_bytes(b"joined") and out),
-                "_normalize_vocal_clip_vertical_file_sync": lambda _video, _duration, out: (Path(out).write_bytes(b"vertical") and out),
-                "_mux_video_audio_files_sync": lambda _v, _a, _d, out: (Path(out).write_bytes(b"\x00\x00\x00\x18ftyp" + b"m" * 4096) and out),
+                "_normalize_vocal_clip_vertical_file_sync": lambda _video, _duration, out, aspect_ratio="9:16": (Path(out).write_bytes(b"vertical") and out),
+                "_mux_video_audio_files_sync": lambda _v, _a, _d, out, **_kw: (Path(out).write_bytes(b"\x00\x00\x00\x18ftyp" + b"m" * 4096) and out),
                 "_reply_video_file": result,
                 "asyncio": SimpleNamespace(to_thread=immediate_thread, wait_for=asyncio.wait_for, Event=asyncio.Event, create_task=asyncio.create_task, TimeoutError=asyncio.TimeoutError, CancelledError=asyncio.CancelledError),
             })
@@ -157,7 +161,16 @@ class VocalSongRecoveryTests(unittest.TestCase):
                 user_data={"vocal_source_token": token},
                 bot=SimpleNamespace(send_chat_action=lambda *_: asyncio.sleep(0)),
             )
-            asyncio.run(env["_start_vocal_clip"](update, context, b"photo", "Я пою, 10 секунд"))
+            env["_resolve_vocal_clip_mood"] = lambda *_a, **_k: asyncio.sleep(
+                0, result=SimpleNamespace(label_ru="спокойное", energy="средняя"))
+            # This test covers the Seedance scene engine explicitly; the default engine is chosen per service.
+            env["_ffmpeg_exe"] = lambda: "ffmpeg"
+            env["_music_video_redo_kb"] = lambda *_a, **_k: None
+            # Fake MP4 bytes cannot pass ffprobe; media validation has its own tests.
+            with unittest.mock.patch.dict(os.environ, {"VOCAL_SCENE_ENGINE": "seedance"}), \
+                    unittest.mock.patch("neyrobot_prod.vocal_scene_validation.validate_scene_sequence"), \
+                    unittest.mock.patch("neyrobot_prod.vocal_scene_validation.validate_duration"):
+                asyncio.run(env["_start_vocal_clip"](update, context, b"photo", "Я пою, 10 секунд"))
             self.assertEqual([True], billed)
             self.assertEqual(["seedance", "sent"], provider_calls)
             self.assertNotIn("vocal_source_token", context.user_data)
@@ -190,13 +203,13 @@ class VocalSongRecoveryTests(unittest.TestCase):
             async def try_pay(*args, **kwargs):
                 billed.append(await args[5]())
 
-            async def immediate_thread(fn, *args):
-                return fn(*args)
+            async def immediate_thread(fn, *args, **kwargs):
+                return fn(*args, **kwargs)
 
             env.update({
                 "_try_pay_then_do": try_pay, "_run_suno_music_result_bytes": suno,
                 "_send_vocal_song_file": send_song,
-                "_trim_audio_for_vocal_clip": lambda audio, duration: asyncio.sleep(0, result=audio[:2048]),
+                "_trim_audio_for_vocal_clip": lambda audio, duration, start=0.0: asyncio.sleep(0, result=audio[:2048]),
                 "_extract_audio_segment_bytes": lambda *_: asyncio.sleep(0, result=b"ID3" + b"x" * 1024),
                 "_upload_bytes_to_telegram_file_url": lambda *_: asyncio.sleep(0, result="https://example.test/a.mp3"),
                 "_provider_input_url_from_bytes": lambda *_: "https://example.test/provider-input.mp3",

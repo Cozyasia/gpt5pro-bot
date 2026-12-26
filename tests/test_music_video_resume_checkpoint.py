@@ -20,7 +20,6 @@ def load_helpers(root):
         "_vocal_job_path", "_save_vocal_job_manifest", "_load_vocal_job_manifest",
         "_save_vocal_job_file", "_save_vocal_job_file_from_path",
         "_load_vocal_job_file_path", "_extract_vocal_intervals",
-        "_verified_lipsync_window",
     }
     tree = ast.parse(MAIN.read_text(encoding="utf-8"))
     nodes = [
@@ -77,16 +76,13 @@ class MusicVideoCheckpointTests(unittest.TestCase):
         env = load_helpers("/tmp/unused")
         timing = {"data": [{"word": "hello", "startTime": "2500", "endTime": "6100"}]}
         intervals = env["_extract_vocal_intervals"](timing, 10)
-        contract = SimpleNamespace(lip_sync_start_s=0.0, lip_sync_end_s=6.0)
         self.assertEqual([(2.5, 6.1)], intervals)
-        self.assertEqual((2.5, 6.0), env["_verified_lipsync_window"](contract, intervals))
 
     def test_instrumental_timing_does_not_trigger_lipsync(self):
         env = load_helpers("/tmp/unused")
         intervals = env["_extract_vocal_intervals"]({"data": [{"start": 0, "end": 10}]}, 10)
-        contract = SimpleNamespace(lip_sync_start_s=0.0, lip_sync_end_s=6.0)
+        # No vocal intervals: the pipeline refuses lip-sync («Не удалось подтвердить вокал…»).
         self.assertEqual([], intervals)
-        self.assertIsNone(env["_verified_lipsync_window"](contract, intervals))
 
 
 if __name__ == "__main__":

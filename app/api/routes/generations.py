@@ -1,0 +1,336 @@
+import os
+from pathlib import Path
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from app.api.dependencies import get_current_user, get_database
+from app.db import Database
+from app.models import Asset, GenerationTask, TaskState, User
+from app.providers.base import ProviderRequest
+from app.services.tasks import TaskService
+from app.services.credits import CreditService, InsufficientCredits
+from app.services.estimates import issue_estimate_token, verify_estimate_token
+from app.services.model_catalog import default_model_for_kind, get_model_definition
+from app.workers.tasks import run_generation_task
+
+
+router = APIRouter(prefix="/api/v1", tags=["generations"])
+
+
+class GenerationRequest(BaseModel):
+    kind: str
+    payload: dict
+
+
+class GenerationConfirm(GenerationRequest):
+    idempotency_key: str = Field(min_length=1, max_length=160)
+    estimated_credits: int = Field(ge=1)
+    estimate_token: str = Field(min_length=1)
+
+
+def get_provider(http_request: Request, kind: str, payload: dict | None = None):
+    payload = payload or {}
+    model_id = str(payload.get("model_id") or "").strip()
+    model = get_model_definition(model_id) if model_id else default_model_for_kind(kind)
+    if model is None and model_id:
+        model = http_request.app.state.comet_catalog.get_public_model(model_id)
+    if model_id and model is None:
+        raise HTTPException(status_code=400, detail=f"Unknown model: {model_id}")
+    if model is not None:
+        model_kind = model.kind if hasattr(model, "kind") else str(model.get("kind") or "")
+        if model_kind != kind:
+            raise HTTPException(status_code=409, detail="Selected model does not match generation kind")
+        model_web_enabled = model.web_enabled if hasattr(model, "web_enabled") else bool(model.get("web_enabled"))
+        if not model_web_enabled:
+            raise HTTPException(status_code=409, detail="This model is currently available through Telegram; Web integration is in progress")
+        if isinstance(model, dict) and model.get("source") == "comet":
+            provider_kind = f"comet_{kind}"
+        else:
+            provider_kind = model.provider_kind
+    else:
+        provider_kind = kind
+    provider = http_request.app.state.providers.get(provider_kind)
+    if provider is None:
+        raise HTTPException(status_code=400, detail=f"Unsupported generation kind: {kind}")
+    return provider
+
+
+def provider_is_available(provider) -> bool:
+    return getattr(provider, "available", getattr(provider, "client", None) and getattr(provider.client, "available", True)) is not False
+
+
+def validate_assets(db: Database, user: User, payload: dict) -> None:
+    asset_ids = payload.get("asset_ids", [])
+    if not isinstance(asset_ids, list):
+        raise HTTPException(status_code=422, detail="asset_ids must be a list")
+    with db.session() as session:
+        for asset_id in asset_ids:
+            asset = session.get(Asset, asset_id)
+            if asset is None or asset.user_id != user.id:
+                raise HTTPException(status_code=404, detail="Asset not found")
+            if not asset.uploaded_at or not asset.storage_path:
+                raise HTTPException(status_code=409, detail=f"Asset {asset_id} is not uploaded")
+
+
+def prepare_selfie_payload(db: Database, user: User, payload: dict, task_id: str) -> dict:
+    """Resolve the uploaded reference on the server; never trust a client filesystem path."""
+    asset_id = str(payload.get("reference_asset_id") or "").strip()
+    if not asset_id:
+        asset_ids = payload.get("asset_ids") or []
+        asset_id = str(asset_ids[0]).strip() if asset_ids else ""
+    with db.session() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+            raise HTTPException(status_code=409, detail="Uploaded selfie reference is required")
+        resolved = dict(payload)
+        resolved["reference_asset_id"] = asset.id
+        resolved["reference_path"] = asset.storage_path
+        resolved["mime_type"] = asset.mime_type
+        resolved["output_path"] = str(
+            Path(os.getenv("DATA_DIR", "/tmp/neyronix-data")) / "generated" / str(user.id) / f"{task_id}.png"
+        )
+        return resolved
+
+
+def prepare_image_payload(db: Database, user: User, payload: dict) -> dict:
+    """Resolve one owned reference image for a Web image-edit task."""
+    asset_ids = payload.get("asset_ids") or []
+    asset_id = str(payload.get("reference_asset_id") or (asset_ids[0] if asset_ids else "")).strip()
+    if not asset_id:
+        return dict(payload)
+    with db.session() as session:
+        asset = session.get(Asset, asset_id)
+        if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+            raise HTTPException(status_code=409, detail="Uploaded reference image is required")
+        if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+            raise HTTPException(status_code=400, detail="Reference must be a PNG, JPEG or WebP image")
+        resolved = dict(payload)
+        resolved["reference_asset_id"] = asset.id
+        resolved["reference_path"] = asset.storage_path
+        resolved["mime_type"] = asset.mime_type
+        return resolved
+
+
+def prepare_video_payload(db: Database, user: User, payload: dict, task_id: str, data_dir: str) -> dict:
+    """Resolve an optional owned image reference and reserve a server output path."""
+    asset_ids = payload.get("asset_ids") or []
+    asset_id = str(payload.get("reference_asset_id") or (asset_ids[0] if asset_ids else "")).strip()
+    resolved = dict(payload)
+    if asset_id:
+        with db.session() as session:
+            asset = session.get(Asset, asset_id)
+            if asset is None or asset.user_id != user.id or not asset.uploaded_at or not asset.storage_path:
+                raise HTTPException(status_code=409, detail="Uploaded video reference image is required")
+            if asset.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
+                raise HTTPException(status_code=400, detail="Video reference must be a PNG, JPEG or WebP image")
+            resolved["reference_asset_id"] = asset.id
+            resolved["reference_path"] = asset.storage_path
+            resolved["mime_type"] = asset.mime_type
+    resolved["output_path"] = str(Path(data_dir) / "generated" / str(user.id) / f"{task_id}.mp4")
+    return resolved
+
+
+def public_task_result(task: GenerationTask) -> object:
+    if task.kind == "selfie" and task.state is TaskState.COMPLETED:
+        return {"image_url": f"/api/v1/selfie/tasks/{task.id}/image"}
+    if task.kind == "video" and task.state is TaskState.COMPLETED:
+        result = task.result if isinstance(task.result, dict) else {}
+        if result.get("video_path"):
+            return {
+                "video_url": f"/api/v1/tasks/{task.id}/video",
+                "model": result.get("model"),
+                "seconds": result.get("seconds"),
+                "size": result.get("size"),
+            }
+        if result.get("video_url"):
+            return result
+    return task.result
+
+
+@router.post("/generations/estimate")
+def estimate_generation(
+    payload: GenerationRequest,
+    http_request: Request,
+    user: User = Depends(get_current_user),
+    db: Database = Depends(get_database),
+):
+    validate_assets(db, user, payload.payload)
+    provider = get_provider(http_request, payload.kind, payload.payload)
+    if not provider_is_available(provider):
+        raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
+    estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    estimate_token, expires_at = issue_estimate_token(
+        user_id=user.id,
+        kind=payload.kind,
+        payload=payload.payload,
+        provider=estimate.provider_name,
+        credits=estimate.credits,
+        secret=http_request.app.state.token_secret,
+    )
+    return {"provider": estimate.provider_name, "credits": estimate.credits, "estimate_token": estimate_token, "expires_at": expires_at}
+
+
+@router.post("/generations/confirm", status_code=status.HTTP_202_ACCEPTED)
+def confirm_generation(
+    payload: GenerationConfirm,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Database = Depends(get_database),
+):
+    provider = get_provider(http_request, payload.kind, payload.payload)
+    if not provider_is_available(provider):
+        raise HTTPException(status_code=503, detail=f"Provider for {payload.kind} is not configured")
+    validate_assets(db, user, payload.payload)
+    estimate = provider.estimate_cost(ProviderRequest(payload.kind, payload.payload))
+    if estimate.credits != payload.estimated_credits:
+        raise HTTPException(status_code=409, detail="Credit estimate is stale")
+    try:
+        verify_estimate_token(
+            payload.estimate_token,
+            user_id=user.id,
+            kind=payload.kind,
+            payload=payload.payload,
+            provider=estimate.provider_name,
+            credits=estimate.credits,
+            secret=http_request.app.state.token_secret,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    service = TaskService(db)
+    try:
+        task = service.create_task(user.id, payload.kind, payload.payload, payload.idempotency_key)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    is_new = task.state is TaskState.DRAFT
+    if not is_new:
+        return {"id": task.id, "state": task.state.value, "kind": task.kind}
+    if payload.kind == "selfie":
+        task_payload = prepare_selfie_payload(db, user, payload.payload, task.id)
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
+    elif payload.kind == "image" and payload.payload.get("asset_ids"):
+        task_payload = prepare_image_payload(db, user, payload.payload)
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
+    elif payload.kind == "video":
+        task_payload = prepare_video_payload(
+            db,
+            user,
+            payload.payload,
+            task.id,
+            getattr(http_request.app.state.config, "data_dir", os.getenv("DATA_DIR", "/tmp/neyronix-data")),
+        )
+        with db.session() as session:
+            stored = session.get(GenerationTask, task.id)
+            if stored is not None:
+                stored.payload = task_payload
+        task.payload = task_payload
+    try:
+        CreditService(db).reserve(user.id, task.id, estimate.credits)
+    except InsufficientCredits as exc:
+        raise HTTPException(status_code=402, detail="Not enough credits") from exc
+    if task.state is TaskState.DRAFT:
+        service.transition(task.id, TaskState.READY_FOR_CONFIRMATION)
+        task = service.transition(task.id, TaskState.QUEUED)
+    if http_request.app.state.run_tasks and is_new:
+        background_tasks.add_task(
+            run_generation_task,
+            task.id,
+            db,
+            http_request.app.state.providers,
+        )
+    return {"id": task.id, "state": task.state.value, "kind": task.kind}
+
+
+@router.get("/tasks")
+def list_tasks(user: User = Depends(get_current_user), db: Database = Depends(get_database)):
+    return [
+        {"id": task.id, "kind": task.kind, "state": task.state.value, "result": public_task_result(task), "error": task.error}
+        for task in TaskService(db).list_tasks(user.id)
+    ]
+
+
+@router.get("/tasks/{task_id}")
+def get_task(
+    task_id: str,
+    user: User = Depends(get_current_user),
+    db: Database = Depends(get_database),
+):
+    try:
+        task = TaskService(db).get_task(task_id, user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Task not found") from exc
+    return {
+        "id": task.id,
+        "state": task.state.value,
+        "result": public_task_result(task),
+        "provider": task.provider,
+        "error": task.error,
+    }
+
+
+@router.get("/tasks/{task_id}/video")
+def get_task_video(
+    task_id: str,
+    http_request: Request,
+    user: User = Depends(get_current_user),
+    db: Database = Depends(get_database),
+):
+    try:
+        task = TaskService(db).get_task(task_id, user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Task not found") from exc
+    if task.kind != "video" or task.state is not TaskState.COMPLETED:
+        raise HTTPException(status_code=409, detail="Video result is not ready")
+    result = task.result if isinstance(task.result, dict) else {}
+    raw_path = str(result.get("video_path") or "").strip()
+    if not raw_path:
+        raise HTTPException(status_code=404, detail="Stored video result is unavailable")
+    media_path = Path(raw_path).resolve()
+    data_root = Path(
+        getattr(http_request.app.state.config, "data_dir", os.getenv("DATA_DIR", "/tmp/neyronix-data"))
+    ).resolve()
+    try:
+        media_path.relative_to(data_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Stored video result is unavailable") from exc
+    if not media_path.is_file():
+        raise HTTPException(status_code=404, detail="Stored video result is unavailable")
+    return FileResponse(media_path, media_type="video/mp4", filename=f"neyronix-{task.id}.mp4")
+
+
+@router.post("/tasks/{task_id}/retry", status_code=status.HTTP_202_ACCEPTED)
+def retry_task(
+    task_id: str,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: Database = Depends(get_database),
+):
+    try:
+        task = TaskService(db).get_task(task_id, user.id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Task not found") from exc
+    if task.state is not TaskState.RETRYABLE:
+        raise HTTPException(status_code=409, detail="Only retryable tasks can be retried")
+    provider = get_provider(http_request, task.kind, task.payload)
+    if not provider_is_available(provider):
+        raise HTTPException(status_code=503, detail=f"Provider for {task.kind} is not configured")
+    estimate = provider.estimate_cost(ProviderRequest(task.kind, task.payload))
+    try:
+        CreditService(db).reserve(user.id, task.id, estimate.credits)
+        task = TaskService(db).transition(task.id, TaskState.QUEUED)
+    except InsufficientCredits as exc:
+        raise HTTPException(status_code=402, detail="Not enough credits") from exc
+    if http_request.app.state.run_tasks:
+        background_tasks.add_task(run_generation_task, task.id, db, http_request.app.state.providers)
+    return {"id": task.id, "state": task.state.value, "kind": task.kind}

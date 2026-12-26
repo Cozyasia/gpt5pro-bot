@@ -1,0 +1,21 @@
+name: Mini App live search relay tests
+on:
+  push:
+    branches:
+      - work/miniapp-test-fixes-bot-20261213
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install tornado==6.5.1
+      - run: python -m py_compile neyrobot_prod/web_live_search.py
+      - run: python -m unittest discover -s tests -p test_web_live_search.py -v

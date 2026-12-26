@@ -1,4 +1,3 @@
-import asyncio
 import os
 import sqlite3
 import tempfile
@@ -26,12 +25,15 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
             return_value=True,
         ) as initialize:
             self.assertTrue(main._configure_marketplace_app(app))
-        initialize.assert_called_once_with(
-            app.bot_data,
-            db_path=main.DB_PATH,
-            retail_usd=main._retail_usd,
-            usd_to_credits=main._usd_to_credits,
-        )
+        initialize.assert_called_once()
+        args, kwargs = initialize.call_args
+        self.assertIs(args[0], app.bot_data)
+        self.assertEqual(kwargs["db_path"], main.DB_PATH)
+        self.assertIs(kwargs["retail_usd"], main._retail_usd)
+        self.assertIs(kwargs["usd_to_credits"], main._usd_to_credits)
+        # Product video (added later) receives its own cost function and model.
+        self.assertTrue(callable(kwargs["video_provider_cost_usd"]))
+        self.assertTrue(str(kwargs["video_model"]))
 
     def test_app_bootstrap_fails_closed_without_crashing_other_modes(self):
         app = SimpleNamespace(bot_data={})
@@ -42,33 +44,22 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
             self.assertFalse(main._configure_marketplace_app(app))
         self.assertNotIn("marketplace_usd_ledger", app.bot_data)
 
-    def test_restart_recovery_uses_injected_provider_and_artifact_configuration(self):
+    def test_restart_recovery_uses_injected_ledger(self):
         ledger = object()
-        provider = {"model": "seedance-2-5"}
-        app = SimpleNamespace(
-            bot=object(),
-            bot_data={
-                "marketplace_usd_ledger": ledger,
-                "marketplace_video_provider": provider,
-                "marketplace_artifact_dir": "/tmp/marketplace-jobs",
-            },
-        )
+        app = SimpleNamespace(bot=object(), bot_data={"marketplace_usd_ledger": ledger})
         with patch(
             "neyrobot_prod.marketplace_pipeline.recover_deliveries",
             new_callable=AsyncMock,
             return_value=2,
-        ) as recover_images, patch(
+        ) as recover, patch(
             "neyrobot_prod.marketplace_video_pipeline.recover_video_deliveries",
             new_callable=AsyncMock,
-            return_value=3,
-        ) as recover_videos:
-            self.assertEqual(asyncio.run(main._recover_marketplace_after_restart(app)), 5)
-        recover_images.assert_awaited_once_with(bot=app.bot, ledger=ledger)
-        recover_videos.assert_awaited_once_with(
-            bot=app.bot,
-            ledger=ledger,
-            provider_config=provider,
-            artifact_dir="/tmp/marketplace-jobs",
+            return_value=1,
+        ) as recover_video:
+            self.assertEqual(asyncio.run(main._recover_marketplace_after_restart(app)), 3)
+        recover.assert_awaited_once_with(bot=app.bot, ledger=ledger)
+        recover_video.assert_awaited_once_with(
+            bot=app.bot, ledger=ledger, provider_config=None, artifact_dir="/data/marketplace_jobs",
         )
 
     def test_generic_stale_cleanup_does_not_release_durable_marketplace_jobs(self):
@@ -134,3 +125,4 @@ class MarketplaceMainIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+import asyncio

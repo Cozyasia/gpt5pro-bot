@@ -1,0 +1,35 @@
+name: NEYRONIX provider authentication QA
+on:
+  push:
+    branches: [work/margin-guard-20261129]
+    paths: ['.github/workflows/neyronix-provider-auth-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  provider-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      COMET_API_KEY: ${{ secrets.COMET_API_KEY }}
+      NEYRONIX_LIVE_PROBE_ALLOW_BILLABLE: "0"
+      NEYRONIX_LIVE_PROBE_MAX_USD: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Check provider authentication without generation
+        run: |
+          set -o pipefail
+          python -m ops.neyronix_live_provider_probe --probe openai_auth --probe comet_auth --max-usd 0 > provider-auth.log || probe_status=$?
+          python -c 'import json; from pathlib import Path; lines=Path("provider-auth.log").read_text().splitlines(); d=json.loads(next(line for line in reversed(lines) if line.startswith("{"))); Path("provider-auth.json").write_text(json.dumps(d, indent=2)); print(json.dumps(d)); assert all(r["status"]=="passed" for r in d["results"]), "Provider authentication incomplete or failed"'
+          exit "${probe_status:-0}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: provider-auth-report
+          path: provider-auth.json
+          if-no-files-found: warn

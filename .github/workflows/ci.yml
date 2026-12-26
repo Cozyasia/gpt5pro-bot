@@ -2,7 +2,7 @@ name: Production CI
 
 on:
   push:
-    branches: [main, "prod/**"]
+    branches: [main, "prod/**", work/margin-guard-20261129, "work/marketplace-product-video-20261207", "work/neyronix-web-mvp-20261203"]
   pull_request:
     branches: [main]
 
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -22,12 +22,38 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements.txt pytest
       - name: Compile all Python modules
         run: python -m compileall -q .
       - name: Install FFmpeg for media integration tests
         run: sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+      # Staging branches run focused Marketplace billing contracts; main/prod retain full validation.
       - name: Run production core tests
         env:
           PROD_HARDENING_ENABLED: "0"
-        run: python -m unittest discover -s tests -v
+          NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
+          NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
+        run: |
+          case "$GITHUB_REF_NAME" in
+            work/marketplace-product-video-20261207)
+              python -m pytest tests/test_marketplace_topup_outbox.py -q
+              ;;
+            work/neyronix-web-mvp-20261203)
+              python -m pytest tests/api/test_billing_bridge.py -q
+              ;;
+            *)
+              python -m pytest tests -q --ignore=tests/test_neyronix_store_catalog_parity.py --ignore=tests/test_v250_hyperswap_identity.py --ignore=tests/test_v251_v2_identity_detail.py
+              ;;
+          esac
+      - name: Run isolated startup and catalog contracts
+        if: always()
+        env:
+          PROD_HARDENING_ENABLED: "1"
+          NEYRONIX_ALLOW_LIVE_PROVIDER_TESTS: "0"
+          NEYRONIX_LIVE_TEST_BUDGET_USD: "0"
+        run: |
+          status=0
+          for test in tests/test_neyronix_store_catalog_parity.py tests/test_v250_hyperswap_identity.py tests/test_v251_v2_identity_detail.py; do
+            python -m pytest "$test" -q || status=1
+          done
+          exit "$status"

@@ -4,6 +4,21 @@ set -eu
 : "${MT_API_ID:?MT_API_ID is required}"
 : "${MT_API_HASH:?MT_API_HASH is required}"
 : "${PUBLIC_URL:?PUBLIC_URL is required}"
+if [ "${NEYRONIX_STAGING:-0}" = "1" ]; then
+  unset TELEGRAM_LOCAL_API_URL
+  echo "NEYRONIX staging: Telegram cloud API"
+  if [ "${NEYRONIX_LIVE_PROBE_RUN_ID:-}" = "telegram-image-parity-20261213-v1" ]; then
+    python -u -m neyrobot_prod.image_parity || echo "TELEGRAM_IMAGE_PARITY unavailable"
+  elif [ -n "${NEYRONIX_LIVE_PROBE_RUN_ID:-}" ]; then
+    echo "NEYRONIX_LIVE_PROVIDER_PROBE_START"
+    if python -u /app/ops/neyronix_live_provider_probe.py; then
+      echo "NEYRONIX_LIVE_PROVIDER_PROBE_COMPLETE"
+    else
+      echo "NEYRONIX_LIVE_PROVIDER_PROBE_FAILED"
+    fi
+  fi
+  exec python -u main.py
+fi
 export TELEGRAM_LOCAL_API_URL=http://127.0.0.1:8081
 # Complete the cloud-to-local migration once. The cloud Bot API must be
 # logged out or it can deliver duplicate updates alongside the local server.

@@ -1,0 +1,220 @@
+export type Project = { id: string; name: string };
+export type Task = { id: string; kind: string; state: string; result?: unknown; error?: string | null };
+export type ModelDefinition = {
+  id: string;
+  name: string;
+  vendor: string;
+  category: string;
+  kind: string;
+  description: string;
+  input_types: string[];
+  capabilities?: string[];
+  tags: string[];
+  credits: number | null;
+  status: 'ready' | 'not_configured' | 'telegram' | 'planned' | string;
+  web_enabled: boolean;
+  telegram_enabled: boolean;
+  provider_model?: string | null;
+  warning?: string | null;
+  channels?: string[];
+  delivery?: 'web' | 'telegram' | 'web_and_telegram' | 'planned' | string;
+  source?: 'native' | 'comet' | string;
+  room_status?: 'ready' | 'planned' | 'catalog' | string;
+  pricing?: Record<string, unknown> | null;
+  comet_features?: string[];
+  comet_endpoints?: string[];
+  comet_endpoint_paths?: string[];
+  image_edit_enabled?: boolean;
+  video_image_to_video_enabled?: boolean;
+};
+export type TelegramScenario = {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  steps: string[];
+  model_ids: string[];
+  tags: string[];
+  icon: string;
+  warning?: string | null;
+  launch_url: string;
+  channel: 'telegram' | string;
+};
+export type SelfieTaskResult = { image_url: string };
+export type Login = { access_token: string; expires_at: number; user: { id: number; telegram_user_id: number } };
+export type TelegramLoginChallenge = { client_id: string; nonce: string };
+export type MedicalProfile = {
+  full_name: string;
+  birth_date: string;
+  blood_type: string;
+  allergies: string;
+  chronic_conditions: string;
+  medications: string;
+  notes: string;
+};
+export type MedicalConversation = {
+  id: string;
+  title: string;
+  created_at: string | null;
+  last_message?: string | null;
+};
+export type MedicalRecord = {
+  id: string;
+  title: string;
+  record_type: string;
+  summary: string;
+  source_asset_id?: string | null;
+  created_at: string | null;
+};
+export type MedicalMessage = {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  created_at?: string | null;
+};
+export type MedicalOverview = {
+  project_id: string;
+  profile: { data: MedicalProfile; updated_at: string | null };
+  conversations: MedicalConversation[];
+  records: MedicalRecord[];
+  disclaimer: string;
+};
+
+export type ApiClient = {
+  getBalance: () => Promise<{ credits: number }>;
+  getProjects: () => Promise<Project[]>;
+  createProject: (name: string) => Promise<Project>;
+  loginWithTelegram: (initData: string) => Promise<Login>;
+  createTelegramLoginChallenge: () => Promise<TelegramLoginChallenge>;
+  loginWithTelegramIdToken: (idToken: string, nonce: string) => Promise<Login>;
+  getTasks: () => Promise<Task[]>;
+  getModels: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: ModelDefinition[]; meta?: { comet?: Record<string, unknown> } }>;
+  getScenarios: (filters?: { category?: string; q?: string }) => Promise<{ categories: Array<{ id: string; label: string }>; items: TelegramScenario[] }>;
+  getTask: (taskId: string) => Promise<Task>;
+  downloadSelfieImage: (taskId: string) => Promise<string>;
+  downloadVideo: (taskId: string) => Promise<string>;
+  estimate: (kind: string, payload: Record<string, unknown>) => Promise<{ provider: string; credits: number; estimate_token: string }>;
+  confirm: (request: Record<string, unknown>) => Promise<{ id: string; state: string; kind: string }>;
+  getMedicalOverview: () => Promise<MedicalOverview>;
+  updateMedicalProfile: (profile: MedicalProfile) => Promise<{ data: MedicalProfile; updated_at: string | null }>;
+  createMedicalConversation: (title?: string) => Promise<MedicalConversation>;
+  getMedicalMessages: (conversationId: string) => Promise<MedicalMessage[]>;
+  sendMedicalMessage: (conversationId: string, content: string, saveToArchive: boolean) => Promise<{
+    assistant_message: MedicalMessage;
+    record?: MedicalRecord | null;
+  }>;
+  createAsset: (projectId: string, file: File) => Promise<{ id: string; filename: string; upload_url: string }>;
+  uploadAsset: (assetId: string, file: File) => Promise<{ id: string; status: string; size_bytes: number }>;
+  analyzeMedicalAsset: (request: Record<string, unknown>) => Promise<{
+    assistant_message: MedicalMessage;
+    record?: MedicalRecord | null;
+  }>;
+};
+
+const API_BASE = import.meta.env.VITE_API_URL ?? '';
+const TOKEN_KEY = 'neyronix_access_token';
+
+const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
+  const token = window.localStorage.getItem(TOKEN_KEY);
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(path, {
+    ...init,
+    headers,
+  });
+  if (!response.ok) {
+    let detail = '';
+    try { detail = (await response.json()).detail ?? ''; } catch { /* non-JSON error */ }
+    throw new Error(detail || `API request failed: ${response.status}`);
+  }
+  return response.json() as Promise<T>;
+};
+
+export const apiClient: ApiClient = {
+  getBalance: () => request<{ credits: number }>(`${API_BASE}/api/v1/billing/balance`),
+  getProjects: () => request<Project[]>(`${API_BASE}/api/v1/projects`),
+  createProject: (name) => request<Project>(`${API_BASE}/api/v1/projects`, { method: 'POST', body: JSON.stringify({ name }) }),
+  getTasks: () => request<Task[]>(`${API_BASE}/api/v1/tasks`),
+  getModels: (filters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+    if (filters.q) params.set('q', filters.q);
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request(`${API_BASE}/api/v1/catalog/models${suffix}`);
+  },
+  getScenarios: (filters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.category && filters.category !== 'all') params.set('category', filters.category);
+    if (filters.q) params.set('q', filters.q);
+    const suffix = params.toString() ? `?${params.toString()}` : '';
+    return request(`${API_BASE}/api/v1/catalog/scenarios${suffix}`);
+  },
+  getTask: (taskId) => request<Task>(`${API_BASE}/api/v1/tasks/${taskId}`),
+  downloadSelfieImage: async (taskId) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/selfie/tasks/${taskId}/image`, { headers });
+    if (!response.ok) throw new Error(`Не удалось загрузить результат: ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  },
+  downloadVideo: async (taskId) => {
+    const token = window.localStorage.getItem(TOKEN_KEY);
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const response = await fetch(`${API_BASE}/api/v1/tasks/${taskId}/video`, { headers });
+    if (!response.ok) throw new Error(`Не удалось загрузить видео: ${response.status}`);
+    return URL.createObjectURL(await response.blob());
+  },
+  loginWithTelegram: async (initData) => {
+    const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram`, { method: 'POST', body: JSON.stringify({ init_data: initData }) });
+    window.localStorage.setItem(TOKEN_KEY, response.access_token);
+    return response;
+  },
+  createTelegramLoginChallenge: () => request<TelegramLoginChallenge>(`${API_BASE}/api/v1/auth/telegram/oidc/challenge`, { method: 'POST' }),
+  loginWithTelegramIdToken: async (idToken, nonce) => {
+    const response = await request<Login>(`${API_BASE}/api/v1/auth/telegram/oidc`, {
+      method: 'POST',
+      body: JSON.stringify({ id_token: idToken, nonce }),
+    });
+    window.localStorage.setItem(TOKEN_KEY, response.access_token);
+    return response;
+  },
+  estimate: (kind, payload) => request(`${API_BASE}/api/v1/generations/estimate`, { method: 'POST', body: JSON.stringify({ kind, payload }) }),
+  confirm: (payload) => request(`${API_BASE}/api/v1/generations/confirm`, { method: 'POST', body: JSON.stringify(payload) }),
+  getMedicalOverview: () => request<MedicalOverview>(`${API_BASE}/api/v1/medical/overview`),
+  updateMedicalProfile: (profile) => request(`${API_BASE}/api/v1/medical/profile`, { method: 'PUT', body: JSON.stringify(profile) }),
+  createMedicalConversation: (title = 'Новая медицинская беседа') => request(`${API_BASE}/api/v1/medical/conversations`, { method: 'POST', body: JSON.stringify({ title }) }),
+  getMedicalMessages: (conversationId) => request(`${API_BASE}/api/v1/medical/conversations/${conversationId}/messages`),
+  sendMedicalMessage: (conversationId, content, saveToArchive) => request(`${API_BASE}/api/v1/medical/conversations/${conversationId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content, save_to_archive: saveToArchive, idempotency_key: `medical-web-${crypto.randomUUID()}` }),
+  }),
+  createAsset: async (projectId, file) => request(`${API_BASE}/api/v1/projects/${projectId}/assets`, {
+    method: 'POST',
+    body: JSON.stringify({ filename: file.name, mime_type: file.type || 'application/octet-stream', size_bytes: file.size }),
+  }),
+  uploadAsset: (assetId, file) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request(`${API_BASE}/api/v1/assets/${assetId}/upload`, { method: 'POST', body: form });
+  },
+  analyzeMedicalAsset: (payload) => request(`${API_BASE}/api/v1/medical/analyze`, { method: 'POST', body: JSON.stringify(payload) }),
+};
+
+export const apiMediaUrl = (value: string): string => {
+  if (/^(https?:|data:|blob:)/i.test(value)) return value;
+  return `${API_BASE}${value}`;
+};
+
+export const clearSession = () => window.localStorage.removeItem(TOKEN_KEY);
+export const hasSession = () => Boolean(window.localStorage.getItem(TOKEN_KEY));
+
+export const getTelegramHandoff = () => {
+  const raw = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : '';
+  const params = new URLSearchParams(raw);
+  const initData = params.get('tg_init_data');
+  if (initData) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  return initData;
+};

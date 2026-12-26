@@ -1,0 +1,434 @@
+import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { apiClient, apiMediaUrl, ModelDefinition, Task } from '../../api/client';
+
+type Props = { isAuthenticated?: boolean; onRequireAuth?: () => void; initialTasks?: Task[] };
+
+const MODEL_WORKSPACE_SESSION_KEY = 'neyronix:model-workspace:v1';
+const MODEL_ACTIVE_TASK_KEY = 'neyronix:model-active-task:v1';
+const MODEL_REFERENCE_DB = 'neyronix-model-workspace';
+const MODEL_REFERENCE_STORE = 'files';
+const MODEL_REFERENCE_KEY = 'latest';
+const MODEL_COLLATOR = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+
+type ModelWorkspaceState = { category?: string; selectedId?: string; prompt?: string };
+
+function readWorkspaceState(): ModelWorkspaceState {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(MODEL_WORKSPACE_SESSION_KEY) || '{}') as ModelWorkspaceState;
+  } catch {
+    return {};
+  }
+}
+
+function writeWorkspaceState(value: ModelWorkspaceState) {
+  try {
+    window.sessionStorage.setItem(MODEL_WORKSPACE_SESSION_KEY, JSON.stringify(value));
+  } catch {
+    // The form still works when browser storage is unavailable.
+  }
+}
+
+function readActiveTaskId() {
+  try {
+    return window.localStorage.getItem(MODEL_ACTIVE_TASK_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveActiveTaskId(id: string) {
+  try {
+    window.localStorage.setItem(MODEL_ACTIVE_TASK_KEY, id);
+  } catch {
+    // Server task history remains the fallback.
+  }
+}
+
+function openModelReferenceDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') return Promise.reject(new Error('Хранилище браузера недоступно.'));
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(MODEL_REFERENCE_DB, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(MODEL_REFERENCE_STORE)) {
+        request.result.createObjectStore(MODEL_REFERENCE_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Не удалось открыть хранилище изображения.'));
+  });
+}
+
+function readSavedReferenceFile(): Promise<File | null> {
+  return openModelReferenceDb().then((db) => new Promise((resolve, reject) => {
+    const request = db.transaction(MODEL_REFERENCE_STORE, 'readonly').objectStore(MODEL_REFERENCE_STORE).get(MODEL_REFERENCE_KEY);
+    request.onsuccess = () => {
+      const value = request.result;
+      db.close();
+      resolve(typeof File !== 'undefined' && value instanceof File ? value : null);
+    };
+    request.onerror = () => {
+      db.close();
+      reject(request.error || new Error('Не удалось восстановить изображение.'));
+    };
+  }));
+}
+
+function saveReferenceFile(file: File): Promise<void> {
+  return openModelReferenceDb().then((db) => new Promise((resolve, reject) => {
+    const transaction = db.transaction(MODEL_REFERENCE_STORE, 'readwrite');
+    transaction.objectStore(MODEL_REFERENCE_STORE).put(file, MODEL_REFERENCE_KEY);
+    transaction.oncomplete = () => { db.close(); resolve(); };
+    transaction.onerror = () => { db.close(); reject(transaction.error || new Error('Не удалось сохранить изображение.')); };
+    transaction.onabort = () => { db.close(); reject(transaction.error || new Error('Не удалось сохранить изображение.')); };
+  }));
+}
+
+function clearSavedReferenceFile(): Promise<void> {
+  return openModelReferenceDb().then((db) => new Promise((resolve, reject) => {
+    const transaction = db.transaction(MODEL_REFERENCE_STORE, 'readwrite');
+    transaction.objectStore(MODEL_REFERENCE_STORE).delete(MODEL_REFERENCE_KEY);
+    transaction.oncomplete = () => { db.close(); resolve(); };
+    transaction.onerror = () => { db.close(); reject(transaction.error || new Error('Не удалось удалить сохранённое изображение.')); };
+    transaction.onabort = () => { db.close(); reject(transaction.error || new Error('Не удалось удалить сохранённое изображение.')); };
+  }));
+}
+
+function displayText(value: string) {
+  return value
+    .replace(/\bCOMET[_\s-]*API[_\s-]*KEY\b/gi, 'ключ API')
+    .replace(/\s+через\s+Comet(?:\s*API)?\b/gi, '')
+    .replace(/\bComet\s*API\b/gi, '')
+    .replace(/\bComet(?:'s)?\b/gi, '')
+    .replace(/\s*[·/|]\s*(?=$|[,.;:])/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([,.;:])/g, '$1')
+    .trim();
+}
+
+function publicResult(value: unknown): unknown {
+  if (typeof value === 'string') return displayText(value);
+  if (Array.isArray(value)) return value.map(publicResult);
+  if (value && typeof value === 'object') {
+    const clean: Record<string, unknown> = {};
+    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+      if (!/provider|comet/i.test(key)) clean[key] = publicResult(nested);
+    }
+    return clean;
+  }
+  return value;
+}
+
+function taskStateLabel(state: string) {
+  if (state === 'completed') return 'Готово';
+  if (state === 'failed') return 'Ошибка';
+  if (state === 'retryable') return 'Можно повторить';
+  return 'В обработке';
+}
+
+
+const fallbackModels: ModelDefinition[] = [
+  { id: 'gpt-chat', name: 'GPT / NEYRONIX Chat', vendor: 'OpenAI / Comet', category: 'text', kind: 'text', description: 'Тексты, документы, анализ и рабочие материалы.', input_types: ['text', 'document', 'image'], tags: ['чат', 'документы'], credits: 1, status: 'ready', web_enabled: true, telegram_enabled: true, source: 'native', room_status: 'ready' },
+  { id: 'openai-images', name: 'Images', vendor: 'OpenAI', category: 'image', kind: 'image', description: 'Генерация визуалов и рабочих материалов.', input_types: ['text', 'image'], tags: ['генерация', 'визуал'], credits: 10, status: 'ready', web_enabled: true, telegram_enabled: true, source: 'native', room_status: 'ready' },
+  { id: 'runway-image-video', name: 'Runway', vendor: 'Runway / Comet', category: 'video', kind: 'video', description: 'Оживление фото и image-to-video.', input_types: ['image', 'text'], tags: ['image-to-video', 'оживление'], credits: 30, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
+  { id: 'kling-video', name: 'Kling', vendor: 'Kling / Comet', category: 'video', kind: 'video', description: 'Динамичные Reels и Shorts из текста или изображения.', input_types: ['text', 'image'], tags: ['text-to-video', 'Reels'], credits: 40, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
+  { id: 'sora-2-video', name: 'Sora 2', vendor: 'OpenAI / Comet', category: 'video', kind: 'video', description: 'Короткие кинематографичные сцены по описанию.', input_types: ['text'], tags: ['text-to-video', 'сцены'], credits: 50, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
+  { id: 'speech-studio', name: 'STT / TTS', vendor: 'OpenAI / Deepgram', category: 'audio', kind: 'audio', description: 'Распознавание, диктовка и озвучка.', input_types: ['text', 'audio', 'video'], tags: ['голос', 'озвучка'], credits: 3, status: 'telegram', web_enabled: false, telegram_enabled: true, source: 'telegram', room_status: 'planned' },
+  { id: 'comet:seedance-2-5', name: 'Seedance 2.5', vendor: 'Bytedance', category: 'video', kind: 'video', description: 'Видео по тексту или изображению через CometAPI.', input_types: ['text', 'image'], tags: ['Bytedance', 'text-to-video', 'image-to-video'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'seedance-2-5' },
+  { id: 'comet:kling-4.0', name: 'Kling Video 4.0', vendor: 'Kling', category: 'video', kind: 'video', description: 'Видео и редактирование сцен через CometAPI.', input_types: ['text', 'image', 'video'], tags: ['Kling', 'video'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'kling-4.0' },
+  { id: 'comet:gemini-nano-banana-2.1', name: 'Nano Banana 2.1', vendor: 'Google', category: 'image', kind: 'image', description: 'Генерация и редактирование изображений через CometAPI.', input_types: ['text', 'image'], tags: ['Google', 'image-editing'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'gemini-nano-banana-2.1' },
+  { id: 'comet:claude-sonnet-5-5', name: 'Claude Sonnet 5.5', vendor: 'Anthropic', category: 'text', kind: 'text', description: 'Текстовая модель Anthropic через CometAPI.', input_types: ['text', 'image', 'document'], tags: ['Anthropic', 'text'], credits: null, status: 'catalog', web_enabled: false, telegram_enabled: false, source: 'comet', room_status: 'catalog', provider_model: 'claude-sonnet-5-5' },
+];
+
+const categoryLabels: Record<string, string> = { all: 'Все', text: 'Текст', image: 'Изображения', video: 'Видео', audio: 'Голос', specialized: 'Специализированные' };
+const iconByCategory: Record<string, string> = { text: '✦', image: '◈', video: '▶', audio: '◉', specialized: '✚' };
+
+function statusLabel(model: ModelDefinition) {
+  if (model.status === 'ready') return 'Доступно в Web';
+  if (model.status === 'catalog') return 'В каталоге';
+  if (model.status === 'telegram') return 'Недоступна в Web';
+  if (model.status === 'not_configured') return 'Генерация не настроена';
+  if (model.status === 'planned') return 'Готовится для Web';
+  return 'Следующий этап';
+}
+
+function deliveryLabel(model: ModelDefinition) {
+  if (model.delivery === 'web_and_telegram' || model.delivery === 'web') return 'Доступно в Web';
+  if (model.delivery === 'telegram' || model.status === 'telegram') return 'Web-генерация не подключена';
+  if (model.delivery === 'web_pending' || model.status === 'not_configured') return 'Подключение Web-генерации';
+  if (model.delivery === 'comet_catalog' || model.status === 'catalog' || model.source === 'comet') return 'Пока нет генерации в Web';
+  return 'В каталоге';
+}
+
+function resultValue(task: Task | null, mediaUrl: string | null, mediaError: string | null) {
+  if (!task?.result) return null;
+  if (typeof task.result === 'string') return <pre className="model-result-text">{displayText(task.result)}</pre>;
+  const value = task.result as Record<string, unknown>;
+  const videoRawUrl = typeof value.video_url === 'string' ? value.video_url : null;
+  const rawUrl = typeof value.image_url === 'string' ? value.image_url : videoRawUrl || (typeof value.url === 'string' ? value.url : null);
+  const isProtectedVideo = Boolean(videoRawUrl && videoRawUrl.startsWith('/api/'));
+  if (isProtectedVideo && !mediaUrl) return <p>{mediaError || 'Подготавливаем видеоплеер…'}</p>;
+  const url = mediaUrl || (rawUrl ? apiMediaUrl(rawUrl) : null);
+  if (url && videoRawUrl) return <div className="model-result-media"><video className="model-result-video" src={url} controls playsInline /><div className="model-result-actions"><a className="button primary" href={url} download={"neyronix-video-" + task.id + ".mp4"}>Скачать видео ↓</a><small>Файл сохранится в загрузки устройства.</small></div></div>;
+  if (url) return <div className="model-result-media"><img className="model-result-image" src={url} alt="Результат генерации" /><a className="model-result-link" href={url} target="_blank" rel="noreferrer">Открыть результат ↗</a></div>;
+  return <pre className="model-result-text">{JSON.stringify(publicResult(task.result), null, 2)}</pre>;
+}
+
+export function ModelHub({ isAuthenticated = false, onRequireAuth, initialTasks = [] }: Props) {
+  const [savedWorkspace] = useState(readWorkspaceState);
+  const [models, setModels] = useState<ModelDefinition[]>(fallbackModels);
+  const [categories, setCategories] = useState<Array<{ id: string; label: string }>>([]);
+  const [catalogMeta, setCatalogMeta] = useState<Record<string, unknown> | null>(null);
+  const requestedCategory = new URLSearchParams(window.location.search).get('category');
+  const [category, setCategory] = useState(requestedCategory || savedWorkspace.category || 'all');
+  const [query, setQuery] = useState('');
+  const [selectedId, setSelectedId] = useState(savedWorkspace.selectedId || 'gpt-chat');
+  const [prompt, setPrompt] = useState(savedWorkspace.prompt || '');
+  const [referenceFile, setReferenceFile] = useState<File | null>(null);
+  const [referencePreview, setReferencePreview] = useState<string | null>(null);
+  const [referenceRestored, setReferenceRestored] = useState(false);
+  const [referenceSaving, setReferenceSaving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [task, setTask] = useState<Task | null>(null);
+  const [videoMediaUrl, setVideoMediaUrl] = useState<string | null>(null);
+  const [videoMediaError, setVideoMediaError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const composerRef = useRef<HTMLElement | null>(null);
+  const activeTaskIdRef = useRef<string | null>(null);
+  const restoredTaskRef = useRef(false);
+  const pollingTasksRef = useRef(new Map<string, Promise<Task>>());
+
+  const updateTask = (next: Task) => {
+    activeTaskIdRef.current = next.id;
+    saveActiveTaskId(next.id);
+    setTask(next);
+  };
+
+  useEffect(() => {
+    writeWorkspaceState({ category, selectedId, prompt });
+  }, [category, selectedId, prompt]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void readSavedReferenceFile()
+      .then((file) => {
+        if (cancelled || !file) return;
+        setReferenceFile(file);
+        setReferencePreview(URL.createObjectURL(file));
+      })
+      .catch(() => undefined)
+      .finally(() => { if (!cancelled) setReferenceRestored(true); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!referencePreview?.startsWith('blob:')) return undefined;
+    return () => URL.revokeObjectURL(referencePreview);
+  }, [referencePreview]);
+
+  const protectedVideoUrl = task?.state === 'completed'
+    && task.kind === 'video'
+    && task.result
+    && typeof task.result === 'object'
+    && typeof (task.result as Record<string, unknown>).video_url === 'string'
+    && String((task.result as Record<string, unknown>).video_url).startsWith('/api/')
+    ? String((task.result as Record<string, unknown>).video_url)
+    : null;
+
+  useEffect(() => {
+    if (!protectedVideoUrl || !task) {
+      setVideoMediaUrl(null);
+      setVideoMediaError(null);
+      return undefined;
+    }
+    let disposed = false;
+    let objectUrl: string | null = null;
+    setVideoMediaUrl(null);
+    setVideoMediaError(null);
+    void apiClient.downloadVideo(task.id)
+      .then((url) => {
+        objectUrl = url;
+        if (disposed) URL.revokeObjectURL(url);
+        else setVideoMediaUrl(url);
+      })
+      .catch((reason) => {
+        if (!disposed) setVideoMediaError(reason instanceof Error ? reason.message : 'Не удалось подготовить видеоплеер.');
+      });
+    return () => {
+      disposed = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [protectedVideoUrl, task?.id]);
+
+  useEffect(() => {
+    void apiClient.getModels().then((response) => { setModels(response.items); setCategories(response.categories); setCatalogMeta(response.meta?.comet || null); }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!initialTasks.length || restoredTaskRef.current) return;
+    const savedId = readActiveTaskId();
+    const restored = initialTasks.find((item) => item.id === savedId)
+      || initialTasks.find((item) => item.kind === 'video' && item.state === 'completed')
+      || initialTasks.find((item) => item.kind === 'video');
+    restoredTaskRef.current = true;
+    if (restored) updateTask(restored);
+  }, [initialTasks]);
+
+  const selected = models.find((model) => model.id === selectedId) || models[0];
+  const filtered = useMemo(() => models.filter((model) => {
+    const matchesCategory = category === 'all' || model.category === category;
+    const haystack = (model.name + ' ' + displayText(model.vendor) + ' ' + displayText(model.description) + ' ' + displayText(model.tags.join(' '))).toLowerCase();
+    return matchesCategory && (!query.trim() || haystack.includes(query.trim().toLowerCase()));
+  }).sort((left, right) => MODEL_COLLATOR.compare(left.name, right.name)), [models, category, query]);
+
+  const videoHistory = useMemo(() => initialTasks.filter((item) => item.kind === 'video' && item.id !== task?.id).slice(0, 5), [initialTasks, task?.id]);
+
+  const selectTask = (selectedTask: Task) => {
+    updateTask(selectedTask);
+    const result = selectedTask.result && typeof selectedTask.result === 'object' ? selectedTask.result as Record<string, unknown> : {};
+    const providerModel = typeof result.model === 'string' ? result.model : '';
+    const matchedModel = models.find((item) => item.provider_model === providerModel || item.id === 'comet:' + providerModel);
+    if (matchedModel) setSelectedId(matchedModel.id);
+  };
+
+  useEffect(() => {
+    if (!task || !task.result || typeof task.result !== 'object') return;
+    const result = task.result as Record<string, unknown>;
+    const providerModel = typeof result.model === 'string' ? result.model : '';
+    const matchedModel = models.find((item) => item.provider_model === providerModel || item.id === 'comet:' + providerModel);
+    if (matchedModel) setSelectedId(matchedModel.id);
+  }, [task?.id, models]);
+
+  const openModel = (model: ModelDefinition) => {
+    setSelectedId(model.id); setError(null); setNotice(null);
+    window.requestAnimationFrame(() => {
+      composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
+  const supportsReference = Boolean(
+    selected?.web_enabled && (
+      (selected.category === 'image' && selected.image_edit_enabled)
+      || (selected.category === 'video' && selected.video_image_to_video_enabled)
+    ),
+  );
+
+  const chooseReference = (file: File | null) => {
+    setReferenceFile(file);
+    setReferencePreview(file ? URL.createObjectURL(file) : null);
+    setReferenceSaving(Boolean(file));
+    const saved = file ? saveReferenceFile(file) : clearSavedReferenceFile();
+    void saved.catch((reason) => setError(reason instanceof Error ? reason.message : 'Не удалось сохранить изображение в браузере.'))
+      .finally(() => setReferenceSaving(false));
+  };
+
+  const poll = async (taskId: string): Promise<Task> => {
+    const existing = pollingTasksRef.current.get(taskId);
+    if (existing) return existing;
+    const pending = (async () => {
+      for (let attempt = 0; attempt < 180; attempt += 1) {
+        const current = await apiClient.getTask(taskId);
+        if (activeTaskIdRef.current === taskId) updateTask(current);
+        if (['completed', 'failed', 'retryable'].includes(current.state)) return current;
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+      }
+      throw new Error('Задача занимает больше обычного времени. Результат можно открыть из истории.');
+    })();
+    pollingTasksRef.current.set(taskId, pending);
+    try { return await pending; }
+    finally { pollingTasksRef.current.delete(taskId); }
+  };
+
+  useEffect(() => {
+    if (!task || ['completed', 'failed', 'retryable'].includes(task.state)) return;
+    void poll(task.id).catch((reason) => {
+      if (activeTaskIdRef.current === task.id) setError(displayText(reason instanceof Error ? reason.message : 'Не удалось восстановить задачу.'));
+    });
+  }, [task?.id]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!selected || !prompt.trim() || busy || referenceSaving) return;
+    if (!isAuthenticated) {
+      setError(null);
+      setNotice('Войдите через Telegram, чтобы запустить генерацию. Ваш запрос останется в форме.');
+      onRequireAuth?.();
+      return;
+    }
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      if (!selected.web_enabled || selected.status !== 'ready') throw new Error(selected.warning || 'Web-генерация для этой модели ещё не подключена.');
+      const payload: Record<string, unknown> = { prompt: prompt.trim(), model_id: selected.id };
+      if (referenceFile && supportsReference) {
+        const projects = await apiClient.getProjects();
+        const project = projects.find((item) => item.name === 'Web-модели') || await apiClient.createProject('Web-модели');
+        const asset = await apiClient.createAsset(project.id, referenceFile);
+        await apiClient.uploadAsset(asset.id, referenceFile);
+        payload.asset_ids = [asset.id];
+      }
+      const estimate = await apiClient.estimate(selected.kind, payload);
+      const confirmed = await apiClient.confirm({ kind: selected.kind, payload, idempotency_key: 'web-model-' + crypto.randomUUID(), estimated_credits: estimate.credits, estimate_token: estimate.estimate_token });
+      updateTask(confirmed);
+      const completed = await poll(confirmed.id);
+      if (completed.state !== 'completed') throw new Error(completed.error || 'Модель не завершила задачу.');
+      setNotice(selected.name + ' завершила задачу; результат сохранён в истории.');
+    } catch (reason) { setError(displayText(reason instanceof Error ? reason.message : 'Не удалось запустить модель')); }
+    finally { setBusy(false); }
+  };
+
+    const categoryItems = categories.length ? categories : Object.entries(categoryLabels).map(([id, label]) => ({ id, label }));
+
+  return (
+    <section id="model-hub" className="model-hub" aria-label="Каталог моделей">
+      <div className="model-hero">
+        <div>
+          <div className="eyebrow">Каталог моделей NEYRONIX</div>
+          <h1>Выберите AI-модель</h1>
+          <p>Здесь собраны именно нейросети и провайдеры: текст, изображения, видео и звук. Готовые пользовательские маршруты — медицина, селфи, реклама и другие — находятся отдельно в каталоге сценариев.</p>
+          <div className="model-hero-actions">
+            <a className="button ghost" href="/app?section=scenarios">Готовые сценарии ↗</a>
+            
+          </div>
+          {catalogMeta && typeof catalogMeta.items === 'number' && <small className="catalog-sync-note">Моделей в каталоге: {catalogMeta.items}</small>}
+        </div>
+        <div className="model-hero-orb"><span>AI</span><small>единое ядро</small></div>
+      </div>
+      <div className="model-flow"><span>01 Выберите модель</span><b>→</b><span>02 Опишите задачу</span><b>→</b><span>03 Получите результат в проекте</span></div>
+      {task && <section className="model-result model-result--pinned" aria-live="polite"><div className="section-title"><h3>{task.kind === 'video' ? 'Результат видео' : 'Результат'}</h3><span>{taskStateLabel(task.state)}</span></div>{task.state === 'completed' ? resultValue(task, videoMediaUrl, videoMediaError) : <p>{displayText(task.error || 'Обрабатываем задачу…')}</p>}{videoHistory.length > 0 && <details className="model-result-history"><summary>Недавние видео ({videoHistory.length})</summary><div className="model-result-history-list">{videoHistory.map((item) => { const result = item.result && typeof item.result === 'object' ? item.result as Record<string, unknown> : {}; const modelName = typeof result.model === 'string' ? models.find((model) => model.provider_model === result.model || model.id === 'comet:' + result.model)?.name : undefined; return <button key={item.id} type="button" onClick={() => selectTask(item)}><span>{modelName || 'Видео'}</span><small>{taskStateLabel(item.state)}</small></button>; })}</div></details>}</section>}
+      <div className="model-toolbar">
+        <div className="model-categories">{categoryItems.map((item) => <button key={item.id} className={category === item.id ? 'active' : ''} type="button" onClick={() => setCategory(item.id)}>{item.label}</button>)}</div>
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Найти модель или задачу…" aria-label="Поиск моделей" />
+      </div>
+      <div className="model-grid">
+        {filtered.map((model) => <button key={model.id} type="button" className={`model-card ${selected?.id === model.id ? 'selected' : ''} status-${model.status}`} onClick={() => openModel(model)}>
+          <div className={`model-art art-${model.category}`}><span>{iconByCategory[model.category] || '✦'}</span><small>{displayText(model.vendor) || 'NEYRONIX'}</small></div>
+          <div className="model-card-body">
+            <div className="model-card-title"><strong>{model.name}</strong><span className={`model-status status-${model.status}`}>{statusLabel(model)}</span></div>
+            <div className="model-delivery">{deliveryLabel(model)}</div>
+            <p>{displayText(model.description)}</p>
+            <div className="model-tags">{(model.capabilities || model.tags).map(displayText).filter(Boolean).slice(0, 3).map((capability) => <span key={capability}>{capability}</span>)}</div>
+            {model.credits !== null && <small className="model-price">от {model.credits} кредитов</small>}
+          </div>
+        </button>)}
+      </div>
+      {selected && <section ref={composerRef} className="model-composer">
+        <div className="model-composer-heading">
+          <div><div className="section-kicker">Выбранная нейросеть</div><h2>{selected.name}</h2><p>{displayText(selected.description)}</p></div>
+          <span className={`model-status status-${selected.status}`}>{statusLabel(selected)}</span>
+        </div>
+        {(selected.capabilities || []).length > 0 && <div className="model-capability-list">{(selected.capabilities || []).map(displayText).filter(Boolean).map((capability) => <span key={capability}>✦ {capability}</span>)}</div>}
+        {selected.warning && <div className="model-warning">⚠️ {displayText(selected.warning)}</div>}
+        {error && <div className="alert" role="alert">{displayText(error)}</div>}
+        {notice && <div className="medical-notice" role="status">{displayText(notice)}</div>}
+        {!selected.web_enabled ? <div className="model-room-pending"><strong>Web-генерация пока не подключена</strong><p>Модель отображается в каталоге, но запуск генерации для неё ещё недоступен.</p></div> : <form onSubmit={submit}>
+          <label className="model-prompt"><span>{referenceFile ? (selected.category === 'video' ? 'Как оживить изображение' : 'Что изменить в изображении') : 'Опишите, что нужно создать'}</span><textarea rows={5} value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={`Например: ${selected.category === 'text' ? 'составь коммерческое предложение для виллы на Самуи' : selected.category === 'video' ? 'медленный наезд камеры, робот приветливо поднимает руку, естественное движение' : 'создай визуал в стиле NEYRONIX с бирюзовым светом'}`} /></label>
+          {supportsReference && <label className="model-reference-upload"><span>{selected.category === 'video' ? 'Исходное изображение для image-to-video' : 'Референс для редактирования'}</span><input type="file" accept="image/png,image/jpeg,image/webp" disabled={!referenceRestored || referenceSaving} onChange={(event) => chooseReference(event.target.files?.[0] || null)} /><small>{selected.category === 'video' ? 'Seedance сохранит исходный кадр как основу и добавит описанное движение.' : 'GPT Image и Qwen-Image смогут изменить загруженное изображение по твоему описанию.'}</small></label>}
+          {referencePreview && <div className="model-reference-preview-wrap"><img className="model-reference-preview" src={referencePreview} alt="Выбранный референс" /><div className="model-reference-preview-actions"><small>{referenceSaving ? 'Сохраняем изображение…' : 'Изображение сохранено в браузере'}</small><button className="model-reference-remove" type="button" onClick={() => chooseReference(null)}>Убрать изображение</button></div></div>}{!supportsReference && referenceFile && <small>Для выбранной модели загрузка изображения недоступна; файл сохранён и не будет отправлен.</small>}
+          <div className="model-submit-row"><span>{selected.credits ? `Ориентировочно ${selected.credits} кредитов` : 'Стоимость уточняется'}</span><button className="button primary" type="submit" disabled={busy || referenceSaving || selected.status !== 'ready' || !prompt.trim()}>{busy ? 'Запускаем…' : !isAuthenticated ? 'Войти и запустить' : referenceFile ? (selected.category === 'video' ? 'Создать видео ✨' : 'Изменить изображение ✨') : 'Запустить модель ✨'}</button></div>
+        </form>}
+
+      </section>}
+      <p className="model-hub-note">Нейросети и провайдеры находятся здесь. Медицина, селфи, реклама, документы и другие пользовательские цепочки находятся отдельно в разделе «Готовые сценарии».</p>
+    </section>
+  );
+}

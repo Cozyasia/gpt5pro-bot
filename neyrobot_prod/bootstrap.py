@@ -207,14 +207,30 @@ async def _post_init_recovery(app: Any, previous: Any = None) -> None:
     mod = _runtime_module()
     if mod is None or not _flag("JOB_RECOVERY_ENABLED", True):
         return
-    from .jobs import recover_pending
-    await recover_pending(mod, app)
+    from .jobs import patch_runtime, recover_pending
+    patch_runtime(mod)
+    existing = app.bot_data.get("_neyronix_recovery_task")
+    if existing and not existing.done():
+        return
+
+    async def recover_loop() -> None:
+        while True:
+            try:
+                await recover_pending(mod, app)
+            except Exception:
+                logger = getattr(mod, "log", None)
+                if logger:
+                    logger.exception("Provider job recovery scan failed")
+            await asyncio.sleep(60)
+
+    # Polling a pending video can take minutes; it must not block webhook startup.
+    app.bot_data["_neyronix_recovery_task"] = asyncio.create_task(recover_loop(), name="neyronix-provider-recovery")
 
 
 async def _cmd_fixmenu(update: Any, context: Any) -> None:
     """Repair this chat's Telegram Web App menu, without changing other chats."""
     from telegram import MenuButtonWebApp, WebAppInfo
-    url = "https://neyro-studio-ui.onrender.com/?menu=20261028"
+    url = "https://neyronix-web.onrender.com/miniapp.html?bot=neyronixbot"
     chat = update.effective_chat
     if chat is None or chat.type != "private":
         return
@@ -222,14 +238,14 @@ async def _cmd_fixmenu(update: Any, context: Any) -> None:
         before = await context.bot.get_chat_menu_button(chat_id=chat.id)
         await context.bot.set_chat_menu_button(
             chat_id=chat.id,
-            menu_button=MenuButtonWebApp(text="Меню ботов", web_app=WebAppInfo(url=url)),
+            menu_button=MenuButtonWebApp(text="NEYRONIX", web_app=WebAppInfo(url=url)),
         )
         after = await context.bot.get_chat_menu_button(chat_id=chat.id)
         actual = getattr(getattr(after, "web_app", None), "url", "")
         if actual != url:
             raise RuntimeError("Telegram returned a different menu URL")
         await update.effective_message.reply_text(
-            "✅ Меню вашего чата обновлено. Закройте окно Mini App и нажмите «Меню ботов» снова."
+            "✅ Меню вашего чата обновлено. Закройте окно Mini App и нажмите «NEYRONIX» снова."
         )
     except Exception:
         import logging
@@ -239,6 +255,26 @@ async def _cmd_fixmenu(update: Any, context: Any) -> None:
         )
 
 
+
+async def _priority_marketplace_image(update: Any, context: Any) -> None:
+    """Let the product-card wizard claim its reference images before legacy routes."""
+    from telegram.ext import ApplicationHandlerStop
+    from .marketplace_telegram import receive_photo
+
+    if await receive_photo(update, context):
+        raise ApplicationHandlerStop
+
+
+
+async def _priority_marketplace_text(update: Any, context: Any) -> None:
+    """Let the product-card brief own seller answers before generic text routes."""
+    from telegram.ext import ApplicationHandlerStop
+    from .marketplace_telegram import receive_text
+
+    if await receive_text(update, context):
+        raise ApplicationHandlerStop
+
+
 def _install_builder_hook() -> None:
     global _BUILDER_HOOKED
     if _BUILDER_HOOKED:
@@ -246,6 +282,7 @@ def _install_builder_hook() -> None:
     try:
         from telegram.ext import (
             ApplicationBuilder,
+            ApplicationHandlerStop,
             CommandHandler,
             MessageHandler,
             PreCheckoutQueryHandler,
@@ -261,6 +298,14 @@ def _install_builder_hook() -> None:
     def build(self: Any, *args: Any, **kwargs: Any):
         app = original_build(self, *args, **kwargs)
         if not getattr(app, "_neyrobot_prod_v119_handlers", False):
+            app.add_handler(
+                MessageHandler(filters.PHOTO | filters.Document.ALL, _priority_marketplace_image),
+                group=-6,
+            )
+            app.add_handler(
+                MessageHandler(filters.TEXT & ~filters.COMMAND, _priority_marketplace_text),
+                group=-6,
+            )
             app.add_handler(PreCheckoutQueryHandler(_priority_precheckout), group=-100)
             app.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, _priority_successful_payment), group=-100)
             app.add_handler(CommandHandler("diag_prod", _cmd_diag_prod), group=-99)

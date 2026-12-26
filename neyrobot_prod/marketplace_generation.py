@@ -182,3 +182,4 @@ def build_product_video_prompt(request: GenerationRequest) -> str:
         "Seller-confirmed brief:\n"
         f"{request.brief.strip()}"
     )
+

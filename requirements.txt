@@ -3,7 +3,7 @@
 # Telegram Application and registers any legacy selfie callbacks.
 -e .
 
-python-telegram-bot[webhooks]==21.6
+python-telegram-bot[webhooks,job-queue]==21.6
 openai==1.51.0
 # OpenAI 1.51 still passes the legacy `proxies` argument to httpx.
 # httpx 0.28 removed that argument and crashes Render during module import.
@@ -24,7 +24,20 @@ Pillow==10.4.0
 # removed CascadeClassifier in this environment and broke selfie face detection.
 opencv-python-headless==4.10.0.84
 rembg==2.0.67
+# CPU inference for the local vocal separation model (lip-sync driver audio).
+# Local rembg stays off (BG_DISABLE_LOCAL_REMBG defaults to 1), so this does not change the photo flow.
+onnxruntime==1.32.0
 
 # Presentation and PDF generation
 python-pptx==1.0.2
 reportlab==4.2.5
+
+# NEYRONIX web/API MVP
+# Pin the Web API framework below the native telemetry release until the
+# hosting runtime's OpenTelemetry logger provider is upgraded together with it.
+fastapi==0.141.1
+starlette==1.6.0
+uvicorn[standard]>=0.32.0
+SQLAlchemy>=2.0.36
+psycopg[binary]>=3.2.3
+python-multipart>=0.0.20

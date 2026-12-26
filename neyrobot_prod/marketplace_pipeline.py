@@ -172,6 +172,10 @@ async def generate_and_deliver(
                 message = await bot.send_document(
                     chat_id=chat_id,
                     document=document,
+                    read_timeout=120,
+                    write_timeout=180,
+                    connect_timeout=30,
+                    pool_timeout=30,
                     caption=(
                         f"AI-карточка товара {index + 1}/{len(artifacts)} — "
                         f"{marketplace_profile(request.marketplace).name} · "
@@ -230,6 +234,10 @@ async def recover_deliveries(*, bot, ledger) -> int:
                     message = await bot.send_document(
                         chat_id=chat_id,
                         document=document,
+                        read_timeout=120,
+                        write_timeout=180,
+                        connect_timeout=30,
+                        pool_timeout=30,
                         caption=(
                             f"Восстановленная AI-карточка товара "
                             f"{output.index + 1}/{len(job.outputs)} — "

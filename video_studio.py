@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import mimetypes
 import re
 from typing import Any, Callable, Iterable
@@ -18,6 +19,10 @@ import httpx
 
 class SeedanceError(RuntimeError):
     """A provider or response-shape error that can be shown to the user."""
+
+
+class SeedancePolicyRejection(SeedanceError):
+    """Seedance explicitly rejected a scene during its content review."""
 
 
 def _first_value(value: Any, keys: Iterable[str]) -> Any:
@@ -36,6 +41,21 @@ def _first_value(value: Any, keys: Iterable[str]) -> Any:
             if found not in (None, ""):
                 return found
     return None
+
+
+def _log_seedance_rejection(model, status, payload, api_key, seconds, size) -> None:
+    """Log why Comet rejected one create attempt: no key, no prompt, no image."""
+    try:
+        code = str(_first_value(payload, ("code",)) or "") if payload else ""
+        message = str(_first_value(payload, ("message", "detail", "error")) or "") if payload else ""
+        if api_key:
+            message = message.replace(api_key, "[redacted]")
+        logging.getLogger("gpt-bot").warning(
+            "seedance create rejected model=%s status=%s code=%s seconds=%s size=%s message=%s",
+            model, status, code[:80], seconds, size, message[:300],
+        )
+    except Exception:  # diagnostics must never break the paid flow
+        pass
 
 
 def _model_candidates(model: str, fallbacks: Iterable[str] | None = None) -> list[str]:
@@ -176,16 +196,18 @@ async def seedance_generate(
                         error_payload = None
                     recovered_id = _first_value(error_payload, ("task_id", "generation_id", "video_id")) if error_payload else None
                     if recovered_id:
-                        task_id = recovered_id
-                        if callable(on_task_id):
-                            on_task_id(task_id)
+                        created = {"task_id": recovered_id}
                         break
                     # CometAPI uses 503 for a definitive model routing rejection.
                     # No channel means no generation was accepted; try next alias.
                     provider_code = str(_first_value(error_payload, ("code",)) or "").lower()
                     provider_message = str(_first_value(error_payload, ("message",)) or "").lower()
-                    if provider_code == "model_not_found" and "no available channel" in provider_message:
-                        last_error = f"CometAPI has no channel for model {candidate}"
+                    if provider_code == "model_not_found" and (
+                        "no available channel" in provider_message
+                        or "requested model is temporarily unavailable" in provider_message
+                    ):
+                        last_error = f"CometAPI cannot route model {candidate}"
+                        _log_seedance_rejection(candidate, response.status_code, error_payload, api_key, seconds, data.get("size"))
                         continue
                     # Report a bounded, sanitized upstream error for diagnosis.
                     detail = str(_first_value(error_payload, ("message", "detail", "error", "code")) or response.text[:240])
@@ -209,6 +231,7 @@ async def seedance_generate(
                             "отправка этого кадра на другие каналы отключена."
                         )
                     last_error = f"{response.status_code}: {response.text[:500]}"
+                    _log_seedance_rejection(candidate, response.status_code, error_payload, api_key, seconds, data.get("size"))
                     continue
                 try:
                     created = response.json()
@@ -263,13 +286,10 @@ async def seedance_generate(
                 detail = _first_value(payload, ("error", "message", "detail"))
                 code = str(_first_value(detail, ("code",)) or _first_value(payload, ("code",)) or "")
                 if "PolicyViolation" in code or "SensitiveContentDetected" in code:
-                    raise SeedanceError(
-                        "Seedance отклонил готовящееся видео при проверке контента "
-                        "(возможное ограничение авторских прав). Генерация остановлена; "
-                        "автоматический повтор отключён. Измените спорные элементы "
-                        "сценария и попробуйте ещё раз. Например, опишите вымышленный "
-                        "продукт без бренда, логотипов и отсылок к известной рекламе. "
-                        "Если отказ повторится, обратитесь в поддержку с ID задачи."
+                    raise SeedancePolicyRejection(
+                        "Seedance отклонил сцену на проверке контента; провайдер не указал точную причину. "
+                        "Кредиты не списаны, автоматический повтор отключён. "
+                        f"Код провайдера: {code or 'policy'}."
                     )
                 raise SeedanceError(f"Seedance завершился с ошибкой: {detail or status}.")
 

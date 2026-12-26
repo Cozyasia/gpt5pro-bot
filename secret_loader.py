@@ -15,7 +15,9 @@ from typing import Iterable
 # main.py imports presentation_studio, so no monolithic source rewrite is needed.
 try:
     from presentation_v105_patch import install_import_hook
+    from presentation_short_deck_patch import install_after_v105
     install_import_hook()
+    install_after_v105()
 except Exception:
     # Secrets must remain available even if an optional presentation patch fails.
     pass
@@ -24,6 +26,7 @@ _LOADED_SOURCES: dict[str, str] = {}
 _BOOTSTRAPPED = False
 _PRESENTATION_V106_PATCHED = False
 _PRESENTATION_V107_PATCHED = False
+_PRESENTATION_EDUCATIONAL_BUILD_PATCHED = False
 _MEDICAL_V108_PATCHED = False
 _MEDICAL_CARD_V109_PATCHED = False
 _MEDICAL_CARD_V110_PATCHED = False
@@ -103,6 +106,63 @@ def parse_secret_file(path: str | os.PathLike[str]) -> dict[str, str]:
     return result
 
 
+def _activate_staging_credit_file(*, _test_base: Path | None = None) -> bool:
+    """Stage-only opt-in with durable scale marker; never silently revert after sales."""
+    import sqlite3
+
+    base = _test_base if _test_base is not None else Path("/data/neyronix-live")
+    expected_db = str(base / "subs.db")
+    flag = base / "credit-scale-v1.approved"
+    marker = base / "credit-scale-v1.active"
+    token = "NEYRONIX_STAGING_CREDIT_SCALE_V1_APPROVED"
+    if os.environ.get("DB_PATH") != expected_db or not flag.is_file():
+        return False
+    try:
+        if flag.read_text(encoding="utf-8").strip() != token:
+            return False
+        # Explicit Render environment values take priority; never override a denial.
+        for key in ("NEYRONIX_USD_CREDITS_ENABLED", "NEYRONIX_WALLET_MIGRATION_VERIFIED"):
+            if key in os.environ and os.environ[key].strip().lower() not in ("1", "true", "yes", "on"):
+                return False
+        with sqlite3.connect(f"file:{expected_db}?mode=ro", uri=True, timeout=5) as db:
+            db.execute("PRAGMA query_only=ON")
+            if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                return False
+            if marker.is_file():
+                # After the first purchase the database is no longer empty. The
+                # durable marker pins its conversion scale across restarts.
+                if marker.read_text(encoding="utf-8").strip() != token:
+                    return False
+                mode = "durable"
+            else:
+                for column in ("usd", "luma_usd", "runway_usd", "img_usd"):
+                    if db.execute(
+                        f"SELECT COUNT(*) FROM wallet WHERE {column} IS NULL OR {column} != 0"
+                    ).fetchone()[0]:
+                        return False
+                for table in ("payment_events", "credit_ledger", "subscriptions", "property_video_charges"):
+                    if db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]:
+                        return False
+                # Exclusive creation prevents accidentally replacing an existing
+                # marker. File and SQLite live on the same persistent Render disk.
+                try:
+                    with marker.open("x", encoding="utf-8") as handle:
+                        handle.write(token + "\n")
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except FileExistsError:
+                    if marker.read_text(encoding="utf-8").strip() != token:
+                        return False
+                mode = "initial"
+        os.environ.setdefault("NEYRONIX_USD_CREDITS_ENABLED", "1")
+        os.environ.setdefault("NEYRONIX_WALLET_MIGRATION_VERIFIED", "1")
+        print(f"[neyronix-staging] credit scale v1 enabled ({mode} marker)")
+        return True
+    except (OSError, UnicodeError, sqlite3.Error, ValueError) as exc:
+        print(f"[neyronix-staging] credit scale remains disabled: {type(exc).__name__}")
+        return False
+
+
 def bootstrap_secret_environment(paths: Iterable[str] | None = None) -> dict[str, str]:
     """Load values from existing secret files into os.environ once.
 
@@ -110,6 +170,7 @@ def bootstrap_secret_environment(paths: Iterable[str] | None = None) -> dict[str
     Returns a mapping of loaded key -> source path.
     """
     global _BOOTSTRAPPED, _PRESENTATION_V106_PATCHED, _PRESENTATION_V107_PATCHED
+    global _PRESENTATION_EDUCATIONAL_BUILD_PATCHED
     global _MEDICAL_V108_PATCHED, _MEDICAL_CARD_V109_PATCHED, _MEDICAL_CARD_V110_PATCHED
     global _MEDICAL_ENGINE_V111_PATCHED, _MEDICAL_V114_OVERLAY_PATCHED
     global _GENERAL_TEXT_ROUTER_V114_PATCHED, _MODEL_POLICY_V115_PATCHED
@@ -125,6 +186,7 @@ def bootstrap_secret_environment(paths: Iterable[str] | None = None) -> dict[str
             if not (os.environ.get(key) or "").strip():
                 os.environ[key] = value
                 _LOADED_SOURCES[key] = str(path)
+    _activate_staging_credit_file()
     _BOOTSTRAPPED = True
 
     # This module is imported directly by main.py before the Telegram application
@@ -157,6 +219,17 @@ def bootstrap_secret_environment(paths: Iterable[str] | None = None) -> dict[str
             from presentation_v107_patch import patch_module
             patch_module(_presentation_studio)
             _PRESENTATION_V107_PATCHED = True
+        except Exception:
+            pass
+
+    # Non-commercial educational presentations must not be blocked by
+    # business-only contact requirements. This wrapper owns only the final build.
+    if not _PRESENTATION_EDUCATIONAL_BUILD_PATCHED:
+        try:
+            import presentation_studio as _presentation_studio
+            from presentation_education_build_patch import patch_module as patch_educational_build
+            patch_educational_build(_presentation_studio)
+            _PRESENTATION_EDUCATIONAL_BUILD_PATCHED = True
         except Exception:
             pass
 

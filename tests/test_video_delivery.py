@@ -11,7 +11,7 @@ MAIN = Path(__file__).resolve().parents[1] / "main.py"
 
 def load_delivery():
     tree = ast.parse(MAIN.read_text(encoding="utf-8"))
-    names = {"_reply_video_bytes", "_mark_video_sent_once", "_cleanup_sent_video_keys", "_video_result_key"}
+    names = {"_reply_video_bytes", "_mark_video_sent_once", "_cleanup_sent_video_keys", "_video_result_key", "_claim_kling_video_delivery"}
     nodes = [node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names]
     env = {
         "BytesIO": BytesIO,
