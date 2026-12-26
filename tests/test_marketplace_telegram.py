@@ -42,7 +42,7 @@ class MarketplaceTelegramTests(unittest.TestCase):
             stage=Stage.REFERENCES,
         )
         self.assertIn("нажмите на скрепку 📎", prompt(project))
-        self.assertIn(("📎 Как загрузить фото", "mp:more"), buttons(project))
+        self.assertIn(("📎 Добавить фото", "mp:more"), buttons(project))
         project = add_references(project, ("photo-1",))
         self.assertIn("нажмите на скрепку 📎", prompt(project))
         self.assertIn(("📎 Добавить ещё фото", "mp:more"), buttons(project))

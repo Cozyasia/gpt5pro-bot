@@ -142,8 +142,9 @@ def _brief_content(brief: str) -> tuple[str, list[str], str]:
         # Use the seller's explicitly chosen infographic facts as a single
         # source of truth. Do not silently append other brief fields: those can
         # contain transcription errors or information the seller chose not to
-        # feature. Fall back only when the facts step was skipped.
-        facts = selected or extras or exact
+        # feature. Fall back only when the facts step was skipped: exact specs
+        # (volume, size, material) first, then the additional notes.
+        facts = selected or (exact + extras)
     else:
         entries = [_clean(line) for line in str(brief or "").splitlines() if _clean(line)]
         title = entries[0] if entries else ""
