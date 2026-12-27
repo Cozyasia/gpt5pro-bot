@@ -231,6 +231,9 @@ def test_card_retry_after_failure(monkeypatch):
 def test_draft_deleted_on_wipe():
     press("ok"); analyse("Иванов И."); press("mk:me"); u = upd(1); asyncio.run(bot.wipe(u, CTX)); assert bot.db.take_draft(1) is None
 
+def test_terms_open_before_consent():
+    u = press("terms"); assert "за рубежом" in all_text(u) and "103" in all_text(u) and not bot.S[1].consent and "условия" in bot.HELLO
+
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
     u = upd(1, "/give 1 500"); asyncio.run(bot.owner(u, N(args=["1", "500"]))); assert bot.db.user(1)["credits"] == 0
