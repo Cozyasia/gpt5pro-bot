@@ -1,5 +1,5 @@
 """SQLite: кошелёк, заказы, подписки, напоминания и зашифрованная медкарта."""
-import base64, hashlib, json, os, secrets, sqlite3, time
+import base64, hashlib, json, secrets, sqlite3, time
 from contextlib import contextmanager
 from pathlib import Path
 from cryptography.fernet import Fernet

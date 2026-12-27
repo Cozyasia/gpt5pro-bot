@@ -61,6 +61,7 @@ RX_MODE = """
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)   # иначе токен попадёт в логи
+logging.getLogger("fontTools").setLevel(logging.WARNING)
 log = logging.getLogger("doctor")
 
 S: dict[int, core.Session] = {}
