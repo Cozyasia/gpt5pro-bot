@@ -257,6 +257,7 @@ def test_legal_pages():
                 def handle_endtag(self, t): assert st.pop() == t
             P().feed(p); assert not st and "](" not in p and "**" not in p and len(p) < 6000
         u = press("l:" + k); assert "consultant.ru" in all_text(u)
+    assert all(legal.WHO in d and legal.MAIL in d for d in legal.DOCS.values())
     assert "390" in legal.OFFER and "ст. 32" in legal.OFFER
 
 def test_visit_dates():
