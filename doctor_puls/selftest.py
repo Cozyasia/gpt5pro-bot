@@ -47,7 +47,7 @@ CTX.bot.username = "x_bot"; CTX.bot.send_message = AsyncMock()
 
 @pytest.fixture(autouse=True)
 def fresh(tmp_path):
-    bot.S.clear(); bot.used.clear(); bot.OPEN, bot.ALLOWED, bot.OWNER = False, {1, 3}, 9
+    bot.S.clear(); bot.used.clear(); bot.hello_id = ""; bot.OPEN, bot.ALLOWED, bot.OWNER = False, {1, 3}, 9
     bot.db = Store(tmp_path / "d.db", "key"); CTX.bot.send_message.reset_mock()
 
 def test_closed_and_consent():
@@ -180,6 +180,11 @@ def test_voice():
     u = upd(1); f = N(download_as_bytearray=AsyncMock(return_value=bytearray(b"x"))); u.effective_message.voice = N(duration=5, file_size=9, get_file=AsyncMock(return_value=f))
     asyncio.run(bot.on_voice(u, CTX)); assert texts(u) == ["🎙 болит колено", "Сколько лет?"] and tr.call_args.kwargs["extra_body"] == {"languages": ["ru"]}
     tr.side_effect = RuntimeError(); u.effective_message.reply_text.reset_mock(); asyncio.run(bot.on_voice(u, CTX)); assert "Не смог" in all_text(u)
+
+def test_welcome_survives_timeout():
+    u = upd(1); u.effective_message.reply_photo = AsyncMock(side_effect=RuntimeError()); asyncio.run(bot.start(u, CTX)); assert texts(u) == [bot.HELLO]
+    u = upd(1); u.effective_message.reply_photo = AsyncMock(return_value=N(photo=[N(file_id="F1")])); asyncio.run(bot.start(u, CTX)); asyncio.run(bot.start(u, CTX))
+    assert u.effective_message.reply_photo.call_args.args[0] == "F1" and not texts(u); bot.hello_id = ""
 
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()

@@ -67,6 +67,7 @@ log = logging.getLogger("doctor")
 S: dict[int, core.Session] = {}
 used, day = Counter(), ""
 ai = None
+hello_id = ""
 db: Store = None
 
 START, UPLOAD, CARD, BAL, PDF, ABOUT = ("🩺 Начать приём", "📄 Загрузить анализы", "📁 Медкарта", "💎 Баланс", "📋 Заключение в PDF", "ℹ️ Как это работает")
@@ -110,8 +111,13 @@ async def allowed(u: Update):
     return False
 
 async def ask_consent(u):
-    with (HERE / "assets/welcome.png").open("rb") as pic:
-        await u.effective_message.reply_photo(pic, caption=HELLO, reply_markup=kb([("✅ Мне есть 18, согласен", "ok")]))
+    global hello_id
+    m, k = u.effective_message, kb([("✅ Мне есть 18, согласен", "ok")])
+    try:                                     # повторно шлём уже загруженную в Telegram картинку: быстрее и надёжнее
+        sent = await m.reply_photo(hello_id or (HERE / "assets/welcome.png").read_bytes(), caption=HELLO, reply_markup=k)
+        if sent.photo: hello_id = sent.photo[-1].file_id
+    except Exception as e:
+        log.warning("welcome: %s", type(e).__name__); hello_id = ""; await m.reply_text(HELLO, reply_markup=k)
 
 async def ready(u):
     if not await allowed(u): return None
@@ -138,7 +144,8 @@ async def typing(bot, chat):
 async def ask_ai(model, messages, limit, **extra):
     if not BASE: extra["store"] = False
     r = await ai.chat.completions.create(model=model, max_completion_tokens=limit, messages=messages, **extra)
-    raw = (r.choices[0].message.content or "").strip()
+    raw = (r.choices[0].message.content or "").strip(); us = getattr(r, "usage", None)
+    if us: log.info("tokens model=%s in=%s out=%s", model, us.prompt_tokens, us.completion_tokens)   # только числа, без текста
     if not raw: raise RuntimeError("empty answer")
     return raw
 
@@ -607,7 +614,7 @@ async def cmd_diary(u, c):
     if s: await diary_button(u, s, "d:menu")
 
 def build(token):
-    a = Application.builder().token(token).concurrent_updates(True).post_init(setup).post_stop(stop).build()
+    a = Application.builder().token(token).concurrent_updates(True).connect_timeout(15).read_timeout(40).write_timeout(40).media_write_timeout(90).pool_timeout(15).connection_pool_size(64).post_init(setup).post_stop(stop).build()
     for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
     a.add_handler(CallbackQueryHandler(on_button))
     a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
