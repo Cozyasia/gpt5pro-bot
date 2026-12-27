@@ -42,18 +42,19 @@ class Session:
     new: bool = True
     wait: str = ""
     kind: str = ""
+    asked: bool = False
     zoomed: set = field(default_factory=set)
     consent: bool = False
     busy: bool = False
     seen: float = field(default_factory=time.time)
     def clear(self):
         self.history.clear(); self.pending.clear(); self.report = ""
-        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.zoomed = set()
+        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.asked = False; self.zoomed = set()
 
 def parse_answer(raw, rx_note=True):
     """-> (текст, это_разбор). Приписки ставит код, а не модель."""
     report = "[[РАЗБОР]]" in raw
-    rx = rx_note and ("[[РЕЦЕПТ]]" in raw or bool(re.search(r"рецептурн", raw.lower())))
+    rx = rx_note and ("[[РЕЦЕПТ]]" in raw or bool(re.search(r"\bрецептурн", raw.lower())))
     text = re.sub(r"\[\[(РАЗБОР|РЕЦЕПТ|ГОТОВО)\]\]", "", raw).strip()
     if report or rx or len(text) > 700:
         long = len(text) > 700
@@ -200,8 +201,8 @@ def is_bones(what): return bool(re.search(r"рентген|\bкт\b|томогр
 # --- вторая проверка глубокой расшифровки
 CHECK = """Ты второй врач. Перед тобой данные пациента и готовое заключение коллеги. Найди в нём ошибки, не переписывая его.
 Сверь: каждую цифру, единицу, дату, сторону и норму с источником; не противоречат ли выводы данным; не пропущена ли опасная версия; верно ли указана срочность; нет ли препарата при названной аллергии, опасного сочетания, дозы рецептурного препарата; нет ли утверждений «болезни нет» по снимку.
-Верни только JSON: {"urgent": "", "fixes": [{"old": "точный фрагмент из заключения", "new": "исправленный фрагмент", "why": "коротко, что было неверно"}], "missed": ["важное, чего не хватает"]}
-urgent заполняй, только если нужна помощь сейчас, а в заключении этого нет. Нет замечаний: пустые списки. Не придирайся к стилю и не выдумывай замечания."""
+Верни только JSON: {"urgent": "", "fixes": [{"old": "точный фрагмент из заключения", "new": "исправленный фрагмент", "why": "для пациента, одной фразой: что было написано неверно или неполно и как теперь правильно"}], "missed": ["важное, чего не хватает"]}
+urgent заполняй, только если нужна помощь сейчас, а в заключении этого нет. Нет замечаний: пустые списки. Не придирайся к стилю и не выдумывай замечания. Не больше 3 правок и 2 пунктов missed, только самое важное."""
 
 def apply_check(raw, answer):
     """Правки вставляем, только если фрагмент найден ровно один раз. Остальное пишем отдельной строкой."""

@@ -247,12 +247,22 @@ def after_report(kind):
     if kind == "rx": return kb([("📁 В медкарту", "save"), ("📋 PDF", "pdf")], last)
     return kb([("📁 В медкарту", "save"), ("📋 PDF", "pdf")], [("📝 Подготовиться к врачу", "goprep"), ("⏰ Напомнить", "rem")], last)
 
-async def report(u, c, s, kind):
+async def report(u, c, s, kind, sure=False):
     m = u.effective_message
     if kind in ("quick", "deep") and not s.pending and not s.history: await m.reply_text("Сначала опишите, что беспокоит, или пришлите анализы."); return
     if kind == "rx" and s.wait != "rx" and s.kind != "rx" and not s.pending: await ask_for(u, s, "rx"); return
     if s.report and s.kind == kind and not s.new and not s.pending: await m.reply_text("Это уже готово, результат выше. Добавьте новые данные или спросите, что непонятно."); return
+    if kind == "deep" and not s.asked and not sure and not told(s):
+        s.asked, s.wait = True, "about"; await m.reply_text(ABOUT_ME, reply_markup=kb([(f"Без ответа · {PRICE} кр.", "sure")])); return
+    if s.wait == "about": s.wait = ""
     await think(u, c, s, TASK[kind], kind)
+
+ABOUT_ME = ("Пока кредиты не списаны. Пара слов о себе сделает разбор намного точнее, можно голосом:\n\n🩻 Если это снимок: где болит, была ли травма, какая и когда, можете ли нормально двигать этим местом.\n"
+            "🧪 Если анализы: возраст, пол, что беспокоит, какие лекарства принимаете.\n\nСнимок лучше прислать файлом, а не фото с экрана.")
+def told(s):
+    """Рассказал ли человек хоть что-то сам, кроме файлов."""
+    said = [p["text"] for h in s.history if h["role"] == "user" for p in h["content"] if p["type"] == "text"] + [p["text"] for p in s.pending if p["type"] == "text"]
+    return any((len(x) > 8 or core.is_danger(x)) and x not in TASK.values() and not x.startswith(("Документ пациента:", "(Показаны", "Снимок вырезан", "Увеличено")) for x in said)
 
 ASK = {"prep": "📝 К какому врачу идёте и что хотите выяснить? Напишите или скажите голосом. Добавьте жалобы, лекарства и аллергии, если ещё не рассказывали. Можно прислать анализы.",
        "rx": "💊 Пришлите фото назначения или рецепта либо перечислите лекарства. Добавьте, что ещё принимаете и на что есть аллергия: так я проверю сочетания. ФИО закройте."}
@@ -498,6 +508,8 @@ async def handle(u, c, s, t):
         if w in ("prep", "rx"):
             if len(s.pending) >= 15: await m.reply_text("Данных уже достаточно.", reply_markup=go(w)); return
             s.pending.append({"type": "text", "text": t[:3000]}); await m.reply_text("Записал. Можно добавить ещё или прислать документы.", reply_markup=go(w)); return
+        if w == "about":
+            s.wait = ""; s.pending.append({"type": "text", "text": "О себе: " + t[:3000]}); await m.reply_text("Спасибо, учту.", reply_markup=choose()); return
         if w.startswith("d:"): await diary_write(u, s, w[2:], t); return
         s.wait = ""
         if not db.f or not db.user(uid)["card_consent"]: return
@@ -544,6 +556,7 @@ async def on_button(u, c):
     elif d == "pdf": await send_pdf(u, s)
     elif d == "q": await q.message.reply_text("Спрашивайте, что осталось непонятным. Это бесплатно.")
     elif d == "now": await report(u, c, s, "deep")
+    elif d == "sure": await report(u, c, s, "deep", True)
     elif d in ("quick", "prep", "rx"): await report(u, c, s, d)
     elif d == "goprep": await ask_for(u, s, "prep")
     elif d.startswith("d:"): await diary_button(u, s, d)

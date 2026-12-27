@@ -86,7 +86,7 @@ def test_card():
     press("cfind"); assert "🔎" in all_text(say("ферритин"))
     raw = b"".join(open(bot.db.path + x, "rb").read() for x in ("", "-wal") if os.path.exists(bot.db.path + x)); assert "Ферритин".encode() not in raw
     card_user(3); assert "не найдена" in all_text(press(f"cd:{d}", 3)) and not bot.db.docs(3)
-    say("болит"); cr = fake("[[РАЗБОР]] ок"); press("now"); assert "31" in str(cr.call_args_list[0].kwargs["messages"][-1])
+    say("болит голова"); cr = fake("[[РАЗБОР]] ок"); press("now"); assert "31" in str(cr.call_args_list[0].kwargs["messages"][-1])
     assert "Про" in all_text(press("cpadd")); press("cdely"); assert not bot.db.docs(1) and bot.db.plan(1) == "plus"
 
 class R:
@@ -127,14 +127,14 @@ def test_zoom_scan():
         a = json.dumps({"kind": "scan", "what": "рентген кисти", "regions": [{"name": "кисть", "box": [500, 250, 900, 875]}]}) if len(seen) == 1 else json.dumps({"kind": "scan", "regions": [{"name": "запястье", "box": [200, 400, 700, 800]}, {"name": "x", "box": [0, 0, 1, 1]}]}) if len(seen) == 2 else "[[РАЗБОР]]\nВижу линию."
         return N(choices=[N(message=N(content=a))])
     bot.ai = N(chat=N(completions=N(create=create)))
-    u = press("now"); assert "Вижу линию" in all_text(u) and len(seen) == 4
+    u = press("sure"); assert "Вижу линию" in all_text(u) and len(seen) == 4
     last = seen[2]["messages"][-1]["content"]; assert sum(p["type"] == "image_url" for p in last) == 3 and "запястье" in str([p for p in last if p["type"] == "text"])
     assert seen[2]["model"] == bot.MODEL
 
 def test_zoom_failure_keeps_report():
     from PIL import Image
     press("ok"); bot.S[1].pending = [core.image_part(core.jpeg(Image.new("RGB", (300, 300))))]
-    fake("[[РАЗБОР]]\nготово"); assert "готово" in all_text(press("now")) and bot.db.user(1)["credits"] == 0
+    fake("[[РАЗБОР]]\nготово"); assert "готово" in all_text(press("sure")) and bot.db.user(1)["credits"] == 0
 
 def test_second_check():
     raw = "[[РАЗБОР]]\nГемоглобин 140, норма 120. Всё хорошо.\n[[РЕЦЕПТ]]"
@@ -144,7 +144,7 @@ def test_second_check():
     with pytest.raises(ValueError): core.apply_check(raw, "мусор")
 
 def test_quick_then_deep():
-    press("ok"); bot.S[1].pending = [{"type": "text", "text": "гемоглобин 104"}]
+    press("ok"); bot.S[1].pending = [{"type": "text", "text": "у меня гемоглобин 104"}]
     cr = fake("[[РАЗБОР]]\nНиже нормы"); u = press("quick"); assert cr.await_count == 1 and cr.call_args.kwargs["model"] == bot.MODEL_CHAT and bot.db.user(1)["credits"] == 30
     assert "уже готово" in all_text(press("quick")) and "Не хватает" in all_text(press("now")); bot.db.give(1, 20)
     cr = fake("[[РАЗБОР]]\nглубоко"); assert "глубоко" in all_text(press("now")) and bot.db.user(1)["credits"] == 0
@@ -165,7 +165,7 @@ def test_diary():
     assert "не записал" in all_text(say("не знаю")); assert "125/80" in all_text(say("125/80 72")); press("d:bp"); assert "🚨" in all_text(say("190/110"))
     assert press("d:chart").effective_message.reply_photo.called and press("d:pdf").effective_message.reply_document.called
     raw = open(bot.db.path, "rb").read(); assert b'"bp"' not in raw
-    bot.S[1].pending = [{"type": "text", "text": "x"}]; cr = fake("[[РАЗБОР]]"  + "ok"); press("now"); assert "190/110" in str(cr.call_args_list[0].kwargs["messages"][-1])
+    bot.S[1].pending = [{"type": "text", "text": "x"}]; cr = fake("[[РАЗБОР]]"  + "ok"); press("sure"); assert "190/110" in str(cr.call_args_list[0].kwargs["messages"][-1])
     assert not bot.db.diary(3); card_user(); assert len(bot.db.diary(1)) == 2
     press("d:pop"); assert len(bot.db.diary(1)) == 1; press("cdely"); assert not bot.db.diary(1) and not bot.db.user(1)["diary_consent"]
 
@@ -185,6 +185,15 @@ def test_welcome_survives_timeout():
     u = upd(1); u.effective_message.reply_photo = AsyncMock(side_effect=RuntimeError()); asyncio.run(bot.start(u, CTX)); assert texts(u) == [bot.HELLO]
     u = upd(1); u.effective_message.reply_photo = AsyncMock(return_value=N(photo=[N(file_id="F1")])); asyncio.run(bot.start(u, CTX)); asyncio.run(bot.start(u, CTX))
     assert u.effective_message.reply_photo.call_args.args[0] == "F1" and not texts(u); bot.hello_id = ""
+
+def test_asks_before_charging():
+    press("ok"); bot.S[1].pending = [{"type": "text", "text": "Документ пациента:\nгемоглобин 104"}]
+    cr = fake("[[РАЗБОР]]\nок"); u = press("now"); assert "не списаны" in all_text(u) and not cr.called and bot.db.user(1)["credits"] == 50
+    assert "учту" in all_text(say("мне 32 года, усталость")) and not cr.called
+    press("now"); assert "усталость" in str(cr.call_args_list[0].kwargs["messages"]) and bot.db.user(1)["credits"] == 0
+
+def test_otc_has_no_prescription_note():
+    assert core.RX_NOTE not in core.parse_answer("[[РАЗБОР]] Безрецептурные препараты по инструкции")[0] and core.RX_NOTE in core.parse_answer("[[РАЗБОР]] Рецептурные препараты")[0]
 
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
