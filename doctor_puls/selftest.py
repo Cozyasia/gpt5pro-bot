@@ -1,0 +1,132 @@
+import asyncio, json, os, sys, io
+import pytest
+from types import SimpleNamespace as N
+from unittest.mock import AsyncMock, MagicMock
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import core, bot, pay
+from store import Store, NoCredits
+
+def test_danger():
+    for t in ["Давит в груди 20 минут", "грудь сильно болит", "задыхаюсь", "онемела правая рука", "рвота с кровью"]: assert core.is_danger(t), t
+    for t in ["болит колено", "нет боли в груди", "низкий ферритин"]: assert not core.is_danger(t), t
+    assert core.is_crisis("я не хочу жить")
+
+def test_notes_added_by_code():
+    t, r = core.parse_answer("[[РАЗБОР]]\n**Главное** анемия\n[[РЕЦЕПТ]]")
+    assert r and core.NOTE in t and core.RX_NOTE in t and "[[" not in t
+    t, r = core.parse_answer("Сколько вам лет?"); assert not r and core.NOTE not in t
+
+def test_chunks_html():
+    x = "\n".join(["**А** <b> & строка"] * 600); p = core.chunks(x)
+    assert all(len(i) <= 3500 for i in p) and "\n".join(p) == x
+    assert core.to_html("**а** <1") == "<b>а</b> &lt;1"
+
+def test_pdf_roundtrip_and_scan():
+    d = core.report_pdf("**Главное**\nДефицит железа вероятен, ферритин ниже нормы у пациентки.\n\n" + core.RX_NOTE + "\n" + core.NOTE, "Доктор Пульс")
+    p = core.pdf_parts(d); assert p[0]["type"] == "text" and "ферритин" in p[0]["text"]
+    from PIL import Image
+    b = io.BytesIO(); Image.new("RGB", (300, 400), "white").save(b, "PDF")
+    assert core.pdf_parts(b.getvalue())[0]["type"] == "image_url"
+
+def upd(uid=1, text=None):
+    m = MagicMock(text=text, caption=None, chat_id=uid, photo=None)
+    for k in ("reply_text", "reply_photo", "reply_document"): setattr(m, k, AsyncMock())
+    return N(effective_user=N(id=uid), effective_chat=N(type="private"), effective_message=m, callback_query=N(data="", answer=AsyncMock(), message=m))
+CTX = N(bot=N(send_chat_action=AsyncMock()))
+def texts(u): return [c.args[0] for c in u.effective_message.reply_text.call_args_list]
+def fake(ans):
+    create = AsyncMock(side_effect=ans if isinstance(ans, Exception) else None, return_value=None if isinstance(ans, Exception) else N(choices=[N(message=N(content=ans))]))
+    bot.ai = N(chat=N(completions=N(create=create))); return create
+
+def press(d, uid=1):
+    u = upd(uid); u.callback_query.data = d; asyncio.run(bot.on_button(u, CTX)); return u
+def say(t, uid=1):
+    u = upd(uid, t); asyncio.run(bot.on_text(u, CTX)); return u
+def all_text(u): return "\n".join(texts(u))
+CTX.bot.username = "x_bot"; CTX.bot.send_message = AsyncMock()
+
+@pytest.fixture(autouse=True)
+def fresh(tmp_path):
+    bot.S.clear(); bot.used.clear(); bot.OPEN, bot.ALLOWED, bot.OWNER = False, {1, 3}, 9
+    bot.db = Store(tmp_path / "d.db", "key"); CTX.bot.send_message.reset_mock()
+
+def test_closed_and_consent():
+    assert "закрытый тест" in all_text(say("привет", 2))
+    cr = fake("x"); u = say("болит"); assert u.effective_message.reply_photo.called and not cr.called
+
+def test_paid_report():
+    press("ok"); assert bot.db.user(1)["credits"] == 50
+    cr = fake("Сколько лет? [[ГОТОВО]]"); u = say("давит в груди")
+    assert texts(u)[0] == core.URGENT and "[[" not in all_text(u) and cr.call_args.kwargs["model"] == bot.MODEL_CHAT
+    assert bot.db.user(1)["credits"] == 50
+    cr = fake(RuntimeError("x")); u = press("now"); assert cr.await_count == 1 and "вернулись" in all_text(u) and bot.db.user(1)["credits"] == 50
+    cr = fake("[[РАЗБОР]]\nСтенокардия.\n[[РЕЦЕПТ]]"); u = press("now")
+    assert cr.call_args.kwargs["model"] == bot.MODEL and "действующий рецепт" in all_text(u) and bot.db.user(1)["credits"] == 0
+    cr = fake("x"); assert "уже готово" in all_text(press("now")) and not cr.called
+    say("ещё болит"); cr = fake("x"); assert "не хватает" in all_text(press("now")) and not cr.called
+    assert say(bot.PDF).effective_message.reply_document.called
+
+def test_holds_released_after_crash():
+    bot.db.user(1, 50); bot.db.hold(1, 50); assert bot.db.user(1)["credits"] == 0
+    bot.db.release_all(); bot.db.release_all(); assert bot.db.user(1)["credits"] == 50
+    with pytest.raises(NoCredits): bot.db.hold(1, 51)
+
+def card_user(uid=1, item="plus"):
+    press("ok", uid); o = bot.db.new_order(uid, item, 390, "yoo"); bot.db.bind(o, f"e{uid}"); assert bot.db.paid(o, pay.ITEMS); press("copen", uid); return o
+
+def test_card():
+    assert "подписки" in all_text(press("ok") and press("card"))
+    card_user(); s = bot.S[1]
+    for date, v in (("01.02.2026", "6"), ("01.05.2026", "31")):
+        s.report, s.saved, s.files = "Ферритин " + v, False, [{"name": "a.jpg", "mime": "image/jpeg", "data": "YWJj"}]
+        fake(json.dumps({"title": "Кровь", "date": date, "category": "labs", "summary": "итог", "measurements": [{"name": "Ферритин", "value": v, "unit": "нг/мл", "ref": "15-150"}]})); press("save")
+    assert "6 (01.02.26) → 31 (01.05.26)" in all_text(press("ctrend")) and "📈" in all_text(press("ctrend"))
+    d = bot.db.docs(1)[0]["id"]; assert "Ферритин" in all_text(press(f"cd:{d}")) and press(f"co:{d}").effective_message.reply_document.called
+    assert press("cexp").effective_message.reply_document.called
+    press("cfind"); assert "🔎" in all_text(say("ферритин"))
+    raw = b"".join(open(bot.db.path + x, "rb").read() for x in ("", "-wal") if os.path.exists(bot.db.path + x)); assert "Ферритин".encode() not in raw
+    card_user(3); assert "не найдена" in all_text(press(f"cd:{d}", 3)) and not bot.db.docs(3)
+    say("болит"); cr = fake("[[РАЗБОР]] ок"); press("now"); assert "31" in str(cr.call_args.kwargs["messages"][-1])
+    assert "Про" in all_text(press("cpadd")); press("cdely"); assert not bot.db.docs(1) and bot.db.plan(1) == "plus"
+
+class R:
+    def __init__(s, d): s.d = d
+    def json(s): return s.d
+    def raise_for_status(s): pass
+
+@pytest.mark.parametrize("prov", ["yoo", "crypto"])
+def test_pay(prov, monkeypatch):
+    for k in ("YOO_SHOP_ID", "YOO_SECRET_KEY", "CRYPTO_PAY_API_TOKEN"): monkeypatch.setenv(k, "x")
+    st = {"paid": False, "sum": "99.00"}; ref = {}
+    class H:
+        def __init__(s, **k): pass
+        async def __aenter__(s): return s
+        async def __aexit__(s, *a): pass
+        async def post(s, url, json=None, **k):
+            ref["o"] = json["metadata"]["order"] if prov == "yoo" else json["payload"]
+            return R({"id": "p1", "confirmation": {"confirmation_url": "https://p"}} if prov == "yoo" else {"ok": True, "result": {"invoice_id": 7, "bot_invoice_url": "https://p"}})
+        async def get(s, url, **k):
+            return R({"status": "succeeded" if st["paid"] else "pending", "amount": {"value": st["sum"], "currency": "RUB"}, "metadata": {"order": ref["o"]}} if prov == "yoo"
+                     else {"result": {"items": [{"invoice_id": 7, "status": "paid" if st["paid"] else "active", "amount": st["sum"], "fiat": "RUB", "payload": ref["o"]}]}})
+    monkeypatch.setattr(pay.httpx, "AsyncClient", H)
+    press("ok"); press(f"pay:{prov}:c100"); o = ref["o"]
+    assert "не пришла" in all_text(press("chk:" + o)); assert not texts(press("chk:" + o, 3))
+    st.update(paid=True, sum="1.00"); press("chk:" + o); assert bot.db.user(1)["credits"] == 50
+    st["sum"] = "99.00"; press("chk:" + o); press("chk:" + o)
+    assert bot.db.user(1)["credits"] == 150 and CTX.bot.send_message.await_count == 1
+
+def test_reminder_and_owner():
+    bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
+    u = upd(1, "/give 1 500"); asyncio.run(bot.owner(u, N(args=["1", "500"]))); assert bot.db.user(1)["credits"] == 0
+    u = upd(9, "/give 1 500"); asyncio.run(bot.owner(u, N(args=["1", "500"]))); assert bot.db.user(1)["credits"] == 500
+def test_build(): bot.build("1:abc")
+
+def test_profile():
+    b = MagicMock(id=5)
+    b.get_my_name = AsyncMock(return_value=N(name="x")); b.set_my_name = AsyncMock(side_effect=RuntimeError)
+    b.get_my_short_description = AsyncMock(return_value=N(short_description=bot.ABOUT_SHORT)); b.set_my_short_description = AsyncMock()
+    b.get_my_description = AsyncMock(return_value=N(description="")); b.set_my_description = AsyncMock()
+    b.get_user_profile_photos = AsyncMock(return_value=N(total_count=0)); b.set_my_profile_photo = AsyncMock()
+    asyncio.run(bot.profile(b))
+    assert b.set_my_description.called and b.set_my_profile_photo.called and not b.set_my_short_description.called
+    assert len(bot.ABOUT_SHORT) <= 120 and len(bot.ABOUT_LONG) <= 512

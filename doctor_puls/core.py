@@ -1,0 +1,154 @@
+"""Логика без Telegram: опасные признаки, разметка ответа, чтение PDF, отчёт."""
+import base64, html, io, re, time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+NOTE = ("⚕️ Это предположение ИИ-доктора. Для окончательной и достоверной "
+        "информации проконсультируйтесь с врачом.")
+RX_NOTE = ("💊 Препараты названы как предположение. Чтобы купить и принимать "
+           "рецептурные, нужен врач: он подтвердит или опровергнет это "
+           "предположение, подберёт дозу и выпишет действующий рецепт.")
+URGENT = ("🚨 Похоже на опасный признак. Если это происходит сейчас, позвоните "
+          "103 или 112, не дожидаясь моего ответа. Я пока подготовлю заключение.")
+CRISIS = ("Мне очень жаль, что вам сейчас так тяжело. Если есть опасность, "
+          "позвоните 112 и попросите кого-то из близких побыть рядом. "
+          "Я сейчас отвечу.")
+
+_DANGER = [
+    r"(бол\w*|дав\w*|жж\w*|сжима\w*)[^.!?\n]{0,25}груд", r"груд\w*[^.!?\n]{0,15}(бол|дав|жж|сжима)",
+    r"задыха|удушь|не могу дышать|нечем дышать", r"перекос\w* (лиц|рот)|лицо перекос",
+    r"(онемел|отнял|не слуша)\w*[^.!?\n]{0,20}(рук|ног)", r"потерял\w* сознани|судорог",
+    r"рвот\w*[^.!?\n]{0,15}кров|ч[её]рн\w* стул", r"(от[её]к|опух)\w*[^.!?\n]{0,15}(горл|губ|язык|лиц)",
+    r"передозиров|отравил",
+]
+_CRISIS = r"не хочу (больше )?жить|покончить с собой|суицид|самоуби|убить себя|навредить себе"
+
+def _hit(p, t):
+    for m in re.finditer(p, t):
+        if not re.search(r"\b(нет|без|не было|никак\w+)\s+(\w+\s+)?$", t[:m.start()]):
+            return True
+    return False
+
+def is_crisis(text): return bool(re.search(_CRISIS, (text or "").lower()))
+def is_danger(text): return any(_hit(p, (text or "").lower()) for p in _DANGER)
+
+@dataclass
+class Session:
+    history: list = field(default_factory=list)
+    pending: list = field(default_factory=list)
+    report: str = ""
+    files: list = field(default_factory=list)
+    saved: bool = False
+    new: bool = True
+    wait: str = ""
+    consent: bool = False
+    busy: bool = False
+    seen: float = field(default_factory=time.time)
+    def clear(self):
+        self.history.clear(); self.pending.clear(); self.report = ""
+        self.files = []; self.saved = False; self.new = True; self.wait = ""
+
+def parse_answer(raw):
+    """-> (текст, это_разбор). Приписки ставит код, а не модель."""
+    report = "[[РАЗБОР]]" in raw
+    rx = "[[РЕЦЕПТ]]" in raw or bool(re.search(r"рецептурн", raw.lower()))
+    text = re.sub(r"\[\[(РАЗБОР|РЕЦЕПТ|ГОТОВО)\]\]", "", raw).strip()
+    if report or rx or len(text) > 700:
+        long = len(text) > 700
+        text += "\n\n" + (RX_NOTE + "\n\n" if rx else "") + NOTE
+        report = report or long
+    return text, report
+
+def chunks(text, size=3500):
+    out, cur = [], ""
+    for line in text.split("\n"):
+        while len(line) > size:
+            if cur: out.append(cur); cur = ""
+            out.append(line[:size]); line = line[size:]
+        if len(cur) + len(line) + 1 > size:
+            out.append(cur); cur = ""
+        cur += ("\n" if cur else "") + line
+    if cur.strip(): out.append(cur)
+    return out
+
+def to_html(text):
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(text, quote=False))
+
+def image_part(data, mime="image/jpeg"):
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+
+def pdf_parts(data, max_pages=12):
+    """Текстовый PDF читаем как текст, скан превращаем в картинки."""
+    from pypdf import PdfReader
+    r = PdfReader(io.BytesIO(data)); n = len(r.pages)
+    pages = [(p.extract_text() or "").strip() for p in r.pages[:max_pages]]
+    tail = f"\n(Показаны первые {max_pages} страниц из {n}.)" if n > max_pages else ""
+    if all(len(p) > 40 for p in pages):
+        return [{"type": "text", "text": "Документ пациента:\n" + "\n\n".join(pages) + tail}]
+    import pypdfium2 as pdfium
+    doc, parts = pdfium.PdfDocument(data), []
+    for i in range(min(n, max_pages)):
+        buf = io.BytesIO()
+        doc[i].render(scale=2).to_pil().convert("RGB").save(buf, "JPEG", quality=88)
+        parts.append(image_part(buf.getvalue()))
+    if tail: parts.append({"type": "text", "text": tail.strip()})
+    return parts
+
+def report_pdf(text, bot_name, title="Заключение"):
+    from fpdf import FPDF
+    here = Path(__file__).parent / "assets"
+    pdf = FPDF(); pdf.set_margins(18, 16); pdf.set_auto_page_break(True, 18); pdf.add_page()
+    pdf.add_font("D", "", str(here / "DejaVuSans.ttf")); pdf.add_font("D", "B", str(here / "DejaVuSans-Bold.ttf"))
+    pdf.set_font("D", "B", 16); pdf.set_text_color(12, 92, 99)
+    pdf.multi_cell(0, 9, f"{title}: {bot_name}", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("D", "", 9); pdf.set_text_color(110)
+    pdf.multi_cell(0, 6, time.strftime("%d.%m.%Y") + "  |  Подготовлено ИИ, не является медицинским документом", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3); pdf.set_text_color(25)
+    clean = re.sub(r"[\U0001F000-\U0001FAFF\u2695\uFE0F]\s?", "", text)
+    for line in clean.split("\n"):
+        if not line.strip(): pdf.ln(3); continue
+        for bit in [line]:
+            head = re.fullmatch(r"\*\*(.+?)\*\*:?", bit.strip())
+            pdf.set_font("D", "B" if head else "", 12 if head else 11)
+            pdf.multi_cell(0, 6.2, head.group(1) if head else bit.replace("**", ""), new_x="LMARGIN", new_y="NEXT")
+    return bytes(pdf.output())
+
+
+def card_pdf(name, docs, bot_name):
+    out = [f"Профиль: {name}", ""]
+    for d in docs:
+        m = d["meta"]; out += [f"**{m.get('date') or time.strftime('%d.%m.%Y', time.localtime(d['ts']))}: {m.get('title') or 'Запись'}**", m.get("summary") or "", ""]
+        out += [f"• {x['name']}: {x['value']} {x['unit']}" + (f" (норма {x['ref']})" if x["ref"] else "") for x in m.get("measurements", [])] + [""]
+    return report_pdf("\n".join(out) + "\n" + NOTE, bot_name, "Медицинская карта")
+
+EXTRACT = """Извлеки из заключения данные для медкарты. Верни только JSON:
+{"title": "короткое название", "date": "ДД.ММ.ГГГГ документа или пусто", "category": "labs|imaging|conclusion|prescription|visit|other",
+"summary": "2-3 предложения", "attention": ["что требует внимания"],
+"measurements": [{"name": "", "value": "", "unit": "", "ref": ""}], "meds": ["только назначенное врачом или уже принимаемое, с дозой как в источнике"]}
+Числа, единицы и стороны переноси точно. Не добавляй ничего от себя. Предположения ИИ о препаратах в meds не включай. ФИО, адреса и номера не включай."""
+
+def clean_meta(d):
+    s = lambda v, n=300: str(v or "")[:n]
+    L = lambda v: v if isinstance(v, list) else []
+    return {"title": s(d.get("title"), 80), "date": s(d.get("date"), 10), "category": s(d.get("category"), 20), "summary": s(d.get("summary"), 900),
+            "attention": [s(x) for x in L(d.get("attention"))[:8]], "meds": [s(x) for x in L(d.get("meds"))[:20]],
+            "measurements": [{k: s(m.get(k), 80) for k in ("name", "value", "unit", "ref")} for m in L(d.get("measurements"))[:60] if isinstance(m, dict) and m.get("name")]}
+
+def trends(docs):
+    """Показатели по времени: имя, единица -> список (дата, значение)."""
+    g = {}
+    for d in sorted(docs, key=when):
+        for m in d["meta"].get("measurements", []):
+            g.setdefault((m["name"].strip().lower(), m["unit"].strip().lower()), {"m": m, "v": []})["v"].append((time.strftime("%d.%m.%y", time.localtime(when(d))), m["value"], m["ref"]))
+    out = []
+    for x in g.values():
+        v = x["v"]; arrow = ""
+        try:
+            a, b = (float(re.sub(r"[^\d.]", "", q[1].replace(",", "."))) for q in v[-2:]); arrow = " 📈" if b > a else " 📉" if b < a else " ➡️"
+        except ValueError: pass
+        out.append(f"{x['m']['name']}, {x['m']['unit']}{arrow}\n" + " → ".join(f"{q[1]} ({q[0]})" for q in v[-5:]) + (f"\nнорма: {v[-1][2]}" if v[-1][2] else ""))
+    return out
+
+def when(d):
+    try: return time.mktime(time.strptime(d["meta"].get("date", ""), "%d.%m.%Y"))
+    except (ValueError, OverflowError): return d["ts"]

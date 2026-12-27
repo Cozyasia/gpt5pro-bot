@@ -1,0 +1,145 @@
+"""SQLite: кошелёк, заказы, подписки, напоминания и зашифрованная медкарта."""
+import base64, hashlib, json, os, secrets, sqlite3, time
+from contextlib import contextmanager
+from pathlib import Path
+from cryptography.fernet import Fernet
+
+DAY = 86400
+CATS = {"labs": "🧪 Анализы", "imaging": "🖼 Исследования", "conclusion": "🧾 Заключения", "prescription": "💊 Назначения", "visit": "🩺 Приёмы", "other": "📎 Другое"}
+
+class NoCredits(Exception): pass
+
+class Store:
+    def __init__(self, path, key=""):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        self.path = str(path)
+        self.f = Fernet(base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest())) if key else None
+        with self.db() as c:
+            c.executescript("""
+            CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, credits INTEGER NOT NULL DEFAULT 0 CHECK(credits>=0), plan TEXT DEFAULT '', until INTEGER DEFAULT 0,
+              card_consent INTEGER DEFAULT 0, autosave INTEGER DEFAULT 0, profile INTEGER DEFAULT 0, created INTEGER);
+            CREATE TABLE IF NOT EXISTS holds(id TEXT PRIMARY KEY, uid INTEGER, amount INTEGER);
+            CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, uid INTEGER, delta INTEGER, reason TEXT, ts INTEGER);
+            CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, uid INTEGER, item TEXT, rub INTEGER, provider TEXT, ext_id TEXT, status TEXT, created INTEGER, paid INTEGER, UNIQUE(provider, ext_id));
+            CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY, uid INTEGER, name BLOB);
+            CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, uid INTEGER, profile INTEGER, cat TEXT, body BLOB, files BLOB, ts INTEGER);
+            CREATE INDEX IF NOT EXISTS docs_i ON docs(uid, profile, ts);
+            CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
+
+    @contextmanager
+    def db(self):
+        c = sqlite3.connect(self.path, timeout=30, isolation_level=None); c.row_factory = sqlite3.Row
+        c.execute("PRAGMA journal_mode=WAL"); c.execute("PRAGMA secure_delete=ON")
+        try:
+            c.execute("BEGIN IMMEDIATE"); yield c
+            if c.in_transaction: c.execute("COMMIT")
+        except BaseException:
+            if c.in_transaction: c.execute("ROLLBACK")
+            raise
+        finally: c.close()
+
+    # --- кошелёк
+    def user(self, uid, bonus=0):
+        with self.db() as c:
+            if c.execute("INSERT OR IGNORE INTO users(id,credits,created) VALUES(?,?,?)", (uid, bonus, int(time.time()))).rowcount and bonus:
+                self._log(c, uid, bonus, "bonus")
+            return dict(c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+    def _log(self, c, uid, d, why): c.execute("INSERT INTO ledger(uid,delta,reason,ts) VALUES(?,?,?,?)", (uid, d, why, int(time.time())))
+    def _add(self, c, uid, n, why):
+        c.execute("INSERT OR IGNORE INTO users(id,created) VALUES(?,?)", (uid, int(time.time())))
+        c.execute("UPDATE users SET credits=credits+? WHERE id=?", (n, uid)); self._log(c, uid, n, why)
+    def give(self, uid, n):
+        with self.db() as c: self._add(c, uid, n, "owner")
+    def hold(self, uid, n):
+        """Резерв до ответа ИИ. Списание только после доставки."""
+        hid = secrets.token_hex(8)
+        with self.db() as c:
+            if not c.execute("UPDATE users SET credits=credits-? WHERE id=? AND credits>=?", (n, uid, n)).rowcount: raise NoCredits
+            c.execute("INSERT INTO holds VALUES(?,?,?)", (hid, uid, n))
+        return hid
+    def settle(self, hid, ok):
+        with self.db() as c:
+            h = c.execute("SELECT * FROM holds WHERE id=?", (hid,)).fetchone()
+            if not h: return
+            c.execute("DELETE FROM holds WHERE id=?", (hid,))
+            if ok: self._log(c, h["uid"], -h["amount"], "report")
+            else: c.execute("UPDATE users SET credits=credits+? WHERE id=?", (h["amount"], h["uid"]))
+    def release_all(self):
+        with self.db() as c: ids = [r["id"] for r in c.execute("SELECT id FROM holds")]
+        for i in ids: self.settle(i, False)
+    def plan(self, uid):
+        u = self.user(uid); return u["plan"] if u["until"] > time.time() else ""
+
+    # --- заказы
+    def new_order(self, uid, item, rub, provider):
+        oid = secrets.token_hex(12)
+        with self.db() as c: c.execute("INSERT INTO orders VALUES(?,?,?,?,?,NULL,'new',?,NULL)", (oid, uid, item, rub, provider, int(time.time())))
+        return oid
+    def bind(self, oid, ext):
+        with self.db() as c: c.execute("UPDATE orders SET ext_id=?,status='pending' WHERE id=? AND status='new'", (str(ext), oid))
+    def order(self, oid):
+        with self.db() as c: r = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone(); return dict(r) if r else None
+    def pending(self):
+        with self.db() as c: return [dict(r) for r in c.execute("SELECT * FROM orders WHERE status='pending' AND created>? ORDER BY created DESC LIMIT 100", (int(time.time()) - 2 * DAY,))]
+    def cancel(self, oid):
+        with self.db() as c: c.execute("UPDATE orders SET status='canceled' WHERE id=? AND status='pending'", (oid,))
+    def paid(self, oid, items):
+        """Начислить ровно один раз. True, если начислили сейчас."""
+        now = int(time.time())
+        with self.db() as c:
+            if not c.execute("UPDATE orders SET status='paid',paid=? WHERE id=? AND status IN ('pending','canceled')", (now, oid)).rowcount: return False
+            o = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone(); it = items[o["item"]]
+            self._add(c, o["uid"], it["credits"], "order:" + oid)
+            if it.get("plan"):
+                u = c.execute("SELECT plan,until FROM users WHERE id=?", (o["uid"],)).fetchone()
+                base = max(now, u["until"]) if u["plan"] == it["plan"] else now
+                c.execute("UPDATE users SET plan=?,until=? WHERE id=?", (it["plan"], base + 30 * DAY, o["uid"]))
+        return True
+    def stats(self):
+        with self.db() as c:
+            g = lambda q: c.execute(q).fetchone()[0] or 0
+            return dict(users=g("SELECT COUNT(*) FROM users"), reports=g("SELECT COUNT(*) FROM ledger WHERE reason='report'"), paid=g("SELECT COUNT(*) FROM orders WHERE status='paid'"), rub=g("SELECT SUM(rub) FROM orders WHERE status='paid'"))
+
+    # --- медкарта
+    def enc(self, v): return self.f.encrypt(json.dumps(v, ensure_ascii=False).encode())
+    def dec(self, b): return json.loads(self.f.decrypt(b))
+    def set(self, uid, field, v):
+        assert field in ("card_consent", "autosave", "profile")
+        with self.db() as c: c.execute(f"UPDATE users SET {field}=? WHERE id=?", (v, uid))
+    def open_card(self, uid):
+        self.set(uid, "card_consent", int(time.time()))
+        if not self.profiles(uid): self.add_profile(uid, "Я")
+    def profiles(self, uid):
+        with self.db() as c: return [(r["id"], self.dec(r["name"])) for r in c.execute("SELECT * FROM profiles WHERE uid=? ORDER BY id", (uid,))]
+    def add_profile(self, uid, name):
+        with self.db() as c:
+            pid = c.execute("INSERT INTO profiles(uid,name) VALUES(?,?)", (uid, self.enc(name[:40]))).lastrowid
+            c.execute("UPDATE users SET profile=? WHERE id=?", (pid, uid)); return pid
+    def choose(self, uid, pid):
+        if pid in dict(self.profiles(uid)): self.set(uid, "profile", pid)
+    def add_doc(self, uid, meta, report, files):
+        cat = meta.get("category") if meta.get("category") in CATS else "other"
+        with self.db() as c:
+            pid = c.execute("SELECT profile FROM users WHERE id=?", (uid,)).fetchone()[0]
+            return c.execute("INSERT INTO docs(uid,profile,cat,body,files,ts) VALUES(?,?,?,?,?,?)", (uid, pid, cat, self.enc({"meta": meta, "report": report}), self.enc(files), int(time.time()))).lastrowid
+    def _doc(self, r, files=False):
+        d = {"id": r["id"], "cat": r["cat"], "ts": r["ts"], **self.dec(r["body"])}
+        if files: d["files"] = self.dec(r["files"])
+        return d
+    def docs(self, uid, cat=""):
+        with self.db() as c:
+            return [self._doc(r) for r in c.execute("SELECT id,cat,ts,body FROM docs WHERE uid=? AND profile=(SELECT profile FROM users WHERE id=?) AND (?='' OR cat=?) ORDER BY ts DESC LIMIT 200", (uid, uid, cat, cat))]
+    def doc(self, uid, did):
+        with self.db() as c: r = c.execute("SELECT * FROM docs WHERE uid=? AND id=?", (uid, did)).fetchone(); return self._doc(r, True) if r else None
+    def del_doc(self, uid, did):
+        with self.db() as c: c.execute("DELETE FROM docs WHERE uid=? AND id=?", (uid, did))
+    def del_card(self, uid):
+        with self.db() as c:
+            for t in ("docs", "profiles", "reminders"): c.execute(f"DELETE FROM {t} WHERE uid=?", (uid,))
+            c.execute("UPDATE users SET card_consent=0,autosave=0,profile=0 WHERE id=?", (uid,))
+    def remind(self, uid, days):
+        with self.db() as c: c.execute("INSERT INTO reminders(uid,due) VALUES(?,?)", (uid, int(time.time()) + days * DAY))
+    def due(self):
+        with self.db() as c:
+            r = [dict(x) for x in c.execute("SELECT * FROM reminders WHERE due<=? LIMIT 50", (int(time.time()),))]
+            c.executemany("DELETE FROM reminders WHERE id=?", [(x["id"],) for x in r]); return r

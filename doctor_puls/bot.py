@@ -1,0 +1,442 @@
+import asyncio, base64, io, json, logging, os, time
+from collections import Counter
+from pathlib import Path
+from openai import AsyncOpenAI
+from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
+                      InputFile, InputProfilePhotoStatic, ReplyKeyboardMarkup, Update)
+from telegram.constants import ChatAction
+from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters)
+import core, pay
+from store import CATS, NoCredits, Store
+
+env = os.environ.get
+NAME = env("BOT_NAME", "Доктор Пульс")
+MODEL = env("OPENAI_MODEL", "gpt-6.3-astra")            # заключения
+MODEL_CHAT = env("OPENAI_MODEL_CHAT", "gpt-6.2-sol")    # опрос и вопросы
+MODEL_EXTRACT = env("OPENAI_MODEL_EXTRACT", "gpt-6.1-terra")  # данные для медкарты
+BASE = env("OPENAI_BASE_URL") or None
+OPEN = env("OPEN_ACCESS", "0") == "1"
+OWNER = int(env("OWNER_ID") or 0)
+ALLOWED = {int(x) for x in env("ALLOWED_IDS", "").replace(" ", "").split(",") if x}
+USER_LIMIT, TOTAL_LIMIT = int(env("DAILY_LIMIT", "30")), int(env("TOTAL_DAILY_LIMIT", "300"))
+PRICE, BONUS = int(env("REPORT_CREDITS", "50")), int(env("WELCOME_CREDITS", "50"))
+TTL = int(env("SESSION_HOURS", "3")) * 3600
+SUPPORT = env("SUPPORT_USERNAME", "")
+HERE = Path(__file__).parent
+PROMPT = (HERE / "prompt.txt").read_text("utf-8").replace("{bot_name}", NAME)
+CHAT_MODE = "\n\nСЕЙЧАС: режим беседы. Заключение бот пока не просит. Если человек просит заключение или разбор документов, ответь одной фразой и поставь [[ГОТОВО]]. Опасный признак: отвечай сразу и полностью."
+REPORT_MODE = "\n\nСЕЙЧАС: бот просит заключение. Дай его по имеющимся данным."
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)   # иначе токен попадёт в логи
+log = logging.getLogger("doctor")
+
+S: dict[int, core.Session] = {}
+used, day = Counter(), ""
+ai = None
+db: Store = None
+
+START, UPLOAD, CARD, BAL, PDF, ABOUT = ("🩺 Начать приём", "📄 Загрузить анализы", "📁 Медкарта", "💎 Баланс", "📋 Заключение в PDF", "ℹ️ Как это работает")
+MENU = ReplyKeyboardMarkup([[START, UPLOAD], [CARD, BAL], [PDF, ABOUT]], resize_keyboard=True)
+HELLO = (f"👋 Здравствуйте! Я {NAME}, ИИ-доктор.\n\nРасспрошу о самочувствии, разберу анализы, скажу, что об этом думаю и чем это обычно лечат.\n\n"
+         f"🎁 Первое заключение бесплатно: {BONUS} кредитов уже на балансе.\n\nПеред началом:\n"
+         "• я робот, а не живой врач;\n"
+         "• сообщения и файлы обрабатывает внешний ИИ-сервис, серверы могут быть за рубежом;\n"
+         f"• переписка стирается из бота через {TTL//3600} ч; дольше хранится только то, что вы сами сохраните в медкарту;\n"
+         "• закройте ФИО и номер полиса на документах;\n"
+         "• если вам плохо прямо сейчас, звоните 103 или 112.")
+ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
+           f"3️⃣ Получите заключение: {PRICE} кредитов. Цена всегда видна на кнопке, при сбое кредиты возвращаются.\n"
+           "4️⃣ Сохраните его в PDF или в медкарту (подписки Плюс и Про). По ней я сравню новые результаты с прошлыми.\n\n" + core.NOTE)
+CARD_T = ("📁 Медкарта\n\nЗдесь хранятся оригиналы, разборы, показатели и назначения. Данные зашифрованы и лежат на сервере бота, он может быть за рубежом. "
+          "При новом заключении прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент.\n\nСоздать её?")
+
+def kb(*rows): return KB([[B(t, callback_data=d) for t, d in r] for r in rows])
+BACK = [("⬅️ К карте", "card")]
+
+def sess(uid):
+    s = S.setdefault(uid, core.Session()); s.seen = time.time(); return s
+def plan(uid): return "pro" if uid == OWNER else db.plan(uid)
+
+async def allowed(u: Update):
+    uid = u.effective_user.id
+    if u.effective_chat.type != "private": return False
+    if OPEN or uid == OWNER or uid in ALLOWED: return True
+    await u.effective_message.reply_text(f"Идёт закрытый тест. Ваш ID: {uid}. Передайте его владельцу бота.")
+    return False
+
+async def ask_consent(u):
+    with (HERE / "assets/welcome.png").open("rb") as pic:
+        await u.effective_message.reply_photo(pic, caption=HELLO, reply_markup=kb([("✅ Мне есть 18, согласен", "ok")]))
+
+async def ready(u):
+    if not await allowed(u): return None
+    s = sess(u.effective_user.id)
+    if not s.consent: await ask_consent(u); return None
+    return s
+
+async def start(u, c):
+    if await allowed(u): await ask_consent(u)
+
+def take_limit(uid):
+    global day
+    today = time.strftime("%Y-%m-%d")
+    if today != day: used.clear(); day = today
+    if used["all"] >= TOTAL_LIMIT or (used[uid] >= USER_LIMIT and uid != OWNER): return False
+    used[uid] += 1; used["all"] += 1; return True
+
+async def typing(bot, chat):
+    while True:
+        try: await bot.send_chat_action(chat, ChatAction.TYPING)
+        except Exception: pass
+        await asyncio.sleep(4.5)
+
+async def ask_ai(model, messages, limit, **extra):
+    if not BASE: extra["store"] = False
+    r = await ai.chat.completions.create(model=model, max_completion_tokens=limit, messages=messages, **extra)
+    raw = (r.choices[0].message.content or "").strip()
+    if not raw: raise RuntimeError("empty answer")
+    return raw
+
+def history_from_card(uid):
+    u = db.user(uid)
+    if not (db.f and u["card_consent"] and plan(uid)): return ""
+    docs = db.docs(uid); t = core.trends(docs)
+    last = "\n".join(f"{d['meta'].get('date','')} {d['meta'].get('title','')}: {d['meta'].get('summary','')}" for d in docs[:6])
+    return ("Из медкарты выбранного профиля. Сравни с новыми данными, если это тот же человек.\n" + last + "\n" + "\n".join(t[:40]))[:7000] if docs else ""
+
+async def think(u, c, s, text, report=False):
+    m, uid = u.effective_message, u.effective_user.id
+    if core.is_crisis(text): await m.reply_text(core.CRISIS)
+    elif core.is_danger(text): await m.reply_text(core.URGENT)
+    if s.busy: await m.reply_text("Ещё думаю над прошлым сообщением. Подождите немного."); return
+    hid = None
+    if report and uid != OWNER:
+        try: hid = db.hold(uid, PRICE)
+        except NoCredits: await shop(u, "Для заключения не хватает кредитов."); return
+    if not take_limit(uid):
+        if hid: db.settle(hid, False)
+        await m.reply_text("На сегодня лимит исчерпан. Если состояние ухудшается, обратитесь к врачу или звоните 103."); return
+    s.busy = True
+    files, s.pending = s.pending, []
+    extra = history_from_card(uid) if report else ""
+    msg = {"role": "user", "content": files + ([{"type": "text", "text": extra}] if extra else []) + [{"type": "text", "text": text}]}
+    t = asyncio.create_task(typing(c.bot, m.chat_id)); done = False
+    try:
+        if report: await m.reply_text("🔎 Готовлю заключение, обычно это 1-2 минуты.")
+        raw = await ask_ai(MODEL if report else MODEL_CHAT, [{"role": "system", "content": PROMPT + (REPORT_MODE if report else CHAT_MODE)}] + s.history[-30:] + [msg], 12000 if report else 5000)
+        if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
+        s.history += [msg, {"role": "assistant", "content": raw}]
+        body, is_report = core.parse_answer(raw); is_report = is_report or report
+        if is_report: s.report, s.saved = body, False
+        s.new = not is_report
+        k = after_report(uid) if is_report else kb([(f"📋 Получить заключение · {PRICE} кр.", "now")]) if "[[ГОТОВО]]" in raw or len(s.history) >= 6 else None
+        parts = core.chunks(body)
+        for i, p in enumerate(parts): await m.reply_text(core.to_html(p), parse_mode="HTML", reply_markup=k if i == len(parts) - 1 else None)
+        done = True
+    except Exception as e:                       # без автоповтора: он тратит деньги второй раз
+        log.error("AI error: %s", type(e).__name__)
+        s.pending = files + s.pending
+        await m.reply_text("Не получилось ответить: сервис ИИ недоступен." + (" Кредиты вернулись на баланс." if hid else "") +
+                           " Попробуйте через минуту. Если вам плохо, не ждите меня и звоните 103 или 112.")
+    finally:
+        t.cancel(); s.busy = False
+        if hid: db.settle(hid, done)
+    if done and is_report and db.user(uid)["autosave"] and plan(uid): await save(u, s)
+
+def after_report(uid):
+    return kb([("📁 В медкарту", "save"), ("📋 PDF", "pdf")], [("❓ Задать вопрос", "q"), ("⏰ Напомнить", "rem")], [("🔄 Новый приём", "new")])
+
+async def report(u, c, s):
+    m = u.effective_message
+    if not s.pending and not s.history: await m.reply_text("Сначала опишите, что беспокоит, или пришлите анализы."); return
+    if s.report and not s.new and not s.pending: await m.reply_text("Заключение уже готово. Добавьте новые данные или спросите, что непонятно."); return
+    await think(u, c, s, "Дайте заключение по всем данным, которые уже есть.", True)
+
+async def new_visit(u, s):
+    s.clear()
+    await u.effective_message.reply_text("Что вас беспокоит? Опишите своими словами: что чувствуете и когда началось.", reply_markup=MENU)
+
+async def send_pdf(u, s):
+    m = u.effective_message
+    if not s.report: await m.reply_text("Заключения пока нет. Опишите жалобы или пришлите анализы."); return
+    data = await asyncio.to_thread(core.report_pdf, s.report, NAME)
+    await m.reply_document(InputFile(io.BytesIO(data), "zaklyuchenie.pdf"), caption="Сохраните файл и покажите его врачу.")
+
+# --- медкарта
+async def show_card(u):
+    m, uid = u.effective_message, u.effective_user.id; a = db.user(uid)
+    if not db.f: await m.reply_text("Медкарта пока не подключена."); return
+    if not a["card_consent"]:
+        if not plan(uid): await m.reply_text("📁 Медкарта входит в подписки Плюс и Про: хранит документы, показывает динамику и сравнивает новые анализы с прошлыми.", reply_markup=kb([("💎 Подписки", "bal")])); return
+        await m.reply_text(CARD_T, reply_markup=kb([("✅ Создать и согласиться", "copen")])); return
+    docs = db.docs(uid); n = lambda k: sum(d["cat"] == k for d in docs)
+    who = dict(db.profiles(uid)).get(a["profile"], "Я")
+    await m.reply_text(f"📁 Медкарта\n👤 {who}\n\nЗаписей: {len(docs)}" + ("" if plan(uid) else "\n\nПодписка закончилась: смотреть, выгружать и удалять можно, новые записи не добавляются."), reply_markup=kb(
+        [("🧭 Сводка", "csum"), ("📈 Динамика", "ctrend")], [(f"{CATS['labs']} {n('labs')}", "cl:labs"), (f"{CATS['imaging']} {n('imaging')}", "cl:imaging")],
+        [(f"{CATS['conclusion']} {n('conclusion')}", "cl:conclusion"), ("💊 Лекарства", "cmeds")], [("🕒 Всё по датам", "cl:"), ("🔎 Поиск", "cfind")],
+        [("📤 PDF для врача", "cexp"), ("👥 Профили", "cprof")], [(f"🔁 Автосохранение: {'вкл' if a['autosave'] else 'выкл'}", "cauto"), ("🗑 Удалить карту", "cdel")]))
+
+async def show_docs(u, docs, title):
+    rows = [[(f"{d['meta'].get('date') or time.strftime('%d.%m.%Y', time.localtime(d['ts']))} · {(d['meta'].get('title') or 'Запись')[:38]}", f"cd:{d['id']}")] for d in docs[:20]]
+    await u.effective_message.reply_text(title if docs else title + "\n\nПока пусто.", reply_markup=kb(*rows, BACK))
+
+async def save(u, s):
+    m, uid = u.effective_message, u.effective_user.id; a = db.user(uid)
+    if not db.f or not plan(uid) or not a["card_consent"]: await show_card(u); return
+    if not s.report: await m.reply_text("Сохранять пока нечего."); return
+    if s.saved: await m.reply_text("Это заключение уже в медкарте."); return
+    s.saved = True; text, files = s.report, list(s.files)
+    try:
+        raw = await ask_ai(MODEL_EXTRACT, [{"role": "system", "content": core.EXTRACT}, {"role": "user", "content": text}], 5000, response_format={"type": "json_object"})
+        meta = core.clean_meta(json.loads(raw))
+    except Exception as e:
+        log.error("extract error: %s", type(e).__name__); meta = core.clean_meta({"title": "Приём", "category": "visit", "summary": text[:400]})
+    if not db.user(uid)["card_consent"]: return
+    did = await asyncio.to_thread(db.add_doc, uid, meta, text, files); s.files = []
+    await m.reply_text(f"✅ Сохранено: {meta['title'] or 'Запись'}\nПоказателей: {len(meta['measurements'])}", reply_markup=kb([("Открыть", f"cd:{did}"), ("📁 Карта", "card")]))
+
+async def card_button(u, c, s, d):
+    m, uid = u.effective_message, u.effective_user.id
+    async def say(t, *rows):
+        ps = core.chunks(t)
+        for i, p in enumerate(ps): await m.reply_text(core.to_html(p), parse_mode="HTML", reply_markup=kb(*rows, BACK) if i == len(ps) - 1 else None)
+    if d == "card": await show_card(u); return
+    if d == "copen":
+        if db.f and plan(uid): db.open_card(uid); await show_card(u)
+        return
+    if not db.f or not db.user(uid)["card_consent"]: await show_card(u); return
+    key, _, arg = d.partition(":"); num = int(arg) if arg.isdigit() else 0
+    if key == "cl": await show_docs(u, db.docs(uid, arg if arg in CATS else ""), CATS.get(arg, "🕒 Все записи"))
+    elif key == "csum":
+        docs = db.docs(uid); att = [f"• {x}" for q in docs[:8] for x in q["meta"].get("attention", [])][:12]
+        await say("**🧭 Сводка**\n\n" + ("**Требует внимания:**\n" + "\n".join(att) + "\n\n" if att else "") + ("**Последнее:**\n" + "\n".join(f"• {q['meta'].get('title') or 'Запись'}: {q['meta'].get('summary','')}" for q in docs[:4]) if docs else "Пока пусто."))
+    elif key == "ctrend": t = core.trends(db.docs(uid)); await say("**📈 Динамика показателей**\n\n" + ("\n\n".join(t[:40]) or "Пока пусто: сохраните анализы в карту."))
+    elif key == "cmeds":
+        x = list(dict.fromkeys(f"• {q}" for d_ in db.docs(uid) for q in d_["meta"].get("meds", [])))
+        await say("**💊 Лекарства и назначения врачей**\n\n" + ("\n".join(x[:40]) or "Пока пусто.") + "\n\nПредположения ИИ сюда не попадают.")
+    elif key == "cfind": s.wait = "find"; await m.reply_text("Что найти? Напишите слово, например: ферритин.")
+    elif key == "cexp":
+        docs = db.docs(uid)
+        if not docs: await m.reply_text("Карта пока пустая."); return
+        data = await asyncio.to_thread(core.card_pdf, dict(db.profiles(uid)).get(db.user(uid)["profile"], "Я"), docs, NAME)
+        await m.reply_document(InputFile(io.BytesIO(data), "medkarta.pdf"), caption="Медкарта для врача.")
+    elif key == "cprof":
+        cur = db.user(uid)["profile"]
+        await m.reply_text("👥 Чья карта сейчас открыта", reply_markup=kb(*[[(("⭐ " if i == cur else "") + n, f"cp:{i}")] for i, n in db.profiles(uid)], [("➕ Добавить близкого", "cpadd")], BACK))
+    elif key == "cp": db.choose(uid, num); s.clear(); await show_card(u)
+    elif key == "cpadd":
+        if plan(uid) != "pro": await m.reply_text("Профили близких входят в подписку Про.", reply_markup=kb([("💎 Подписки", "bal")]))
+        elif len(db.profiles(uid)) >= 6: await m.reply_text("Можно вести до 6 профилей.")
+        else: s.wait = "profile"; await m.reply_text("Как назвать профиль? Например: Мама. Фамилию не пишите.")
+    elif key == "cauto": db.set(uid, "autosave", 0 if db.user(uid)["autosave"] else 1); await show_card(u)
+    elif key == "cdel": await m.reply_text("Удалить всю медкарту, все профили и напоминания? Восстановить их будет нельзя.", reply_markup=kb([("🗑 Да, удалить всё", "cdely")], BACK))
+    elif key == "cdely": db.del_card(uid); S.pop(uid, None); await m.reply_text("Медкарта удалена. Чтобы продолжить, нажмите /start.")
+    elif key in ("cd", "cr", "co", "cx", "cxy"):
+        q = db.doc(uid, num)
+        if not q: await m.reply_text("Запись не найдена."); return
+        if key == "cd":
+            v = q["meta"]; ms = "\n".join(f"• {x['name']}: {x['value']} {x['unit']}" + (f" (норма {x['ref']})" if x["ref"] else "") for x in v["measurements"])
+            await say(f"**{CATS[q['cat']]}: {v['title'] or 'Запись'}**\n{v['date']}\n\n{v['summary']}\n\n{ms}", [("🩺 Весь разбор", f"cr:{num}")] + ([("📄 Оригиналы", f"co:{num}")] if q["files"] else []), [("🗑 Удалить", f"cx:{num}")])
+        elif key == "cr": await say(q["report"])
+        elif key == "co":
+            for f in q["files"]: await m.reply_document(InputFile(io.BytesIO(base64.b64decode(f["data"])), f["name"]))
+        elif key == "cx": await m.reply_text("Удалить эту запись?", reply_markup=kb([("🗑 Да", f"cxy:{num}")], BACK))
+        else: db.del_doc(uid, num); await show_card(u)
+
+# --- оплата
+async def shop(u, lead=""):
+    uid = u.effective_user.id; a = db.user(uid, BONUS); p = plan(uid); I = pay.ITEMS
+    till = f"\nПодписка: {p.title()}" + (f" до {time.strftime('%d.%m.%Y', time.localtime(a['until']))}" if uid != OWNER else "") if p else ""
+    names = {"plus": "Плюс", "pro": "Про"}
+    if p: till = till.replace(p.title(), names[p])
+    await u.effective_message.reply_text((lead + "\n\n" if lead else "") + f"💎 Баланс: {a['credits']} кредитов{till}\nОдно заключение: {PRICE} кредитов\n\n"
+        f"⭐ Плюс, {I['plus']['rub']} ₽ на 30 дней: {I['plus']['credits']} кредитов, медкарта, динамика показателей\n"
+        f"👑 Про, {I['pro']['rub']} ₽ на 30 дней: {I['pro']['credits']} кредитов, медкарта для всей семьи\n\nКредиты не сгорают. Автосписаний нет.",
+        reply_markup=kb([(f"⭐ Плюс · {I['plus']['rub']} ₽", "buy:plus"), (f"👑 Про · {I['pro']['rub']} ₽", "buy:pro")], *[[(f"🪙 {I[k]['title']} · {I[k]['rub']} ₽", f"buy:{k}")] for k in ("c100", "c300", "c1000")]))
+
+async def pay_button(u, c, d):
+    m, uid = u.effective_message, u.effective_user.id; key, _, arg = d.partition(":")
+    if key == "bal": await shop(u)
+    elif key == "buy" and arg in pay.ITEMS:
+        rows = ([[("💳 Карта или СБП (ЮKassa)", f"pay:yoo:{arg}")]] if pay.yoo_on() else []) + ([[("₿ Криптовалюта (CryptoBot)", f"pay:crypto:{arg}")]] if pay.crypto_on() else [])
+        await m.reply_text(f"{pay.ITEMS[arg]['title']}: {pay.ITEMS[arg]['rub']} ₽\nКак оплатить?" if rows else "Оплата скоро появится.", reply_markup=kb(*rows, [("⬅️ Назад", "bal")]))
+    elif key == "pay":
+        prov, _, item = arg.partition(":")
+        if item not in pay.ITEMS or not {"yoo": pay.yoo_on, "crypto": pay.crypto_on}.get(prov, lambda: False)(): return
+        try: oid, url = await pay.create(db, uid, item, prov, f"https://t.me/{c.bot.username}")
+        except Exception as e: log.error("pay create %s: %s", prov, type(e).__name__); await m.reply_text("Не удалось создать счёт. Деньги не списаны, попробуйте позже."); return
+        await m.reply_text(f"Счёт: {pay.ITEMS[item]['title']}, {pay.ITEMS[item]['rub']} ₽\nНомер: {oid}\n\nНачислю сам в течение минуты после оплаты.",
+                           reply_markup=KB([[B("Оплатить", url=url)], [B("🔄 Проверить оплату", callback_data=f"chk:{oid}")]]))
+    elif key == "chk":
+        o = db.order(arg)
+        if not o or o["uid"] != uid: return
+        try: r = await pay.check(db, arg)
+        except Exception as e: log.error("pay check: %s", type(e).__name__); r = "pending"
+        if r == "paid_now": await paid_note(c.bot, o)
+        else: await m.reply_text({"paid": "✅ Уже начислено.", "canceled": "Счёт отменён или истёк. Создайте новый."}.get(r, "Оплата пока не пришла. Проверю сам, платить второй раз не нужно."))
+
+async def paid_note(bot, o):
+    it = pay.ITEMS[o["item"]]
+    await bot.send_message(o["uid"], f"✅ Оплата прошла: {it['title']}.\nНачислено {it['credits']} кредитов, баланс: {db.user(o['uid'])['credits']}." + ("\n📁 Медкарта открыта." if it.get("plan") else ""))
+
+async def pay_loop(bot):
+    while True:
+        await asyncio.sleep(25)
+        for o in db.pending():
+            try:
+                if await pay.check(db, o["id"]) == "paid_now": await paid_note(bot, o)
+            except Exception as e: log.error("pay loop: %s", type(e).__name__)
+
+async def remind_loop(bot):
+    while True:
+        await asyncio.sleep(60)
+        for r in db.due():
+            try: await bot.send_message(r["uid"], "⏰ Вы просили напомнить. Как самочувствие? Если есть новые анализы, пришлите их, и я сравню.", reply_markup=kb([("🩺 Начать приём", "new")]))
+            except Exception as e: log.error("remind: %s", type(e).__name__)
+
+async def owner(u, c):
+    if not OWNER or u.effective_user.id != OWNER: return
+    m = u.effective_message
+    if m.text.startswith("/stats"):
+        x = db.stats(); await m.reply_text(f"👥 Пользователей: {x['users']}\n📋 Платных заключений: {x['reports']}\n💳 Оплат: {x['paid']} на {x['rub']} ₽\n🤖 Запросов сегодня: {used['all']} из {TOTAL_LIMIT}")
+    else:
+        try: uid, n = int(c.args[0]), int(c.args[1]); assert 0 < n <= 100000
+        except (IndexError, ValueError, AssertionError): await m.reply_text("Формат: /give ID кредиты"); return
+        db.give(uid, n); await m.reply_text(f"Начислено {n} кредитов пользователю {uid}.")
+
+async def support(u, c): await u.effective_message.reply_text("Вопрос по оплате: пришлите номер счёта" + (f" в @{SUPPORT}." if SUPPORT else " владельцу бота."))
+
+async def on_text(u, c):
+    s = await ready(u); t = u.effective_message.text; m = u.effective_message
+    if not s:
+        if core.is_crisis(t): await m.reply_text(core.CRISIS)
+        elif core.is_danger(t): await m.reply_text(core.URGENT)
+        return
+    uid = u.effective_user.id
+    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT): s.wait = ""
+    if t == START: await new_visit(u, s)
+    elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Снимайте ровно, ФИО и номер полиса закройте.")
+    elif t == PDF: await send_pdf(u, s)
+    elif t == CARD: await show_card(u)
+    elif t == BAL: await shop(u)
+    elif t == ABOUT: await m.reply_text(ABOUT_T)
+    elif s.wait and not (core.is_danger(t) or core.is_crisis(t)):
+        w, s.wait = s.wait, ""
+        if not db.f or not db.user(uid)["card_consent"]: return
+        if w == "profile" and plan(uid) == "pro": db.add_profile(uid, t); s.clear(); await show_card(u)
+        elif w == "find": q = t.lower()[:60]; await show_docs(u, [d for d in db.docs(uid) if q in (json.dumps(d["meta"], ensure_ascii=False) + d["report"]).lower()], f"🔎 {t[:60]}")
+    else: await think(u, c, s, t[:6000])
+
+async def wipe(u, c):
+    if not await allowed(u): return
+    uid = u.effective_user.id; S.pop(uid, None); has = db.user(uid)["card_consent"]
+    await u.effective_message.reply_text("Переписка удалена из памяти бота. Сообщения в этом чате удалите сами." + (" Медкарта осталась." if has else "") + " Чтобы начать заново, нажмите /start.")
+
+async def on_file(u, c):
+    s = await ready(u)
+    if not s: return
+    m = u.effective_message
+    if len(s.pending) >= 15: await m.reply_text("Файлов уже много. Получите заключение, потом пришлите остальные."); return
+    try:
+        if m.photo: f, mime, name = m.photo[-1], "image/jpeg", "photo.jpg"
+        else: f, mime, name = m.document, m.document.mime_type or "", (m.document.file_name or "file")[-60:]
+        if (f.file_size or 0) > 15_000_000: await m.reply_text("Файл больше 15 МБ. Пришлите поменьше."); return
+        if mime not in ("application/pdf", "image/jpeg", "image/png", "image/webp"): await m.reply_text("Принимаю фото (JPG, PNG) и PDF."); return
+        data = bytes(await (await f.get_file()).download_as_bytearray())
+        s.pending += await asyncio.to_thread(core.pdf_parts, data) if mime == "application/pdf" else [core.image_part(data, mime)]
+        if sum(len(x["data"]) for x in s.files) + len(data) < 25_000_000: s.files.append({"name": name, "mime": mime, "data": base64.b64encode(data).decode()})
+    except Exception as e:
+        log.error("file error: %s", type(e).__name__)
+        await m.reply_text("Не смог открыть файл. Попробуйте прислать фото."); return
+    if m.caption: s.pending.append({"type": "text", "text": m.caption[:2000]})
+    if core.is_crisis(m.caption): await m.reply_text(core.CRISIS)
+    elif core.is_danger(m.caption): await m.reply_text(core.URGENT)
+    await m.reply_text("Файл принят. Добавьте ещё, опишите жалобы или получите заключение.", reply_markup=kb([(f"🔎 Разобрать · {PRICE} кр.", "now")]))
+
+async def on_button(u, c):
+    q = u.callback_query; await q.answer()
+    if not await allowed(u): return
+    uid = u.effective_user.id; s = sess(uid); d = q.data
+    if d == "ok": s.consent = True; db.user(uid, BONUS); await new_visit(u, s); return
+    if d.split(":")[0] in ("bal", "buy", "pay", "chk"): await pay_button(u, c, d); return
+    if not s.consent: await ask_consent(u); return
+    if d == "new": await new_visit(u, s)
+    elif d == "pdf": await send_pdf(u, s)
+    elif d == "q": await q.message.reply_text("Спрашивайте, что осталось непонятным. Это бесплатно.")
+    elif d == "now": await report(u, c, s)
+    elif d == "save": await save(u, s)
+    elif d == "rem": await q.message.reply_text("Когда напомнить?", reply_markup=kb([("Через неделю", "rd:7"), ("Через месяц", "rd:30")], [("Через 3 месяца", "rd:90")]))
+    elif d in ("rd:7", "rd:30", "rd:90"): db.remind(uid, int(d[3:])); await q.message.reply_text("⏰ Хорошо, напомню.")
+    elif d.startswith("c"): await card_button(u, c, s, d)
+
+async def other(u, c):
+    if await ready(u): await u.effective_message.reply_text("Пока понимаю текст, фото и PDF.")
+
+async def on_error(u, c): log.error("handler error: %s", type(c.error).__name__)
+
+async def cleaner():
+    while True:
+        await asyncio.sleep(300)
+        for uid in [k for k, s in S.items() if not s.busy and time.time() - s.seen > TTL]: S.pop(uid, None)
+
+async def setup(app):
+    db.release_all()
+    app.bot_data["tasks"] = [asyncio.create_task(x) for x in (cleaner(), pay_loop(app.bot), remind_loop(app.bot))]
+    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    await profile(app.bot)
+
+ABOUT_SHORT = "ИИ-доктор: разбирает симптомы и анализы. Робот, не заменяет врача."
+ABOUT_LONG = """👋🤖 Привет! Я ИИ-доктор Пульс 💙
+
+✨ Что я умею:
+
+🩺 Приём: расспрошу о симптомах, найду возможные причины 🔍
+🧪 Разберу анализы, УЗИ, МРТ и выписки: фото или PDF 📸
+💊 Подскажу, чем это обычно лечат
+⏱ Оценю срочность и скажу, к какому врачу идти 🧭
+📋 Соберу медкарту в PDF: жалобы, показатели, выводы ❤️
+📈 Пришлите её снова, и я сравню результаты 🔄
+💬 Отвечу на вопросы простыми словами 💡
+🗑 Удалю историю из бота по кнопке 🔒
+
+🚀 Жмите «Старт» и расскажите, что беспокоит 👇"""
+
+async def profile(bot):
+    """Имя, описание и аватар ставятся сами. Сбой здесь не мешает работе бота."""
+    async def step(f):
+        try: await f()
+        except Exception as e: log.warning("profile: %s", type(e).__name__)
+    async def name():
+        if (await bot.get_my_name()).name != NAME: await bot.set_my_name(NAME)
+    async def short():
+        if (await bot.get_my_short_description()).short_description != ABOUT_SHORT: await bot.set_my_short_description(ABOUT_SHORT)
+    async def long():
+        if (await bot.get_my_description()).description != ABOUT_LONG: await bot.set_my_description(ABOUT_LONG)
+    async def photo():
+        if (await bot.get_user_profile_photos(bot.id)).total_count == 0:
+            await bot.set_my_profile_photo(InputProfilePhotoStatic((HERE / "assets/avatar.jpg").read_bytes()))
+    for f in (name, short, long, photo): await step(f)
+
+async def stop(app):
+    for t in app.bot_data["tasks"]: t.cancel()
+
+async def cmd_balance(u, c):
+    if await ready(u): await shop(u)
+async def cmd_card(u, c):
+    if await ready(u): await show_card(u)
+
+def build(token):
+    a = Application.builder().token(token).concurrent_updates(True).post_init(setup).post_stop(stop).build()
+    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
+    a.add_handler(CallbackQueryHandler(on_button))
+    a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
+    a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    a.add_handler(MessageHandler(filters.VOICE | filters.VIDEO | filters.AUDIO, other))
+    a.add_error_handler(on_error)
+    return a
+
+if __name__ == "__main__":
+    db = Store(env("DB_PATH", "/data/doctor.db"), env("MEDCARD_KEY", ""))
+    ai = AsyncOpenAI(api_key=os.environ["OPENAI_API_KEY"], base_url=BASE, timeout=240, max_retries=0)
+    build(os.environ["TELEGRAM_BOT_TOKEN"]).run_polling(drop_pending_updates=False)

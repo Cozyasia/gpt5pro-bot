@@ -11,6 +11,8 @@ COPY --from=telegram-builder /build/telegram-bot-api /usr/local/bin/telegram-bot
 WORKDIR /app
 COPY . .
 RUN pip install --no-cache-dir -r requirements.txt
+# Доктор Пульс: свои библиотеки, чтобы версии не пересекались с Neyronix.
+RUN python -m venv /opt/doctor && /opt/doctor/bin/pip install --no-cache-dir -r doctor_puls/requirements.txt
 # Vocal stem for lip-sync (neyrobot_prod/vocal_separation_local.py): open UVR MDX-Net model, checksum-pinned.
 RUN python -c "import hashlib,os,urllib.request; os.makedirs('/app/models',exist_ok=True); p='/app/models/UVR_MDXNET_1_9703.onnx'; urllib.request.urlretrieve('https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR_MDXNET_1_9703.onnx', p); h=hashlib.sha256(open(p,'rb').read()).hexdigest(); assert h=='229ad3bb96a037e89d8ed86732d6d3675856e6a07c3e3f02896eac01ec7ee4be', h"
 # Face size of sung shots (neyrobot_prod/shot_qc.face_share): OpenCV YuNet sees turned faces Haar misses.
