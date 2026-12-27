@@ -195,6 +195,42 @@ def test_asks_before_charging():
 def test_otc_has_no_prescription_note():
     assert core.RX_NOTE not in core.parse_answer("[[РАЗБОР]] Безрецептурные препараты по инструкции")[0] and core.RX_NOTE in core.parse_answer("[[РАЗБОР]] Рецептурные препараты")[0]
 
+META = json.dumps({"title": "Рентген кисти", "category": "imaging", "summary": "итог"})
+def analyse(name, uid=1):
+    s = bot.S[uid]; s.clear(); s.pending = [{"type": "text", "text": "болит правая кисть"}]; s.files = [{"name": "a.jpg", "mime": "image/jpeg", "data": "YWJj"}]
+    bot.db.give(uid, 50); fake("[[РАЗБОР]]\nсмотрю\n" + (f"[[ПАЦИЕНТ: {name}]]" if name else "")); u = press("now", uid); fake(META); return u
+def buy(item, uid=1):
+    o = bot.db.new_order(uid, item, 1, "yoo"); bot.db.bind(o, o); assert bot.db.paid(o, pay.ITEMS); asyncio.run(bot.paid_note(CTX.bot, bot.db.order(o)))
+def names(uid=1): return [n for _, n in bot.db.profiles(uid)]
+
+def test_card_from_name_through_payment():
+    press("ok"); u = analyse("Иванов Д. С."); assert "медкарту на Иванов Д. С." in all_text(u) and "[[" not in all_text(u)
+    u = press("mk:me"); assert "отложил" in all_text(u) and not bot.db.user(1)["card_consent"] and not bot.db.docs(1)
+    bot.S.clear(); buy("c100"); assert not bot.db.docs(1)
+    buy("plus"); assert names() == ["Иванов Д. С."] and bot.db.docs(1)[0]["meta"]["title"] == "Рентген кисти" and bot.db.doc(1, bot.db.docs(1)[0]["id"])["files"]
+    buy("plus"); assert len(bot.db.docs(1)) == 1
+    press("ok"); u = analyse("Иванов Дмитрий"); assert "Сохранить этот разбор" in all_text(u); press("mk:has"); press("mk:has"); assert len(bot.db.docs(1)) == 2
+    analyse("Петрова А."); u = press("save"); assert "Петрова" in all_text(u); assert "подписку Про" in all_text(press("mk:kin")) and len(names()) == 1
+    buy("pro"); assert names() == ["Иванов Д. С.", "Петрова А."] and len(bot.db.docs(1)) == 1
+
+def test_card_keeps_diary_with_owner_and_refusal():
+    press("ok"); press("d:open"); press("d:bp"); say("120/80"); analyse("Петрова А."); buy("plus"); assert "не сохраняю" in all_text(press("mk:no")) and not names()
+    press("mk:kin"); assert names() == ["Я", "Петрова А."] and not bot.db.diary(1) and len(bot.db.docs(1)) == 1
+    bot.db.choose(1, bot.db.profiles(1)[0][0]); assert len(bot.db.diary(1)) == 1
+
+def test_no_offer_when_urgent_and_names():
+    press("ok"); bot.S[1].pending = [{"type": "text", "text": "давит в груди"}]; fake("[[РАЗБОР]]\nПозвоните 103 или 112 прямо сейчас\n[[ПАЦИЕНТ: Иванов И.]]"); assert "медкарту" not in all_text(press("now"))
+    assert core.same_person("Иванова А. П.", "иванова анна") and not core.same_person("Иванова А.", "Иванова М.") and not core.same_person("Я", "Иванов")
+    assert core.patient("[[ПАЦИЕНТ: <b>x]]") == "" and core.patient("нет") == ""
+
+def test_card_retry_after_failure(monkeypatch):
+    press("ok"); analyse("Иванов И."); press("mk:me"); real = bot.file_doc
+    monkeypatch.setattr(bot, "file_doc", AsyncMock(side_effect=RuntimeError())); buy("plus"); assert "нажмите ещё раз" in CTX.bot.send_message.call_args.args[1] and not bot.db.docs(1)
+    monkeypatch.setattr(bot, "file_doc", real); u = upd(1); u.callback_query.data = "mk:retry"; u.get_bot = lambda: CTX.bot; asyncio.run(bot.on_button(u, CTX)); assert len(bot.db.docs(1)) == 1 and names() == ["Иванов И."]
+
+def test_draft_deleted_on_wipe():
+    press("ok"); analyse("Иванов И."); press("mk:me"); u = upd(1); asyncio.run(bot.wipe(u, CTX)); assert bot.db.take_draft(1) is None
+
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
     u = upd(1, "/give 1 500"); asyncio.run(bot.owner(u, N(args=["1", "500"]))); assert bot.db.user(1)["credits"] == 0

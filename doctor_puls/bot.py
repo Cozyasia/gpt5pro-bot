@@ -87,7 +87,7 @@ HELLO = (f"👋 Здравствуйте! Я {NAME}, ИИ-доктор.\n\nРа�
          "• я робот, а не живой врач;\n"
          "• сообщения и файлы обрабатывает внешний ИИ-сервис, серверы могут быть за рубежом;\n"
          f"• переписка стирается из бота через {TTL//3600} ч; дольше хранится только то, что вы сами сохраните в медкарту или дневник;\n"
-         "• закройте ФИО и номер полиса на документах;\n"
+         "• номер полиса и адрес на документах закройте. Фамилию можно оставить: по ней я предложу медкарту;\n"
          "• если вам плохо прямо сейчас, звоните 103 или 112.")
 ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
            f"3️⃣ Выберите разбор:\n⚡ быстрый, {SMALL} кредитов: показатели простыми словами\n🔬 глубокий, {PRICE} кредитов: возможные причины, что делать, увеличение снимков и вторая проверка\n"
@@ -218,6 +218,7 @@ async def think(u, c, s, text, kind=""):
             except Exception as e: log.error("check: %s", type(e).__name__); raw += "\n\n**🔬 Вторая проверка** не выполнилась: сервис не ответил. Сверьте цифры с бланком сами."
         if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
         s.history += [msg, {"role": "assistant", "content": raw}]
+        s.patient = core.patient(raw) or s.patient
         body, is_report = core.parse_answer(raw, kind not in ("rx", "prep")); is_report = is_report or bool(kind)
         if is_report: s.report, s.saved, s.kind = body, False, kind or "deep"
         s.new = not is_report
@@ -235,7 +236,10 @@ async def think(u, c, s, text, kind=""):
         t.cancel(); s.busy = False
         if hid: db.settle(hid, done)
     if done and kind == "prep": await send_pdf(u, s)
-    if done and is_report and kind in ("", "deep") and db.user(uid)["autosave"] and plan(uid): await save(u, s)
+    if done and is_report and kind != "prep" and db.f and not core.is_urgent(s.report):    # в опасной ситуации карту не предлагаем
+        a = db.user(uid)
+        if kind in ("", "deep") and a["autosave"] and plan(uid): await save(u, s)
+        elif kind in ("deep", "quick", "rx") and s.offered != (s.patient or "-") and (s.patient or not a["card_consent"]): s.offered = s.patient or "-"; await offer(u, s)
 
 def choose(quick=True):
     return kb(*([[(f"⚡ Быстрая расшифровка · {SMALL} кр.", "quick")]] if quick else []), [(f"🔬 Глубокая расшифровка · {PRICE} кр.", "now")])
@@ -265,7 +269,7 @@ def told(s):
     return any((len(x) > 8 or core.is_danger(x)) and x not in TASK.values() and not x.startswith(("Документ пациента:", "(Показаны", "Снимок вырезан", "Увеличено")) for x in said)
 
 ASK = {"prep": "📝 К какому врачу идёте и что хотите выяснить? Напишите или скажите голосом. Добавьте жалобы, лекарства и аллергии, если ещё не рассказывали. Можно прислать анализы.",
-       "rx": "💊 Пришлите фото назначения или рецепта либо перечислите лекарства. Добавьте, что ещё принимаете и на что есть аллергия: так я проверю сочетания. ФИО закройте."}
+       "rx": "💊 Пришлите фото назначения или рецепта либо перечислите лекарства. Добавьте, что ещё принимаете и на что есть аллергия: так я проверю сочетания."}
 def go(kind): return kb([({"prep": "📝 Составить лист", "rx": "💊 Разобрать назначения"}[kind] + f" · {SMALL} кр.", kind)])
 async def ask_for(u, s, kind):
     s.wait = kind
@@ -339,19 +343,70 @@ async def show_docs(u, docs, title):
     await u.effective_message.reply_text(title if docs else title + "\n\nПока пусто.", reply_markup=kb(*rows, BACK))
 
 async def save(u, s):
+    """Кнопка «В медкарту» и автосохранение. Чужую фамилию в открытый профиль молча не пишем."""
     m, uid = u.effective_message, u.effective_user.id; a = db.user(uid)
-    if not db.f or not plan(uid) or not a["card_consent"]: await show_card(u); return
+    if not db.f: await show_card(u); return
     if not s.report: await m.reply_text("Сохранять пока нечего."); return
     if s.saved: await m.reply_text("Это заключение уже в медкарте."); return
-    s.saved = True; text, files = s.report, list(s.files)
+    now = dict(db.profiles(uid)).get(a["profile"], "")
+    if not plan(uid) or not a["card_consent"] or (s.patient and not core.same_person(now, s.patient)): await offer(u, s); return
+    s.saved = True; d = {"report": s.report, "files": s.files}; s.files = []
+    await file_doc(m.reply_text, uid, d)
+
+async def file_doc(send, uid, d):
+    text = d["report"]
     try:
         raw = await ask_ai(MODEL_EXTRACT, [{"role": "system", "content": core.EXTRACT}, {"role": "user", "content": text}], 5000, response_format={"type": "json_object"})
         meta = core.clean_meta(json.loads(raw))
     except Exception as e:
         log.error("extract error: %s", type(e).__name__); meta = core.clean_meta({"title": "Приём", "category": "visit", "summary": text[:400]})
     if not db.user(uid)["card_consent"]: return
-    did = await asyncio.to_thread(db.add_doc, uid, meta, text, files); s.files = []
-    await m.reply_text(f"✅ Сохранено: {meta['title'] or 'Запись'}\nПоказателей: {len(meta['measurements'])}", reply_markup=kb([("Открыть", f"cd:{did}"), ("📁 Карта", "card")]))
+    did = await asyncio.to_thread(db.add_doc, uid, meta, text, d["files"]); who = dict(db.profiles(uid)).get(db.user(uid)["profile"], "Я")
+    await send(f"✅ Сохранено в медкарту\n👤 {who}\n{meta['title'] or 'Запись'}, показателей: {len(meta['measurements'])}", reply_markup=kb([("Открыть", f"cd:{did}"), ("📁 Карта", "card")]))
+
+CARD_NOTE = ("Записи и файлы зашифрованы и лежат на сервере бота, он может быть за рубежом. Прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент. "
+             "Карту близкого создавайте с его согласия.")
+async def offer(u, s):
+    """Предложить медкарту на человека с документа. Ответ «да» здесь же даёт согласие на хранение."""
+    m, uid = u.effective_message, u.effective_user.id; n = s.patient
+    if any(core.same_person(x, n) for _, x in db.profiles(uid)) and db.user(uid)["card_consent"]:
+        await m.reply_text(f"📁 Сохранить этот разбор в медкарту: {n}?", reply_markup=kb([("✅ Да", "mk:has"), ("Не сейчас", "mk:no")])); return
+    await m.reply_text((f"📁 Создать медкарту на {n} и сохранить туда этот разбор с файлами?" if n else "📁 Создать медкарту и сохранить туда этот разбор с файлами?") +
+        "\n\nПотом я смогу сравнивать новые результаты с этими и показывать динамику.\n\n" + CARD_NOTE, reply_markup=kb([("✅ Да, это я", "mk:me"), ("✅ Да, это близкий", "mk:kin")], [("Не сейчас", "mk:no")]))
+
+async def make_card(u, s, who):
+    m, uid = u.effective_message, u.effective_user.id
+    if who == "no": await m.reply_text("Хорошо, не сохраняю. Передумаете: кнопка «📁 В медкарту» под разбором."); return
+    if who == "retry": await resume_card(u.get_bot(), uid); return
+    if who not in ("me", "kin", "has"): return
+    if s.saved: await m.reply_text("Это заключение уже в медкарте."); return
+    if not s.report: await m.reply_text("Этот разбор уже стёрт из памяти. Пришлите документ ещё раз."); return
+    if not db.f: await m.reply_text("Медкарта пока не подключена."); return
+    s.saved = True; d = {"who": who, "name": s.patient, "report": s.report, "files": s.files}; s.files = []
+    await finish_card(m.reply_text, uid, d)
+
+async def finish_card(send, uid, d):
+    """Создать профиль и сохранить разбор. Не хватает подписки: черновик ждёт оплаты, потом сюда вернёт paid_note."""
+    ps = db.profiles(uid); used_ = db.used_profiles(uid); name = d["name"] or ("Я" if d["who"] == "me" else "Близкий")
+    pid = next((i for i, x in ps if core.same_person(x, name)), 0)
+    if not pid and d["who"] == "me": pid = next((i for i, x in ps if x == "Я"), 0)
+    need_pro = bool(used_ - {pid}) and pid not in used_
+    have = plan(uid)
+    if not have or (need_pro and have != "pro"):
+        await asyncio.to_thread(db.put_draft, uid, d); I = pay.ITEMS
+        rows = ([] if need_pro else [[(f"⭐ Плюс · {I['plus']['rub']} ₽", "buy:plus")]]) + [[(f"👑 Про · {I['pro']['rub']} ₽", "buy:pro")]]
+        await send(("👥 Медкарта для второго человека входит в подписку Про." if need_pro else "📁 Медкарта входит в подписку.") +
+                   "\n\nРазбор я отложил. Как только оплата пройдёт, сам создам карту и сохраню его. Храню черновик 2 дня.\n\n" +
+                   ("" if need_pro else f"⭐ Плюс на 30 дней: {I['plus']['credits']} кредитов и медкарта на одного человека\n") + f"👑 Про на 30 дней: {I['pro']['credits']} кредитов и медкарта для всей семьи", reply_markup=kb(*rows)); return
+    if not pid and len(ps) >= 6: await send("Можно вести до 6 профилей. Удалите лишнее и попробуйте снова."); return
+    if not db.user(uid)["card_consent"]: db.set(uid, "card_consent", int(time.time()))
+    if pid:
+        db.choose(uid, pid)
+        if d["who"] == "me" and d["name"] and dict(ps)[pid] == "Я": db.rename(uid, pid, d["name"])
+    else:
+        if d["who"] == "kin" and not ps and db.diary(uid): db.add_profile(uid, "Я")   # дневник остаётся за владельцем
+        db.add_profile(uid, name, d["who"] == "me")
+    await file_doc(send, uid, d)
 
 async def card_button(u, c, s, d):
     m, uid = u.effective_message, u.effective_user.id
@@ -435,7 +490,15 @@ async def pay_button(u, c, d):
 
 async def paid_note(bot, o):
     it = pay.ITEMS[o["item"]]
-    await bot.send_message(o["uid"], f"✅ Оплата прошла: {it['title']}.\nНачислено {it['credits']} кредитов, баланс: {db.user(o['uid'])['credits']}." + ("\n📁 Медкарта открыта." if it.get("plan") else ""))
+    await bot.send_message(o["uid"], f"✅ Оплата прошла: {it['title']}.\nНачислено {it['credits']} кредитов, баланс: {db.user(o['uid'])['credits']}." + ("\n📁 Медкарта доступна." if it.get("plan") else ""))
+    if it.get("plan") and db.f: await resume_card(bot, o["uid"])
+
+async def resume_card(bot, uid):
+    """Оплатили подписку: достаём отложенный разбор. При сбое черновик возвращается."""
+    d = await asyncio.to_thread(db.take_draft, uid)
+    if not d: return
+    try: await finish_card(lambda t, **k: bot.send_message(uid, t, **k), uid, d)
+    except Exception as e: log.error("resume card: %s", type(e).__name__); await asyncio.to_thread(db.put_draft, uid, d); await bot.send_message(uid, "Оплата на месте, но сохранить разбор в медкарту не получилось. Он у меня, нажмите ещё раз.", reply_markup=kb([("🔄 Сохранить", "mk:retry")]))
 
 async def pay_loop(bot):
     while True:
@@ -495,7 +558,7 @@ async def handle(u, c, s, t):
     m, uid = u.effective_message, u.effective_user.id
     if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY): s.wait = ""
     if t == START: await new_visit(u, s)
-    elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Рентген и другие снимки я тоже смотрю: лучше отправить их файлом, без сжатия, и без бликов. ФИО и номер полиса закройте.")
+    elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Рентген и другие снимки я тоже смотрю: лучше отправить их файлом, без сжатия, и без бликов. Номер полиса и адрес закройте.")
     elif t == PDF: await send_pdf(u, s)
     elif t == CARD: await show_card(u)
     elif t == BAL: await shop(u)
@@ -519,7 +582,7 @@ async def handle(u, c, s, t):
 
 async def wipe(u, c):
     if not await allowed(u): return
-    uid = u.effective_user.id; S.pop(uid, None); a = db.user(uid); has = " Медкарта осталась." * bool(a["card_consent"]) + " Дневник остался." * bool(a["diary_consent"])
+    uid = u.effective_user.id; S.pop(uid, None); a = db.user(uid); db.take_draft(uid) if db.f else None; has = " Медкарта осталась." * bool(a["card_consent"]) + " Дневник остался." * bool(a["diary_consent"])
     await u.effective_message.reply_text("Переписка удалена из памяти бота. Сообщения в этом чате удалите сами." + has + " Чтобы начать заново, нажмите /start.")
 
 async def on_file(u, c):
@@ -561,6 +624,7 @@ async def on_button(u, c):
     elif d == "goprep": await ask_for(u, s, "prep")
     elif d.startswith("d:"): await diary_button(u, s, d)
     elif d == "save": await save(u, s)
+    elif d.startswith("mk:"): await make_card(u, s, d[3:])
     elif d == "rem": await q.message.reply_text("Когда напомнить?", reply_markup=kb([("Через неделю", "rd:7"), ("Через месяц", "rd:30")], [("Через 3 месяца", "rd:90")]))
     elif d in ("rd:7", "rd:30", "rd:90"): db.remind(uid, int(d[3:])); await q.message.reply_text("⏰ Хорошо, напомню.")
     elif d.startswith("c"): await card_button(u, c, s, d)

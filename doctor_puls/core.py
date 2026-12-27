@@ -43,24 +43,39 @@ class Session:
     wait: str = ""
     kind: str = ""
     asked: bool = False
+    patient: str = ""
+    offered: str = ""
     zoomed: set = field(default_factory=set)
     consent: bool = False
     busy: bool = False
     seen: float = field(default_factory=time.time)
     def clear(self):
         self.history.clear(); self.pending.clear(); self.report = ""
-        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.asked = False; self.zoomed = set()
+        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.asked = False; self.patient = self.offered = ""; self.zoomed = set()
 
 def parse_answer(raw, rx_note=True):
     """-> (текст, это_разбор). Приписки ставит код, а не модель."""
     report = "[[РАЗБОР]]" in raw
     rx = rx_note and ("[[РЕЦЕПТ]]" in raw or bool(re.search(r"\bрецептурн", raw.lower())))
-    text = re.sub(r"\[\[(РАЗБОР|РЕЦЕПТ|ГОТОВО)\]\]", "", raw).strip()
+    text = re.sub(r"\[\[(РАЗБОР|РЕЦЕПТ|ГОТОВО|ПАЦИЕНТ)[^\]]*\]\]", "", raw).strip()
     if report or rx or len(text) > 700:
         long = len(text) > 700
         text += "\n\n" + (RX_NOTE + "\n\n" if rx else "") + NOTE
         report = report or long
     return text, report
+
+def patient(raw):
+    m = re.search(r"\[\[ПАЦИЕНТ:\s*([^\]]{2,60})\]\]", raw)
+    n = re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    return n if re.fullmatch(r"[A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё .\-]+", n) else ""
+
+def same_person(a, b):
+    """«Иванова А. П.» и «Иванова Анна» считаем одним человеком, «Иванова А.» и «Иванова М.» разными."""
+    w = lambda x: re.findall(r"[a-zа-я\-]+", x.lower().replace("ё", "е"))
+    a, b = w(a), w(b)
+    return bool(a and b) and a[0] == b[0] and all(x[0] == y[0] and (min(len(x), len(y)) == 1 or x == y) for x, y in zip(a[1:], b[1:]))
+
+def is_urgent(text): return bool(re.search(r"\b(103|112)\b", text[:250]))
 
 def chunks(text, size=3500):
     out, cur = [], ""

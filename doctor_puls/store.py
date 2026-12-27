@@ -26,6 +26,7 @@ class Store:
             CREATE INDEX IF NOT EXISTS docs_i ON docs(uid, profile, ts);
             CREATE TABLE IF NOT EXISTS diary(id INTEGER PRIMARY KEY, uid INTEGER, profile INTEGER, body BLOB, ts INTEGER);
             CREATE INDEX IF NOT EXISTS diary_i ON diary(uid, profile, ts);
+            CREATE TABLE IF NOT EXISTS drafts(uid INTEGER PRIMARY KEY, body BLOB, ts INTEGER);
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
             if "diary_consent" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
                 c.execute("ALTER TABLE users ADD COLUMN diary_consent INTEGER DEFAULT 0")
@@ -115,11 +116,23 @@ class Store:
         if not self.profiles(uid): self.add_profile(uid, "Я")
     def profiles(self, uid):
         with self.db() as c: return [(r["id"], self.dec(r["name"])) for r in c.execute("SELECT * FROM profiles WHERE uid=? ORDER BY id", (uid,))]
-    def add_profile(self, uid, name):
+    def add_profile(self, uid, name, own=True):
         with self.db() as c:
             pid = c.execute("INSERT INTO profiles(uid,name) VALUES(?,?)", (uid, self.enc(name[:40]))).lastrowid
             c.execute("UPDATE users SET profile=? WHERE id=?", (pid, uid))
-            c.execute("UPDATE diary SET profile=? WHERE uid=? AND profile=0", (pid, uid)); return pid
+            if own: c.execute("UPDATE diary SET profile=? WHERE uid=? AND profile=0", (pid, uid))
+            return pid
+    def rename(self, uid, pid, name):
+        with self.db() as c: c.execute("UPDATE profiles SET name=? WHERE id=? AND uid=?", (self.enc(name[:40]), pid, uid))
+    def used_profiles(self, uid):
+        with self.db() as c: return {r[0] for r in c.execute("SELECT DISTINCT profile FROM docs WHERE uid=?", (uid,))}
+    # --- черновик разбора: ждёт оплаты подписки не дольше 2 дней
+    def put_draft(self, uid, d):
+        with self.db() as c: c.execute("INSERT OR REPLACE INTO drafts VALUES(?,?,?)", (uid, self.enc(d), int(time.time())))
+    def take_draft(self, uid):
+        with self.db() as c:
+            r = c.execute("SELECT body FROM drafts WHERE uid=? AND ts>?", (uid, int(time.time()) - 2 * DAY)).fetchone()
+            c.execute("DELETE FROM drafts WHERE uid=?", (uid,)); return self.dec(r["body"]) if r else None
     def choose(self, uid, pid):
         if pid in dict(self.profiles(uid)): self.set(uid, "profile", pid)
     def add_doc(self, uid, meta, report, files):
@@ -140,7 +153,7 @@ class Store:
         with self.db() as c: c.execute("DELETE FROM docs WHERE uid=? AND id=?", (uid, did))
     def del_card(self, uid):
         with self.db() as c:
-            for t in ("docs", "profiles", "reminders", "diary"): c.execute(f"DELETE FROM {t} WHERE uid=?", (uid,))
+            for t in ("docs", "profiles", "reminders", "diary", "drafts"): c.execute(f"DELETE FROM {t} WHERE uid=?", (uid,))
             c.execute("UPDATE users SET card_consent=0,autosave=0,profile=0,diary_consent=0 WHERE id=?", (uid,))
     # --- дневник
     def diary_add(self, uid, k, v, n):
@@ -156,5 +169,6 @@ class Store:
         with self.db() as c: c.execute("INSERT INTO reminders(uid,due) VALUES(?,?)", (uid, int(time.time()) + days * DAY))
     def due(self):
         with self.db() as c:
+            c.execute("DELETE FROM drafts WHERE ts<?", (int(time.time()) - 2 * DAY,))
             r = [dict(x) for x in c.execute("SELECT * FROM reminders WHERE due<=? LIMIT 50", (int(time.time()),))]
             c.executemany("DELETE FROM reminders WHERE id=?", [(x["id"],) for x in r]); return r
