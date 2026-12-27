@@ -242,8 +242,8 @@ def test_profile():
     b.get_my_name = AsyncMock(return_value=N(name="x")); b.set_my_name = AsyncMock(side_effect=RuntimeError)
     b.get_my_short_description = AsyncMock(return_value=N(short_description=bot.ABOUT_SHORT)); b.set_my_short_description = AsyncMock()
     b.get_my_description = AsyncMock(return_value=N(description="")); b.set_my_description = AsyncMock()
-    b.get_user_profile_photos = AsyncMock(return_value=N(total_count=0)); b.set_my_profile_photo = AsyncMock()
-    asyncio.run(bot.profile(b))
+    b.set_my_profile_photo = AsyncMock()
+    asyncio.run(bot.profile(b)); asyncio.run(bot.profile(b)); assert b.set_my_profile_photo.await_count == 1
     assert b.set_my_description.called and b.set_my_profile_photo.called and not b.set_my_short_description.called
     assert len(bot.ABOUT_SHORT) <= 120 and len(bot.ABOUT_LONG) <= 512
     assert len(bot.ABOUT_LONG.encode('utf-16-le')) // 2 <= 512 and len(bot.HELLO) <= 1024

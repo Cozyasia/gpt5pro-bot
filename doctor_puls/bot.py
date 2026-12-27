@@ -1,4 +1,4 @@
-import asyncio, base64, io, json, logging, os, time
+import asyncio, base64, hashlib, io, json, logging, os, time
 from collections import Counter
 from pathlib import Path
 from openai import AsyncOpenAI
@@ -675,8 +675,10 @@ async def profile(bot):
     async def long():
         if (await bot.get_my_description()).description != ABOUT_LONG: await bot.set_my_description(ABOUT_LONG)
     async def photo():
-        if (await bot.get_user_profile_photos(bot.id)).total_count == 0:
-            await bot.set_my_profile_photo(InputProfilePhotoStatic((HERE / "assets/avatar.jpg").read_bytes()))
+        # меняем один раз на каждую новую картинку: поставленный вручную аватар при перезапуске не трогаем
+        pic = (HERE / "assets/avatar.jpg").read_bytes(); mark = Path(db.path).parent / ".avatar"; h = hashlib.sha256(pic).hexdigest()
+        if mark.exists() and mark.read_text() == h: return
+        await bot.set_my_profile_photo(InputProfilePhotoStatic(pic)); mark.write_text(h)
     for f in (name, short, long, photo): await step(f)
 
 async def stop(app):
