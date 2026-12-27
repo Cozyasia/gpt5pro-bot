@@ -115,6 +115,27 @@ def test_pay(prov, monkeypatch):
     st["sum"] = "99.00"; press("chk:" + o); press("chk:" + o)
     assert bot.db.user(1)["credits"] == 150 and CTX.bot.send_message.await_count == 1
 
+def test_zoom_scan():
+    from PIL import Image
+    im = Image.new("RGB", (1000, 800), "gray"); im.paste("white", (500, 200, 900, 700)); data = core.jpeg(im)
+    c = core.crop(im, [500, 250, 900, 875], pad=0); assert max(c.size) == 1800 and abs(c.width / c.height - 0.8) < 0.02
+    for bad in ([1, 1, 5, 5], ["a", 0, 1, 1], [900, 0, 100, 1000], None): assert core.crop(im, bad) is None
+    press("ok"); s = bot.S[1]; s.pending = [core.image_part(data)]
+    seen = []
+    async def create(**k):
+        seen.append(k); t = str(k["messages"][-1])
+        a = json.dumps({"kind": "scan", "what": "рентген кисти", "regions": [{"name": "кисть", "box": [500, 250, 900, 875]}]}) if len(seen) == 1 else json.dumps({"kind": "scan", "regions": [{"name": "запястье", "box": [200, 400, 700, 800]}, {"name": "x", "box": [0, 0, 1, 1]}]}) if len(seen) == 2 else "[[РАЗБОР]]\nВижу линию."
+        return N(choices=[N(message=N(content=a))])
+    bot.ai = N(chat=N(completions=N(create=create)))
+    u = press("now"); assert "Вижу линию" in all_text(u) and len(seen) == 3
+    last = seen[2]["messages"][-1]["content"]; assert sum(p["type"] == "image_url" for p in last) == 3 and "запястье" in str([p for p in last if p["type"] == "text"])
+    assert seen[2]["model"] == bot.MODEL
+
+def test_zoom_failure_keeps_report():
+    from PIL import Image
+    press("ok"); bot.S[1].pending = [core.image_part(core.jpeg(Image.new("RGB", (300, 300))))]
+    fake("[[РАЗБОР]]\nготово"); assert "готово" in all_text(press("now")) and bot.db.user(1)["credits"] == 0
+
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
     u = upd(1, "/give 1 500"); asyncio.run(bot.owner(u, N(args=["1", "500"]))); assert bot.db.user(1)["credits"] == 0

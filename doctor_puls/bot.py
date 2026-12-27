@@ -24,7 +24,7 @@ TTL = int(env("SESSION_HOURS", "3")) * 3600
 SUPPORT = env("SUPPORT_USERNAME", "")
 HERE = Path(__file__).parent
 PROMPT = (HERE / "prompt.txt").read_text("utf-8").replace("{bot_name}", NAME)
-CHAT_MODE = "\n\nСЕЙЧАС: режим беседы. Заключение бот пока не просит. Если человек просит заключение или разбор документов, ответь одной фразой и поставь [[ГОТОВО]]. Опасный признак: отвечай сразу и полностью."
+CHAT_MODE = "\n\nСЕЙЧАС: режим беседы. Заключение бот пока не просит. Если человек просит заключение или разбор документов, ответь одной фразой и поставь [[ГОТОВО]]. Опасный признак: отвечай сразу и полностью. Если прислали снимок, не отказывайся: скажи, что это за снимок и сторона, спроси одно самое важное, если этого не хватает (где болит, была ли травма), предложи подробный разбор с увеличением и поставь [[ГОТОВО]]."
 REPORT_MODE = "\n\nСЕЙЧАС: бот просит заключение. Дай его по имеющимся данным."
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -105,6 +105,34 @@ def history_from_card(uid):
     last = "\n".join(f"{d['meta'].get('date','')} {d['meta'].get('title','')}: {d['meta'].get('summary','')}" for d in docs[:6])
     return ("Из медкарты выбранного профиля. Сравни с новыми данными, если это тот же человек.\n" + last + "\n" + "\n".join(t[:40]))[:7000] if docs else ""
 
+async def zoom(s, files, question):
+    """Снимки из новых и прошлых сообщений: вырезать и увеличить. Сбой не мешает заключению."""
+    imgs = [p for m in s.history if m["role"] == "user" for p in m["content"] if p["type"] == "image_url"] + [p for p in files if p["type"] == "image_url"]
+    out = []
+    async def find(im, task):
+        raw = await ask_ai(MODEL_EXTRACT, [{"role": "system", "content": core.LOCATE}, {"role": "user", "content": [core.image_part(await asyncio.to_thread(core.jpeg, im)), {"type": "text", "text": task}]}], 3000, response_format={"type": "json_object"})
+        return core.parse_regions(raw, 4)
+    for p in imgs[-4:]:
+        key = hash(p["image_url"]["url"])
+        if key in s.zoomed: continue
+        try:
+            im = await asyncio.to_thread(core.part_image, p)
+            kind, what, areas = await find(im, core.FIND_SCAN)
+            s.zoomed.add(key)
+            if kind != "scan": continue
+            for name, box in areas[:3] or [("снимок", [0, 0, 1000, 1000])]:
+                scan = await asyncio.to_thread(core.crop, im, box)
+                if scan is None: continue
+                out += [{"type": "text", "text": f"Снимок вырезан из фото: {what or name}"}, core.image_part(await asyncio.to_thread(core.jpeg, scan))]
+                _, _, detail = await find(scan, core.FIND_DETAIL + " Вопрос: " + question[:600])
+                for n, b in detail:
+                    z = await asyncio.to_thread(core.crop, scan, b, 0.04, 1800, core.is_bones(what))
+                    if z is not None: out += [{"type": "text", "text": f"Увеличено{', контраст усилен' if core.is_bones(what) else ''}: {n}"}, core.image_part(await asyncio.to_thread(core.jpeg, z))]
+        except Exception as e: log.error("zoom: %s", type(e).__name__)
+        if len(out) >= 24: break
+    log.info("zoom images=%d crops=%d", len(imgs), len(out) // 2)
+    return out
+
 async def think(u, c, s, text, report=False):
     m, uid = u.effective_message, u.effective_user.id
     if core.is_crisis(text): await m.reply_text(core.CRISIS)
@@ -120,10 +148,14 @@ async def think(u, c, s, text, report=False):
     s.busy = True
     files, s.pending = s.pending, []
     extra = history_from_card(uid) if report else ""
-    msg = {"role": "user", "content": files + ([{"type": "text", "text": extra}] if extra else []) + [{"type": "text", "text": text}]}
     t = asyncio.create_task(typing(c.bot, m.chat_id)); done = False
     try:
-        if report: await m.reply_text("🔎 Готовлю заключение, обычно это 1-2 минуты.")
+        crops = []
+        if report:
+            await m.reply_text("🔎 Готовлю заключение, обычно это 1-3 минуты.")
+            said = " ".join(p["text"] for h in s.history[-12:] if h["role"] == "user" for p in h["content"] if p["type"] == "text")
+            crops = await zoom(s, files, said + " " + " ".join(p["text"] for p in files if p["type"] == "text"))
+        msg = {"role": "user", "content": files + crops + ([{"type": "text", "text": extra}] if extra else []) + [{"type": "text", "text": text}]}
         raw = await ask_ai(MODEL if report else MODEL_CHAT, [{"role": "system", "content": PROMPT + (REPORT_MODE if report else CHAT_MODE)}] + s.history[-30:] + [msg], 12000 if report else 5000)
         if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
         s.history += [msg, {"role": "assistant", "content": raw}]
@@ -316,7 +348,7 @@ async def on_text(u, c):
     uid = u.effective_user.id
     if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT): s.wait = ""
     if t == START: await new_visit(u, s)
-    elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Снимайте ровно, ФИО и номер полиса закройте.")
+    elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Рентген и другие снимки я тоже смотрю: лучше отправить их файлом, без сжатия, и без бликов. ФИО и номер полиса закройте.")
     elif t == PDF: await send_pdf(u, s)
     elif t == CARD: await show_card(u)
     elif t == BAL: await shop(u)
@@ -344,7 +376,7 @@ async def on_file(u, c):
         if (f.file_size or 0) > 15_000_000: await m.reply_text("Файл больше 15 МБ. Пришлите поменьше."); return
         if mime not in ("application/pdf", "image/jpeg", "image/png", "image/webp"): await m.reply_text("Принимаю фото (JPG, PNG) и PDF."); return
         data = bytes(await (await f.get_file()).download_as_bytearray())
-        s.pending += await asyncio.to_thread(core.pdf_parts, data) if mime == "application/pdf" else [core.image_part(data, mime)]
+        s.pending += await asyncio.to_thread(core.pdf_parts, data) if mime == "application/pdf" else [core.image_part(await asyncio.to_thread(lambda: core.jpeg(core.open_image(data))))]
         if sum(len(x["data"]) for x in s.files) + len(data) < 25_000_000: s.files.append({"name": name, "mime": mime, "data": base64.b64encode(data).decode()})
     except Exception as e:
         log.error("file error: %s", type(e).__name__)

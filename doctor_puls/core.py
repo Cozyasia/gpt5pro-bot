@@ -1,5 +1,5 @@
 """Логика без Telegram: опасные признаки, разметка ответа, чтение PDF, отчёт."""
-import base64, html, io, re, time
+import base64, html, io, json, re, time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,12 +41,13 @@ class Session:
     saved: bool = False
     new: bool = True
     wait: str = ""
+    zoomed: set = field(default_factory=set)
     consent: bool = False
     busy: bool = False
     seen: float = field(default_factory=time.time)
     def clear(self):
         self.history.clear(); self.pending.clear(); self.report = ""
-        self.files = []; self.saved = False; self.new = True; self.wait = ""
+        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.zoomed = set()
 
 def parse_answer(raw):
     """-> (текст, это_разбор). Приписки ставит код, а не модель."""
@@ -75,7 +76,7 @@ def to_html(text):
     return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", html.escape(text, quote=False))
 
 def image_part(data, mime="image/jpeg"):
-    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode()}", "detail": "high"}}
 
 def pdf_parts(data, max_pages=12):
     """Текстовый PDF читаем как текст, скан превращаем в картинки."""
@@ -152,3 +153,44 @@ def trends(docs):
 def when(d):
     try: return time.mktime(time.strptime(d["meta"].get("date", ""), "%d.%m.%Y"))
     except (ValueError, OverflowError): return d["ts"]
+
+
+# --- снимки: найти на фото, вырезать, увеличить
+LOCATE = """Ты размечаешь фото для врача. Верни только JSON:
+{"kind": "scan|document|other", "what": "что за снимок, область, сторона", "regions": [{"name": "зона", "box": [x0, y0, x1, y1]}]}
+scan: рентген, КТ, МРТ, УЗИ, ЭКГ, фото кожи или раны. document: бланк или текст. Координаты от 0 до 1000 от левого верхнего угла."""
+FIND_SCAN = "Дай одну зону: сам снимок целиком, без рамки монитора, интерфейса, стола и подписей. Если снимков несколько, до 3 зон."
+FIND_DETAIL = "Это уже вырезанный снимок. Дай 2-4 зоны для увеличения: где может быть находка и что важно для вопроса. Зоны бери с запасом, примерно от четверти до половины снимка. Диагноз не ставь."
+
+def open_image(data):
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
+    im.thumbnail((3000, 3000)); return im
+
+def jpeg(im):
+    b = io.BytesIO(); im.save(b, "JPEG", quality=92); return b.getvalue()
+
+def part_image(part): return open_image(base64.b64decode(part["image_url"]["url"].split(",", 1)[1]))
+
+def crop(im, box, pad=0.04, size=1800, bones=False):
+    """Вырезка с запасом, увеличение и мягкий контраст. None, если координаты негодные."""
+    from PIL import Image, ImageFilter, ImageOps
+    try: x0, y0, x1, y1 = (min(1000.0, max(0.0, float(v))) / 1000 for v in box)
+    except (TypeError, ValueError): return None
+    if x1 - x0 < 0.03 or y1 - y0 < 0.03: return None
+    w, h = im.size
+    c = im.crop((int(max(0, x0 - pad) * w), int(max(0, y0 - pad) * h), int(min(1, x1 + pad) * w), int(min(1, y1 + pad) * h)))
+    if min(c.size) < 24: return None
+    k = min(4.0, size / max(c.size))
+    if k > 1: c = c.resize((round(c.width * k), round(c.height * k)), Image.LANCZOS)
+    if bones: c = ImageOps.autocontrast(ImageOps.grayscale(c), cutoff=0.5).filter(ImageFilter.UnsharpMask(60, 130, 0)).convert("RGB")
+    return ImageOps.autocontrast(c, cutoff=0.5, preserve_tone=True).filter(ImageFilter.UnsharpMask(2, 60, 3))
+
+def parse_regions(raw, limit):
+    try: d = json.loads(raw)
+    except ValueError: return "other", "", []
+    if not isinstance(d, dict): return "other", "", []
+    r = [(str(x.get("name") or "зона")[:80], x.get("box")) for x in d.get("regions") or [] if isinstance(x, dict) and isinstance(x.get("box"), list) and len(x["box"]) == 4]
+    return str(d.get("kind")), str(d.get("what") or "")[:200], r[:limit]
+
+def is_bones(what): return bool(re.search(r"рентген|\bкт\b|томограф|x-?ray|\bct\b", what.lower()))
