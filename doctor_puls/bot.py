@@ -97,7 +97,7 @@ TERMS = ("📄 Условия и данные\n\nКоротко о главно�
          "• На вопросы отвечает ИИ, живого врача здесь нет. Разбор это справка: он не заменяет осмотр, диагноз и назначение врача.\n"
          "• ИИ может ошибиться. Сверяйте цифры с документом, решения о лечении принимайте с врачом.\n"
          "• Решения по ответам бота принимаете вы и отвечаете за них сами.\n"
-         "• Сообщения и файлы обрабатывает OpenAI (США), база лежит на хостинге Render в Сингапуре, то есть за рубежом.\n"
+         "• Сообщения и файлы обрабатывает ИИ на зарубежных серверах, база бота тоже за рубежом. Подробности в Политике данных.\n"
          f"• Переписка стирается из бота через {TTL//3600} ч без активности или по команде /delete.\n"
          "• Медкарта и дневник хранятся в зашифрованном виде, только если вы их заведёте.\n"
          "• Документы другого человека присылайте с его согласия.\n"
@@ -664,7 +664,7 @@ async def on_button(u, c):
     if d == "ok":                            # соглашение и согласие на данные принимаются отдельно (ч. 1 ст. 9 152-ФЗ)
         if s.consent: await new_visit(u, s); return
         db.user(uid, BONUS); db.accept(uid, "offer", legal.VER, legal.sha("offer"))
-        await q.message.reply_text(legal.ASK, reply_markup=kb([("✅ Даю согласие", "okd")], [("✍️ Полный текст", "l:cons"), ("🔒 Политика", "l:priv")])); return
+        await q.message.reply_text(legal.ASK, reply_markup=kb([("✅ Согласен, начать", "okd")], [("✍️ Полный текст", "l:cons"), ("🔒 Политика", "l:priv")])); return
     if d == "okd":
         if not s.consent: db.user(uid, BONUS); db.accept(uid, "cons", legal.VER, legal.sha("cons")); db.set(uid, "terms", legal.VER); s.consent = True
         await new_visit(u, s); return
@@ -687,7 +687,7 @@ async def on_button(u, c):
 async def legal_button(u, s, k):
     m, uid = u.effective_message, u.effective_user.id
     if k in legal.DOCS:
-        ps = legal.pages(k); last = None if s.consent else kb([("✅ Даю согласие", "okd")] if k == "cons" and db.accepted(uid, "offer", legal.VER) else [("🩺 Начать", "ok")])
+        ps = legal.pages(k); last = None if s.consent else kb([("✅ Согласен, начать", "okd")] if k == "cons" and db.accepted(uid, "offer", legal.VER) else [("🩺 Начать", "ok")])
         for i, p in enumerate(ps): await m.reply_text(p, parse_mode="HTML", disable_web_page_preview=True, reply_markup=last if i == len(ps) - 1 else None)
     elif k == "del": await m.reply_text("Отозвать согласие и удалить всё: медкарту, все профили, дневник, напоминания и переписку?\n\nВосстановить их будет нельзя. Кредиты, подписка и сведения об оплате останутся.", reply_markup=kb([("🗑 Да, удалить всё", "l:dely")], [("Оставить", "terms")]))
     elif k == "dely":

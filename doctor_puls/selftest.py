@@ -239,7 +239,7 @@ def test_terms_open_before_consent():
 
 def test_two_separate_consents_and_revoke():
     import legal
-    u = raw("ok"); assert "OpenAI" in all_text(u) and not bot.S[1].consent and bot.db.accepted(1, "offer", legal.VER) and not bot.db.accepted(1, "cons", legal.VER)
+    u = raw("ok"); assert "зарубежных" in all_text(u) and "здоровье" in all_text(u) and not bot.S[1].consent and bot.db.accepted(1, "offer", legal.VER) and not bot.db.accepted(1, "cons", legal.VER)
     cr = fake("x"); say("болит"); assert not cr.called
     raw("okd"); assert bot.S[1].consent and bot.db.accepted(1, "cons", legal.VER)
     bot.db.visit_add(1, "ЛОР", [9e9]); press("l:del"); assert bot.db.reminders(1); press("l:dely"); assert not bot.db.reminders(1) and not bot.db.accepted(1, "offer", legal.VER)
