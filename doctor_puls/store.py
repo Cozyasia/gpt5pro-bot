@@ -30,6 +30,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
             if "diary_consent" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
                 c.execute("ALTER TABLE users ADD COLUMN diary_consent INTEGER DEFAULT 0")
+            if "terms" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN terms INTEGER DEFAULT 0")
+            if "body" not in [r["name"] for r in c.execute("PRAGMA table_info(reminders)")]: c.execute("ALTER TABLE reminders ADD COLUMN body BLOB")
 
     @contextmanager
     def db(self):
@@ -109,7 +111,7 @@ class Store:
     def enc(self, v): return self.f.encrypt(json.dumps(v, ensure_ascii=False).encode())
     def dec(self, b): return json.loads(self.f.decrypt(b))
     def set(self, uid, field, v):
-        assert field in ("card_consent", "autosave", "profile", "diary_consent")
+        assert field in ("card_consent", "autosave", "profile", "diary_consent", "terms")
         with self.db() as c: c.execute(f"UPDATE users SET {field}=? WHERE id=?", (v, uid))
     def open_card(self, uid):
         self.set(uid, "card_consent", int(time.time()))
@@ -167,6 +169,23 @@ class Store:
         with self.db() as c: c.execute("DELETE FROM diary WHERE uid=? AND profile=(SELECT profile FROM users WHERE id=?)", (uid, uid))
     def remind(self, uid, days):
         with self.db() as c: c.execute("INSERT INTO reminders(uid,due) VALUES(?,?)", (uid, int(time.time()) + days * DAY))
+    def visit_add(self, uid, text, dues):
+        g = secrets.token_hex(4)
+        with self.db() as c:
+            for x in dues: c.execute("INSERT INTO reminders(uid,due,body) VALUES(?,?,?)", (uid, int(x), self.enc({"t": text, "g": g})))
+        return g
+    def reminders(self, uid):
+        """Ближайшие напоминания, визит показываем одной строкой."""
+        with self.db() as c: r = c.execute("SELECT * FROM reminders WHERE uid=? ORDER BY due", (uid,)).fetchall()
+        out = {}
+        for x in r:
+            b = self.dec(x["body"]) if x["body"] else {"t": "", "g": f"n{x['id']}"}
+            out.setdefault(b["g"], {"due": x["due"], "ids": [], **b})["ids"].append(x["id"])
+        return list(out.values())
+    def remind_del(self, uid, g):
+        ids = [i for r in self.reminders(uid) if r["g"] == g for i in r["ids"]]
+        with self.db() as c: c.executemany("DELETE FROM reminders WHERE id=? AND uid=?", [(i, uid) for i in ids])
+        return bool(ids)
     def due(self):
         with self.db() as c:
             c.execute("DELETE FROM drafts WHERE ts<?", (int(time.time()) - 2 * DAY,))

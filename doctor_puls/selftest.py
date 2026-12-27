@@ -234,6 +234,27 @@ def test_draft_deleted_on_wipe():
 def test_terms_open_before_consent():
     u = press("terms"); assert "за рубежом" in all_text(u) and "103" in all_text(u) and not bot.S[1].consent and "условия" in bot.HELLO
 
+def test_visit_dates():
+    from datetime import datetime; import visit
+    now = datetime(2026, 12, 28, 14, 0, tzinfo=diary.MSK); P = lambda x: visit.parse(x, now); D = lambda x: P(x)[0].strftime("%d.%m.%Y %H:%M")
+    assert D("15 января в 10:30 кардиолог") == "15.01.2027 10:30" and P("15 января в 10:30 кардиолог")[2] == "кардиолог"
+    assert D("завтра в 9 сдать кровь") == "29.12.2026 09:00" and P("завтра в 9 сдать кровь")[2] == "сдать кровь"
+    assert D("30.12 18.45 ЛОР") == "30.12.2026 18:45" and D("в пятницу в 3 часа дня терапевт") == "01.01.2027 15:00" and D("к неврологу 5 мая") == "05.05.2027 09:00" and P("к неврологу 5 мая")[1:] == (False, "к неврологу")
+    for bad in ("кардиолог", "сегодня в 10:00", "31.02 в 10:00", "01.01.2020 10:00", "завтра в 25:00"): assert P(bad) is None, bad
+    assert [x.strftime("%d %H") for x in visit.when(P("30.12 18:45")[0], True, now)] == ["29 19", "30 16"]
+    assert [x.strftime("%d %H:%M") for x in visit.when(P("сегодня в 15:00")[0], True, now)] == ["28 14:40"]
+
+def test_visit_flow():
+    press("ok"); assert "Пока нет" in all_text(say(bot.REM)); press("r:visit"); assert "Не понял" in all_text(say("кардиолог")); u = say("послезавтра в 10:30 кардиолог")
+    assert "Записал" in all_text(u) and "кардиолог" in all_text(say(bot.REM)); rs = bot.db.reminders(1); assert len(rs) == 1 and len(rs[0]["ids"]) == 2
+    assert "кардиолог".encode() not in open(bot.db.path, "rb").read() and not bot.db.due()
+    press("r:x:" + rs[0]["g"], 3); assert bot.db.reminders(1); press("r:x:" + rs[0]["g"]); assert not bot.db.reminders(1)
+    bot.db.visit_add(1, "завтра: ЛОР", [1]); r = bot.db.due(); assert bot.db.dec(r[0]["body"])["t"] == "завтра: ЛОР"
+
+def test_consent_is_remembered():
+    press("ok"); bot.S.clear(); fake("Сколько лет?"); assert all_text(say("болит колено")) == "Сколько лет?"
+    u = upd(1); asyncio.run(bot.wipe(u, CTX)); assert say("болит").effective_message.reply_photo.called
+
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
     u = upd(1, "/give 1 500"); asyncio.run(bot.owner(u, N(args=["1", "500"]))); assert bot.db.user(1)["credits"] == 0

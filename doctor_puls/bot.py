@@ -1,12 +1,13 @@
 import asyncio, base64, hashlib, io, json, logging, os, time
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from openai import AsyncOpenAI
 from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
                       InputFile, InputProfilePhotoStatic, ReplyKeyboardMarkup, Update)
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters)
-import core, diary, pay
+import core, diary, pay, visit
 from store import CATS, NoCredits, Store
 
 env = os.environ.get
@@ -71,8 +72,8 @@ hello_id = ""
 db: Store = None
 
 START, UPLOAD, CARD, BAL, PDF, ABOUT = ("🩺 Начать приём", "📄 Загрузить анализы", "📁 Медкарта", "💎 Баланс", "📋 Заключение в PDF", "ℹ️ Как это работает")
-PREP, RX, DIARY = "📝 Подготовиться к врачу", "💊 Что назначил врач", "📓 Дневник"
-MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [DIARY, CARD], [BAL, ABOUT]], resize_keyboard=True)
+PREP, RX, DIARY, REM = "📝 Подготовиться к врачу", "💊 Что назначил врач", "📓 Дневник", "⏰ Напоминания"
+MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [ABOUT]], resize_keyboard=True)
 SMALL = int(env("SMALL_CREDITS", "20"))
 # вид -> цена, модель, режим, сообщение об ожидании, имя файла PDF, заголовок PDF
 KINDS = {
@@ -89,7 +90,8 @@ HELLO = ("💙 Когда я пригожусь\n\n"
          "🤒 Что-то болит, и непонятно, к кому идти\nРасспрошу, назову возможные причины и нужного врача\n\n"
          "💊 Выписали лекарства\nРасскажу, для чего они и как сочетаются\n\n"
          "📝 Скоро приём\nСоставлю вопросы врачу и лист с главным\n\n"
-         "👨‍👩‍👧 Важно следить за здоровьем семьи\nСохраню всё в медкарте и покажу динамику\n\n"
+         "👨‍👩‍👧 Следите за здоровьем семьи\nЗаведу медкарту на каждого, запомню анализы и покажу, что меняется (по подписке)\n\n"
+         "⏰ Боитесь забыть о приёме\nНапомню о визите к врачу накануне и за 2 часа\n\n"
          f"🎁 Дарю {BONUS} кредитов: хватит на глубокую расшифровку. Беседа и дневник бесплатны.\n\n"
          "Нажимая «Начать», вы подтверждаете, что вам есть 18, и принимаете условия.")
 TERMS = ("📄 Условия и данные\n\n"
@@ -103,7 +105,7 @@ TERMS = ("📄 Условия и данные\n\n"
 ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
            f"3️⃣ Выберите разбор:\n⚡ быстрый, {SMALL} кредитов: показатели простыми словами\n🔬 глубокий, {PRICE} кредитов: возможные причины, что делать, увеличение снимков и вторая проверка\n"
            f"📝 Подготовиться к врачу, {SMALL} кредитов: лист с фактами и вопросами в PDF\n💊 Что назначил врач, {SMALL} кредитов: для чего лекарства и как сочетаются\n"
-           "📓 Дневник бесплатно: давление, сахар, температура, боль и графики\n🎙 Можно говорить голосом\n📁 Медкарта (подписки Плюс и Про): сравню новые результаты с прошлыми\n\nПри сбое кредиты возвращаются.\n\n" + core.NOTE)
+           "📓 Дневник бесплатно: давление, сахар, температура, боль и графики\n⏰ Напоминания о визитах бесплатно\n🎙 Можно говорить голосом\n📁 Медкарта: Плюс на одного человека, Про на всю семью. Запоминаю анализы и сравниваю новые с прошлыми\n\nПри сбое кредиты возвращаются.\n\n" + core.NOTE)
 CARD_T = ("📁 Медкарта\n\nЗдесь хранятся оригиналы, разборы, показатели и назначения. Данные зашифрованы и лежат на сервере бота, он может быть за рубежом. "
           "При новом заключении прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент.\n\nСоздать её?")
 
@@ -112,6 +114,9 @@ BACK = [("⬅️ К карте", "card")]
 
 def sess(uid):
     s = S.setdefault(uid, core.Session()); s.seen = time.time(); return s
+def agreed(uid, s):
+    """Согласие с условиями помним в базе: не спрашиваем заново после паузы или перезапуска."""
+    if not s.consent and db.user(uid, BONUS)["terms"]: s.consent = True
 def plan(uid): return "pro" if uid == OWNER else db.plan(uid)
 
 async def allowed(u: Update):
@@ -132,7 +137,7 @@ async def ask_consent(u):
 
 async def ready(u):
     if not await allowed(u): return None
-    s = sess(u.effective_user.id)
+    s = sess(u.effective_user.id); agreed(u.effective_user.id, s)
     if not s.consent: await ask_consent(u); return None
     return s
 
@@ -296,6 +301,29 @@ async def send_pdf(u, s):
     fname, title = KINDS[s.kind or "deep"][4:]
     data = await asyncio.to_thread(core.report_pdf, s.report, NAME, title)
     await m.reply_document(InputFile(io.BytesIO(data), fname), caption="Сохраните файл и покажите его врачу.")
+
+# --- напоминания
+VISIT_ASK = "📅 Когда и к кому приём? Напишите или скажите голосом. Например:\n\n15 января в 10:30 кардиолог\nзавтра в 9 сдать кровь\n\nВремя московское."
+async def remind_button(u, s, d):
+    m, uid = u.effective_message, u.effective_user.id
+    if d == "r:visit":
+        if not db.f: await m.reply_text("Напоминания пока не подключены."); return
+        s.wait = "visit"; await m.reply_text(VISIT_ASK); return
+    if d == "r:check": await m.reply_text("Когда спросить о самочувствии?", reply_markup=kb([("Через неделю", "rd:7"), ("Через месяц", "rd:30")], [("Через 3 месяца", "rd:90")])); return
+    if d.startswith("r:x:"): await m.reply_text("Удалил." if db.remind_del(uid, d[4:]) else "Этого напоминания уже нет.")
+    s.wait = ""; rs = db.reminders(uid) if db.f else []
+    name = lambda r: r["t"] or "Самочувствие, " + diary.day(r["due"], "%d.%m")
+    await m.reply_text("⏰ Напоминания\n\n" + ("\n".join("• " + name(r) for r in rs[:15]) if rs else "Пока нет. О чём напомнить?"), reply_markup=kb(
+        [("📅 Приём у врача", "r:visit"), ("💙 Самочувствие", "r:check")], *[[("🗑 " + name(r)[:40], "r:x:" + r["g"])] for r in rs[:15]]))
+
+async def visit_write(u, s, t):
+    m, uid = u.effective_message, u.effective_user.id; now = datetime.now(diary.MSK); r = visit.parse(t, now)
+    dues = visit.when(r[0], r[1], now) if r else []
+    if not dues: await m.reply_text("Не понял дату, или она уже прошла. " + VISIT_ASK); return
+    s.wait = ""; w, known, who = r; text = f"{visit.label(w, known)}: {who}"
+    g = db.visit_add(uid, text, [x.timestamp() for x in dues])
+    await m.reply_text(f"✅ Записал: {text}\n\nНапомню: " + " и ".join(diary.day(x.timestamp(), "%d.%m в %H:%M") for x in dues) + " по Москве.",
+                       reply_markup=kb([("📝 Подготовить вопросы врачу", "goprep")], [("⏰ Все напоминания", "rem"), ("🗑 Удалить", "r:x:" + g)]))
 
 # --- дневник
 DIARY_T = ("📓 Дневник\n\nЗаписывайте давление, сахар, температуру и боль, а я построю графики. Записи зашифрованы и лежат на сервере бота, он может быть за рубежом. "
@@ -523,7 +551,10 @@ async def remind_loop(bot):
     while True:
         await asyncio.sleep(60)
         for r in db.due():
-            try: await bot.send_message(r["uid"], "⏰ Вы просили напомнить. Как самочувствие? Если есть новые анализы, пришлите их, и я сравню.", reply_markup=kb([("🩺 Начать приём", "new")]))
+            v = db.dec(r["body"]) if r["body"] else None
+            try:
+                if v: await bot.send_message(r["uid"], f"📅 Напоминаю о визите\n{v['t']}\n\nВозьмите документы, прошлые анализы и список лекарств.", reply_markup=kb([("📝 Подготовить вопросы врачу", "goprep")]))
+                else: await bot.send_message(r["uid"], "⏰ Вы просили напомнить. Как самочувствие? Если есть новые анализы, пришлите их, и я сравню.", reply_markup=kb([("🩺 Начать приём", "new")]))
             except Exception as e: log.error("remind: %s", type(e).__name__)
 
 async def owner(u, c):
@@ -567,7 +598,7 @@ async def on_voice(u, c):
 
 async def handle(u, c, s, t):
     m, uid = u.effective_message, u.effective_user.id
-    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY): s.wait = ""
+    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM): s.wait = ""
     if t == START: await new_visit(u, s)
     elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Рентген и другие снимки я тоже смотрю: лучше отправить их файлом, без сжатия, и без бликов. Номер полиса и адрес закройте.")
     elif t == PDF: await send_pdf(u, s)
@@ -577,6 +608,7 @@ async def handle(u, c, s, t):
     elif t == PREP: await ask_for(u, s, "prep")
     elif t == RX: await ask_for(u, s, "rx")
     elif t == DIARY: await diary_button(u, s, "d:menu")
+    elif t == REM: await remind_button(u, s, "rem")
     elif s.wait and not (core.is_danger(t) or core.is_crisis(t)):
         w = s.wait
         if w in ("prep", "rx"):
@@ -584,6 +616,7 @@ async def handle(u, c, s, t):
             s.pending.append({"type": "text", "text": t[:3000]}); await m.reply_text("Записал. Можно добавить ещё или прислать документы.", reply_markup=go(w)); return
         if w == "about":
             s.wait = ""; s.pending.append({"type": "text", "text": "О себе: " + t[:3000]}); await m.reply_text("Спасибо, учту.", reply_markup=choose()); return
+        if w == "visit": await visit_write(u, s, t); return
         if w.startswith("d:"): await diary_write(u, s, w[2:], t); return
         s.wait = ""
         if not db.f or not db.user(uid)["card_consent"]: return
@@ -593,7 +626,7 @@ async def handle(u, c, s, t):
 
 async def wipe(u, c):
     if not await allowed(u): return
-    uid = u.effective_user.id; S.pop(uid, None); a = db.user(uid); db.take_draft(uid) if db.f else None; has = " Медкарта осталась." * bool(a["card_consent"]) + " Дневник остался." * bool(a["diary_consent"])
+    uid = u.effective_user.id; S.pop(uid, None); a = db.user(uid); db.set(uid, "terms", 0); db.take_draft(uid) if db.f else None; has = " Медкарта осталась." * bool(a["card_consent"]) + " Дневник остался." * bool(a["diary_consent"]) + " Напоминания остались." * bool(db.f and db.reminders(uid))
     await u.effective_message.reply_text("Переписка удалена из памяти бота. Сообщения в этом чате удалите сами." + has + " Чтобы начать заново, нажмите /start.")
 
 async def on_file(u, c):
@@ -624,8 +657,9 @@ async def on_button(u, c):
     if not await allowed(u): return
     uid = u.effective_user.id; s = sess(uid); d = q.data
     if d == "terms": await q.message.reply_text(TERMS, reply_markup=None if s.consent else kb([("🩺 Начать", "ok")])); return
-    if d == "ok": s.consent = True; db.user(uid, BONUS); await new_visit(u, s); return
+    if d == "ok": s.consent = True; db.user(uid, BONUS); db.set(uid, "terms", int(time.time())); await new_visit(u, s); return
     if d.split(":")[0] in ("bal", "buy", "pay", "chk"): await pay_button(u, c, d); return
+    agreed(uid, s)
     if not s.consent: await ask_consent(u); return
     if d == "new": await new_visit(u, s)
     elif d == "pdf": await send_pdf(u, s)
@@ -637,8 +671,8 @@ async def on_button(u, c):
     elif d.startswith("d:"): await diary_button(u, s, d)
     elif d == "save": await save(u, s)
     elif d.startswith("mk:"): await make_card(u, s, d[3:])
-    elif d == "rem": await q.message.reply_text("Когда напомнить?", reply_markup=kb([("Через неделю", "rd:7"), ("Через месяц", "rd:30")], [("Через 3 месяца", "rd:90")]))
-    elif d in ("rd:7", "rd:30", "rd:90"): db.remind(uid, int(d[3:])); await q.message.reply_text("⏰ Хорошо, напомню.")
+    elif d == "rem" or d.startswith("r:"): await remind_button(u, s, d)
+    elif d in ("rd:7", "rd:30", "rd:90"): db.remind(uid, int(d[3:])); await q.message.reply_text("⏰ Хорошо, напомню.", reply_markup=kb([("⏰ Все напоминания", "rem")]))
     elif d.startswith("c"): await card_button(u, c, s, d)
 
 async def other(u, c):
@@ -654,7 +688,7 @@ async def cleaner():
 async def setup(app):
     db.release_all()
     app.bot_data["tasks"] = [asyncio.create_task(x) for x in (cleaner(), pay_loop(app.bot), remind_loop(app.bot))]
-    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
     await profile(app.bot)
 
 ABOUT_SHORT = "ИИ-доктор: разбирает симптомы и анализы. Робот, не заменяет врача."
@@ -665,12 +699,12 @@ ABOUT_LONG = """👋🤖 Привет! Я ИИ-доктор Пульс 💙
 🩺 Приём: расспрошу о симптомах, найду возможные причины 🔍
 🧪 Разберу анализы, УЗИ, МРТ и выписки: фото или PDF 📸
 ⏱ Оценю срочность и скажу, к какому врачу идти 🧭
-📝 Подготовлю к визиту: факты и вопросы врачу ✅
+📝 Подготовлю вопросы врачу ✅
 💊 Объясню назначения и сочетания лекарств
 📓 Дневник давления, сахара и боли с графиком 📈
-📋 Медкарта: сравню новые анализы с прошлыми 🔄
+👨‍👩‍👧 Медкарты для всей семьи: помню все анализы 📋
+⏰ Напомню о визите к врачу 📅
 🎙 Понимаю голосовые 💬
-🗑 Удалю историю по кнопке 🔒
 
 🚀 Жмите «Старт» и расскажите, что беспокоит 👇"""
 
@@ -704,9 +738,13 @@ async def cmd_diary(u, c):
     s = await ready(u)
     if s: await diary_button(u, s, "d:menu")
 
+async def cmd_remind(u, c):
+    s = await ready(u)
+    if s: await remind_button(u, s, "rem")
+
 def build(token):
     a = Application.builder().token(token).concurrent_updates(True).connect_timeout(15).read_timeout(40).write_timeout(40).media_write_timeout(90).pool_timeout(15).connection_pool_size(64).post_init(setup).post_stop(stop).build()
-    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
+    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
     a.add_handler(CallbackQueryHandler(on_button))
     a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
     a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
