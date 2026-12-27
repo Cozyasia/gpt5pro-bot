@@ -39,6 +39,9 @@ def fake(ans):
     bot.ai = N(chat=N(completions=N(create=create))); return create
 
 def press(d, uid=1):
+    if d == "ok": raw("ok", uid); return raw("okd", uid)
+    return raw(d, uid)
+def raw(d, uid=1):
     u = upd(uid); u.callback_query.data = d; asyncio.run(bot.on_button(u, CTX)); return u
 def say(t, uid=1):
     u = upd(uid, t); asyncio.run(bot.on_text(u, CTX)); return u
@@ -232,7 +235,29 @@ def test_draft_deleted_on_wipe():
     press("ok"); analyse("Иванов И."); press("mk:me"); u = upd(1); asyncio.run(bot.wipe(u, CTX)); assert bot.db.take_draft(1) is None
 
 def test_terms_open_before_consent():
-    u = press("terms"); assert "за рубежом" in all_text(u) and "103" in all_text(u) and not bot.S[1].consent and "условия" in bot.HELLO
+    u = press("terms"); assert "за рубежом" in all_text(u) and "103" in all_text(u) and not bot.S[1].consent and "Условия" in bot.HELLO
+
+def test_two_separate_consents_and_revoke():
+    import legal
+    u = raw("ok"); assert "OpenAI" in all_text(u) and not bot.S[1].consent and bot.db.accepted(1, "offer", legal.VER) and not bot.db.accepted(1, "cons", legal.VER)
+    cr = fake("x"); say("болит"); assert not cr.called
+    raw("okd"); assert bot.S[1].consent and bot.db.accepted(1, "cons", legal.VER)
+    bot.db.visit_add(1, "ЛОР", [9e9]); press("l:del"); assert bot.db.reminders(1); press("l:dely"); assert not bot.db.reminders(1) and not bot.db.accepted(1, "offer", legal.VER)
+    assert say("болит").effective_message.reply_photo.called and bot.db.user(1)["credits"] == 50
+    bot.db.set(1, "terms", 1); bot.S.clear(); assert say("болит").effective_message.reply_photo.called      # старая редакция: спросить заново
+
+def test_legal_pages():
+    import legal
+    from html.parser import HTMLParser
+    for k in legal.DOCS:
+        for p in legal.pages(k):
+            st = []
+            class P(HTMLParser):
+                def handle_starttag(self, t, a): st.append(t)
+                def handle_endtag(self, t): assert st.pop() == t
+            P().feed(p); assert not st and "](" not in p and "**" not in p and len(p) < 6000
+        u = press("l:" + k); assert "consultant.ru" in all_text(u)
+    assert "390" in legal.OFFER and "ст. 32" in legal.OFFER
 
 def test_visit_dates():
     from datetime import datetime; import visit

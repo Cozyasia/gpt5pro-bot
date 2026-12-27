@@ -7,7 +7,7 @@ from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarku
                       InputFile, InputProfilePhotoStatic, ReplyKeyboardMarkup, Update)
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters)
-import core, diary, pay, visit
+import core, diary, legal, pay, visit
 from store import CATS, NoCredits, Store
 
 env = os.environ.get
@@ -92,15 +92,18 @@ HELLO = ("💙 Всё для здоровья семьи в одном чате\
          "📄 Готовый PDF\nМожно сохранить, распечатать или показать в клинике\n\n"
          "🎙 Голосовые\nГоворите, если печатать неудобно\n\n"
          f"🎁 Дарю {BONUS} кредитов на первую расшифровку. Беседа, дневник и напоминания бесплатны.\n\n"
-         "Нажимая «Начать», вы подтверждаете, что вам есть 18, и принимаете условия.")
-TERMS = ("📄 Условия и данные\n\n"
-         "• Я ИИ-робот, а не живой врач. Мои разборы не заменяют осмотр и диагноз.\n"
-         "• Сообщения, голосовые и файлы, в том числе сведения о здоровье, обрабатывает внешний ИИ-сервис. Его серверы и сервер бота могут быть за рубежом.\n"
-         f"• Переписка стирается из бота через {TTL//3600} ч без активности или по команде /delete. В чате Telegram она остаётся, пока вы её не удалите.\n"
-         "• Медкарта и дневник хранятся в зашифрованном виде, только если вы их заведёте. Удалить их можно в любой момент.\n"
-         "• Номер полиса и адрес на документах лучше закрыть, фамилию можно оставить.\n"
+         "Нажимая «Начать», вы подтверждаете, что вам есть 18, и принимаете Соглашение из раздела «Условия и данные».")
+TERMS = ("📄 Условия и данные\n\nКоротко о главном:\n\n"
+         "• На вопросы отвечает ИИ, живого врача здесь нет. Разбор это справка: он не заменяет осмотр, диагноз и назначение врача.\n"
+         "• ИИ может ошибиться. Сверяйте цифры с документом, решения о лечении принимайте с врачом.\n"
+         "• Решения по ответам бота принимаете вы и отвечаете за них сами.\n"
+         "• Сообщения и файлы обрабатывает OpenAI (США), база лежит на хостинге Render в Сингапуре, то есть за рубежом.\n"
+         f"• Переписка стирается из бота через {TTL//3600} ч без активности или по команде /delete.\n"
+         "• Медкарта и дневник хранятся в зашифрованном виде, только если вы их заведёте.\n"
          "• Документы другого человека присылайте с его согласия.\n"
-         "• Если плохо прямо сейчас, звоните 103 или 112.")
+         "• Если плохо прямо сейчас, звоните 103 или 112.\n\n"
+         "Полные тексты по кнопкам ниже 👇")
+def terms_kb(s): return kb([("📜 Соглашение", "l:offer")], [("🔒 Политика данных", "l:priv"), ("✍️ Согласие", "l:cons")], *([[("🗑 Отозвать согласие и удалить всё", "l:del")]] if s.consent else [[("🩺 Начать", "ok")]]))
 ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
            f"3️⃣ Выберите разбор:\n⚡ быстрый, {SMALL} кредитов: показатели простыми словами\n🔬 глубокий, {PRICE} кредитов: возможные причины, что делать, увеличение снимков и вторая проверка\n"
            f"📝 Подготовиться к врачу, {SMALL} кредитов: лист с фактами и вопросами в PDF\n💊 Что назначил врач, {SMALL} кредитов: для чего лекарства и как сочетаются\n"
@@ -115,7 +118,7 @@ def sess(uid):
     s = S.setdefault(uid, core.Session()); s.seen = time.time(); return s
 def agreed(uid, s):
     """Согласие с условиями помним в базе: не спрашиваем заново после паузы или перезапуска."""
-    if not s.consent and db.user(uid, BONUS)["terms"]: s.consent = True
+    if not s.consent and db.user(uid, BONUS)["terms"] == legal.VER: s.consent = True
 def plan(uid): return "pro" if uid == OWNER else db.plan(uid)
 
 async def allowed(u: Update):
@@ -655,10 +658,17 @@ async def on_button(u, c):
     q = u.callback_query; await q.answer()
     if not await allowed(u): return
     uid = u.effective_user.id; s = sess(uid); d = q.data
-    if d == "terms": await q.message.reply_text(TERMS, reply_markup=None if s.consent else kb([("🩺 Начать", "ok")])); return
-    if d == "ok": s.consent = True; db.user(uid, BONUS); db.set(uid, "terms", int(time.time())); await new_visit(u, s); return
-    if d.split(":")[0] in ("bal", "buy", "pay", "chk"): await pay_button(u, c, d); return
     agreed(uid, s)
+    if d == "terms": await q.message.reply_text(TERMS, reply_markup=terms_kb(s)); return
+    if d.startswith("l:"): await legal_button(u, s, d[2:]); return
+    if d == "ok":                            # соглашение и согласие на данные принимаются отдельно (ч. 1 ст. 9 152-ФЗ)
+        if s.consent: await new_visit(u, s); return
+        db.user(uid, BONUS); db.accept(uid, "offer", legal.VER, legal.sha("offer"))
+        await q.message.reply_text(legal.ASK, reply_markup=kb([("✅ Даю согласие", "okd")], [("✍️ Полный текст", "l:cons"), ("🔒 Политика", "l:priv")])); return
+    if d == "okd":
+        if not s.consent: db.user(uid, BONUS); db.accept(uid, "cons", legal.VER, legal.sha("cons")); db.set(uid, "terms", legal.VER); s.consent = True
+        await new_visit(u, s); return
+    if d.split(":")[0] in ("bal", "buy", "pay", "chk"): await pay_button(u, c, d); return
     if not s.consent: await ask_consent(u); return
     if d == "new": await new_visit(u, s)
     elif d == "pdf": await send_pdf(u, s)
@@ -673,6 +683,16 @@ async def on_button(u, c):
     elif d == "rem" or d.startswith("r:"): await remind_button(u, s, d)
     elif d in ("rd:7", "rd:30", "rd:90"): db.remind(uid, int(d[3:])); await q.message.reply_text("⏰ Хорошо, напомню.", reply_markup=kb([("⏰ Все напоминания", "rem")]))
     elif d.startswith("c"): await card_button(u, c, s, d)
+
+async def legal_button(u, s, k):
+    m, uid = u.effective_message, u.effective_user.id
+    if k in legal.DOCS:
+        ps = legal.pages(k); last = None if s.consent else kb([("✅ Даю согласие", "okd")] if k == "cons" and db.accepted(uid, "offer", legal.VER) else [("🩺 Начать", "ok")])
+        for i, p in enumerate(ps): await m.reply_text(p, parse_mode="HTML", disable_web_page_preview=True, reply_markup=last if i == len(ps) - 1 else None)
+    elif k == "del": await m.reply_text("Отозвать согласие и удалить всё: медкарту, все профили, дневник, напоминания и переписку?\n\nВосстановить их будет нельзя. Кредиты, подписка и сведения об оплате останутся.", reply_markup=kb([("🗑 Да, удалить всё", "l:dely")], [("Оставить", "terms")]))
+    elif k == "dely":
+        db.del_card(uid); db.set(uid, "terms", 0); db.accept(uid, "revoked", legal.VER); S.pop(uid, None)
+        await m.reply_text("Согласие отозвано, данные удалены из базы бота. Сообщения в этом чате удалите сами. Чтобы вернуться, нажмите /start.")
 
 async def other(u, c):
     if await ready(u): await u.effective_message.reply_text("Понимаю текст, голосовые, фото и PDF.")
