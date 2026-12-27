@@ -4,10 +4,8 @@ set -eu
 : "${MT_API_ID:?MT_API_ID is required}"
 : "${MT_API_HASH:?MT_API_HASH is required}"
 : "${PUBLIC_URL:?PUBLIC_URL is required}"
-# Доктор Пульс: отдельный процесс и своё окружение; без DOCTOR_BOT_TOKEN не запускается.
-if [ -n "${DOCTOR_BOT_TOKEN:-}" ]; then
-  /opt/doctor/bin/python -u /app/doctor_puls/run.py &
-fi
+# Доктор Пульс: отдельный процесс и своё окружение; без DOCTOR_BOT_TOKEN сразу завершается.
+/opt/doctor/bin/python -u /app/doctor_puls/run.py &
 if [ "${NEYRONIX_STAGING:-0}" = "1" ]; then
   unset TELEGRAM_LOCAL_API_URL
   echo "NEYRONIX staging: Telegram cloud API"

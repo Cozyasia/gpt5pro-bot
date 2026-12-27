@@ -1,18 +1,20 @@
 """Запуск Доктора Пульса рядом с Neyronix отдельным процессом.
 
 Берёт из окружения Neyronix только нужные ключи, остальное доктору не передаёт.
+Настройки DOCTOR_* берутся из окружения или из Secret File doctor.env.
 Без DOCTOR_BOT_TOKEN сразу выходит, и Neyronix работает как раньше.
 """
 import os, secrets, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+OWN = ("doctor.env", "doctor.txt", "doctor", "yookassa.env", "yookassa.txt")   # отсюда берём только DOCTOR_*
 FILES = {"yoo": ("yookassa.env", "yookassa.txt", "yk.env", "yk.txt"), "crypto": ("cryptobot.env", "cryptobot.txt", "crypto_pay.env", "crypto_pay.txt")}
 
 def secret_file(names, root="/etc/secrets"):
     out = {}
     for n in names:
-        try: lines = Path(root, n).read_text("utf-8").splitlines()
+        try: lines = Path(root, n).read_text("utf-8-sig").splitlines()
         except (OSError, UnicodeDecodeError): continue
         for x in lines:
             if "=" in x and not x.strip().startswith("#"):
@@ -28,6 +30,8 @@ def card_key(data, src):
     return p.read_text().strip()
 
 def build_env(src, root="/etc/secrets"):
+    own = {k: v for n in reversed(OWN) for k, v in secret_file([n], root).items() if k.startswith("DOCTOR_")}
+    src = {**own, **{k: v for k, v in src.items() if v.strip() or k not in own}}
     token = src.get("DOCTOR_BOT_TOKEN", "").strip()
     if not token: return None, "DOCTOR_BOT_TOKEN не задан"
     if token in (src.get("BOT_TOKEN", "").strip(), src.get("TELEGRAM_BOT_TOKEN", "").strip()): return None, "DOCTOR_BOT_TOKEN совпадает с токеном Neyronix"

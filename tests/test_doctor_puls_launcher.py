@@ -34,3 +34,12 @@ def test_start_script_runs_doctor_in_background():
     s = (ROOT / "ops" / "start_telegram_local.sh").read_text()
     line = next(x for x in s.splitlines() if "doctor_puls/run.py" in x)
     assert line.rstrip().endswith("&") and s.index(line) < s.index("NEYRONIX_STAGING")
+
+
+def test_settings_from_secret_file(tmp_path):
+    (tmp_path / "yookassa.env").write_text("YK_ID=1\nYK_KEY=s\nDOCTOR_BOT_TOKEN=low\n")
+    env, _ = run.build_env(_env(tmp_path), str(tmp_path))
+    assert env["TELEGRAM_BOT_TOKEN"] == "low"
+    (tmp_path / "doctor.env").write_text("\ufeffDOCTOR_BOT_TOKEN = doc\nDOCTOR_OPEN_ACCESS=1\nOPENAI_API_KEY=ignored\n", encoding="utf-8")
+    env, _ = run.build_env(_env(tmp_path), str(tmp_path))
+    assert (env["TELEGRAM_BOT_TOKEN"], env["OPEN_ACCESS"], env["OPENAI_API_KEY"]) == ("doc", "1", "sk-a")
