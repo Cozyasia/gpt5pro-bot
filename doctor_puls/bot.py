@@ -690,7 +690,7 @@ async def setup(app):
     await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
     await profile(app.bot)
 
-ABOUT_SHORT = "ИИ-доктор: разбирает симптомы и анализы. Робот, не заменяет врача."
+ABOUT_SHORT = "🩺 ИИ-доктор 24/7: объяснит анализы и снимки, разберёт симптомы, ведёт медкарту семьи и напомнит о приёме"
 ABOUT_LONG = """👋🤖 Привет! Я ИИ-доктор Пульс 💙
 
 ✨ Чем помогу:
