@@ -271,3 +271,5 @@ def test_profile():
     assert b.set_my_description.called and b.set_my_profile_photo.called and not b.set_my_short_description.called
     assert len(bot.ABOUT_SHORT) <= 120 and len(bot.ABOUT_LONG) <= 512
     assert len(bot.ABOUT_LONG.encode('utf-16-le')) // 2 <= 512 and len(bot.HELLO) <= 1024
+    for w in ("медкарт", "напомин", "дневник", "голосов", "анализ", "симптом", "снимк", "лекарств", "вопросы", "срочност"):  # каждая возможность названа ровно в одном из двух сообщений
+        assert (w in bot.ABOUT_LONG.lower()) != (w in bot.HELLO.lower()), w
