@@ -24,7 +24,11 @@ class Store:
             CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY, uid INTEGER, name BLOB);
             CREATE TABLE IF NOT EXISTS docs(id INTEGER PRIMARY KEY, uid INTEGER, profile INTEGER, cat TEXT, body BLOB, files BLOB, ts INTEGER);
             CREATE INDEX IF NOT EXISTS docs_i ON docs(uid, profile, ts);
+            CREATE TABLE IF NOT EXISTS diary(id INTEGER PRIMARY KEY, uid INTEGER, profile INTEGER, body BLOB, ts INTEGER);
+            CREATE INDEX IF NOT EXISTS diary_i ON diary(uid, profile, ts);
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
+            if "diary_consent" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
+                c.execute("ALTER TABLE users ADD COLUMN diary_consent INTEGER DEFAULT 0")
 
     @contextmanager
     def db(self):
@@ -104,7 +108,7 @@ class Store:
     def enc(self, v): return self.f.encrypt(json.dumps(v, ensure_ascii=False).encode())
     def dec(self, b): return json.loads(self.f.decrypt(b))
     def set(self, uid, field, v):
-        assert field in ("card_consent", "autosave", "profile")
+        assert field in ("card_consent", "autosave", "profile", "diary_consent")
         with self.db() as c: c.execute(f"UPDATE users SET {field}=? WHERE id=?", (v, uid))
     def open_card(self, uid):
         self.set(uid, "card_consent", int(time.time()))
@@ -114,7 +118,8 @@ class Store:
     def add_profile(self, uid, name):
         with self.db() as c:
             pid = c.execute("INSERT INTO profiles(uid,name) VALUES(?,?)", (uid, self.enc(name[:40]))).lastrowid
-            c.execute("UPDATE users SET profile=? WHERE id=?", (pid, uid)); return pid
+            c.execute("UPDATE users SET profile=? WHERE id=?", (pid, uid))
+            c.execute("UPDATE diary SET profile=? WHERE uid=? AND profile=0", (pid, uid)); return pid
     def choose(self, uid, pid):
         if pid in dict(self.profiles(uid)): self.set(uid, "profile", pid)
     def add_doc(self, uid, meta, report, files):
@@ -135,8 +140,18 @@ class Store:
         with self.db() as c: c.execute("DELETE FROM docs WHERE uid=? AND id=?", (uid, did))
     def del_card(self, uid):
         with self.db() as c:
-            for t in ("docs", "profiles", "reminders"): c.execute(f"DELETE FROM {t} WHERE uid=?", (uid,))
-            c.execute("UPDATE users SET card_consent=0,autosave=0,profile=0 WHERE id=?", (uid,))
+            for t in ("docs", "profiles", "reminders", "diary"): c.execute(f"DELETE FROM {t} WHERE uid=?", (uid,))
+            c.execute("UPDATE users SET card_consent=0,autosave=0,profile=0,diary_consent=0 WHERE id=?", (uid,))
+    # --- дневник
+    def diary_add(self, uid, k, v, n):
+        with self.db() as c: c.execute("INSERT INTO diary(uid,profile,body,ts) SELECT id,profile,?,? FROM users WHERE id=?", (self.enc({"k": k, "v": v, "n": n}), int(time.time()), uid))
+    def diary(self, uid):
+        with self.db() as c: r = c.execute("SELECT * FROM diary WHERE uid=? AND profile=(SELECT profile FROM users WHERE id=?) ORDER BY id DESC LIMIT 500", (uid, uid)).fetchall()
+        return [{"id": x["id"], "ts": x["ts"], **self.dec(x["body"])} for x in reversed(r)]
+    def diary_pop(self, uid):
+        with self.db() as c: return c.execute("DELETE FROM diary WHERE id=(SELECT MAX(id) FROM diary WHERE uid=? AND profile=(SELECT profile FROM users WHERE id=?))", (uid, uid)).rowcount
+    def diary_clear(self, uid):
+        with self.db() as c: c.execute("DELETE FROM diary WHERE uid=? AND profile=(SELECT profile FROM users WHERE id=?)", (uid, uid))
     def remind(self, uid, days):
         with self.db() as c: c.execute("INSERT INTO reminders(uid,due) VALUES(?,?)", (uid, int(time.time()) + days * DAY))
     def due(self):

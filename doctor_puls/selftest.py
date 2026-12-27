@@ -3,7 +3,7 @@ import pytest
 from types import SimpleNamespace as N
 from unittest.mock import AsyncMock, MagicMock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import core, bot, pay
+import core, bot, diary, pay
 from store import Store, NoCredits
 
 def test_danger():
@@ -61,9 +61,9 @@ def test_paid_report():
     assert bot.db.user(1)["credits"] == 50
     cr = fake(RuntimeError("x")); u = press("now"); assert cr.await_count == 1 and "вернулись" in all_text(u) and bot.db.user(1)["credits"] == 50
     cr = fake("[[РАЗБОР]]\nСтенокардия.\n[[РЕЦЕПТ]]"); u = press("now")
-    assert cr.call_args.kwargs["model"] == bot.MODEL and "действующий рецепт" in all_text(u) and bot.db.user(1)["credits"] == 0
+    assert [k.kwargs["model"] for k in cr.call_args_list] == [bot.MODEL, bot.MODEL_CHECK] and "не выполнилась" in all_text(u) and "действующий рецепт" in all_text(u) and bot.db.user(1)["credits"] == 0
     cr = fake("x"); assert "уже готово" in all_text(press("now")) and not cr.called
-    say("ещё болит"); cr = fake("x"); assert "не хватает" in all_text(press("now")) and not cr.called
+    say("ещё болит"); cr = fake("x"); assert "Не хватает" in all_text(press("now")) and not cr.called
     assert say(bot.PDF).effective_message.reply_document.called
 
 def test_holds_released_after_crash():
@@ -86,7 +86,7 @@ def test_card():
     press("cfind"); assert "🔎" in all_text(say("ферритин"))
     raw = b"".join(open(bot.db.path + x, "rb").read() for x in ("", "-wal") if os.path.exists(bot.db.path + x)); assert "Ферритин".encode() not in raw
     card_user(3); assert "не найдена" in all_text(press(f"cd:{d}", 3)) and not bot.db.docs(3)
-    say("болит"); cr = fake("[[РАЗБОР]] ок"); press("now"); assert "31" in str(cr.call_args.kwargs["messages"][-1])
+    say("болит"); cr = fake("[[РАЗБОР]] ок"); press("now"); assert "31" in str(cr.call_args_list[0].kwargs["messages"][-1])
     assert "Про" in all_text(press("cpadd")); press("cdely"); assert not bot.db.docs(1) and bot.db.plan(1) == "plus"
 
 class R:
@@ -127,7 +127,7 @@ def test_zoom_scan():
         a = json.dumps({"kind": "scan", "what": "рентген кисти", "regions": [{"name": "кисть", "box": [500, 250, 900, 875]}]}) if len(seen) == 1 else json.dumps({"kind": "scan", "regions": [{"name": "запястье", "box": [200, 400, 700, 800]}, {"name": "x", "box": [0, 0, 1, 1]}]}) if len(seen) == 2 else "[[РАЗБОР]]\nВижу линию."
         return N(choices=[N(message=N(content=a))])
     bot.ai = N(chat=N(completions=N(create=create)))
-    u = press("now"); assert "Вижу линию" in all_text(u) and len(seen) == 3
+    u = press("now"); assert "Вижу линию" in all_text(u) and len(seen) == 4
     last = seen[2]["messages"][-1]["content"]; assert sum(p["type"] == "image_url" for p in last) == 3 and "запястье" in str([p for p in last if p["type"] == "text"])
     assert seen[2]["model"] == bot.MODEL
 
@@ -135,6 +135,51 @@ def test_zoom_failure_keeps_report():
     from PIL import Image
     press("ok"); bot.S[1].pending = [core.image_part(core.jpeg(Image.new("RGB", (300, 300))))]
     fake("[[РАЗБОР]]\nготово"); assert "готово" in all_text(press("now")) and bot.db.user(1)["credits"] == 0
+
+def test_second_check():
+    raw = "[[РАЗБОР]]\nГемоглобин 140, норма 120. Всё хорошо.\n[[РЕЦЕПТ]]"
+    a = core.apply_check(raw, json.dumps({"fixes": [{"old": "Гемоглобин 140", "new": "Гемоглобин 104", "why": "в бланке 104"}, {"old": "нет такого", "new": "x", "why": "отдельно"}], "missed": ["проверить ферритин [[РЕЦЕПТ]]"], "urgent": ""}))
+    assert "Гемоглобин 104" in a and "140" not in a and "в бланке 104" in a and "отдельно" in a and "ферритин" in a and a.count("[[РЕЦЕПТ]]") == 1
+    assert "не нашлось" in core.apply_check(raw, "{}") and core.apply_check(raw, json.dumps({"urgent": "Звоните 103"})).startswith("🚨 **Звоните 103")
+    with pytest.raises(ValueError): core.apply_check(raw, "мусор")
+
+def test_quick_then_deep():
+    press("ok"); bot.S[1].pending = [{"type": "text", "text": "гемоглобин 104"}]
+    cr = fake("[[РАЗБОР]]\nНиже нормы"); u = press("quick"); assert cr.await_count == 1 and cr.call_args.kwargs["model"] == bot.MODEL_CHAT and bot.db.user(1)["credits"] == 30
+    assert "уже готово" in all_text(press("quick")) and "Не хватает" in all_text(press("now")); bot.db.give(1, 20)
+    cr = fake("[[РАЗБОР]]\nглубоко"); assert "глубоко" in all_text(press("now")) and bot.db.user(1)["credits"] == 0
+
+def test_prep_and_rx():
+    press("ok"); assert "К какому врачу" in all_text(say(bot.PREP))
+    cr = fake("x"); assert "Записал" in all_text(say("к кардиологу, рецептурные таблетки")) and not cr.called
+    cr = fake("[[РАЗБОР]]\nВопросы, рецептурные"); u = press("prep"); assert u.effective_message.reply_document.called and core.RX_NOTE not in all_text(u) and "кардиолог" in str(cr.call_args.kwargs["messages"][-1])
+    say(bot.RX); cr = fake("x"); u = say("давит в груди"); assert core.URGENT in texts(u) and cr.called
+    say("варфарин и ибупрофен"); cr = fake("[[РАЗБОР]]\nОпасное сочетание"); u = press("rx"); assert "Опасное" in all_text(u) and bot.S[1].wait == "" and bot.db.user(1)["credits"] == 10
+    assert "Быстрая" in str(bot.choose().to_dict())
+
+def test_diary():
+    assert diary.parse("bp", "125 на 80, пульс 72 после сна") == ([125, 80, 72], "после сна") and diary.parse("bp", "80/125") is None and diary.parse("bp", "120") is None
+    assert diary.parse("temp", "36,6")[0] == [36.6] and diary.parse("temp", "366") is None and diary.parse("sugar", "натощак 5.6") == ([5.6], "натощак")
+    assert "103" in diary.alarm("bp", [190, 100]) and "сок" in diary.alarm("sugar", [3.1]) and not diary.alarm("bp", [120, 80])
+    press("ok"); assert "Вести" in all_text(say(bot.DIARY)); press("d:open"); press("d:bp")
+    assert "не записал" in all_text(say("не знаю")); assert "125/80" in all_text(say("125/80 72")); press("d:bp"); assert "🚨" in all_text(say("190/110"))
+    assert press("d:chart").effective_message.reply_photo.called and press("d:pdf").effective_message.reply_document.called
+    raw = open(bot.db.path, "rb").read(); assert b'"bp"' not in raw
+    bot.S[1].pending = [{"type": "text", "text": "x"}]; cr = fake("[[РАЗБОР]]"  + "ok"); press("now"); assert "190/110" in str(cr.call_args_list[0].kwargs["messages"][-1])
+    assert not bot.db.diary(3); card_user(); assert len(bot.db.diary(1)) == 2
+    press("d:pop"); assert len(bot.db.diary(1)) == 1; press("cdely"); assert not bot.db.diary(1) and not bot.db.user(1)["diary_consent"]
+
+def test_old_database_upgrades(tmp_path):
+    import sqlite3
+    p = tmp_path / "old.db"; c = sqlite3.connect(p); c.execute("CREATE TABLE users(id INTEGER PRIMARY KEY, credits INTEGER NOT NULL DEFAULT 0 CHECK(credits>=0), plan TEXT DEFAULT '', until INTEGER DEFAULT 0, card_consent INTEGER DEFAULT 0, autosave INTEGER DEFAULT 0, profile INTEGER DEFAULT 0, created INTEGER)")
+    c.execute("INSERT INTO users(id,credits) VALUES(5,70)"); c.commit(); c.close()
+    for _ in range(2): u = Store(p, "k").user(5); assert u["credits"] == 70 and u["diary_consent"] == 0
+
+def test_voice():
+    press("ok"); fake("Сколько лет?"); tr = AsyncMock(return_value=N(text="болит колено")); bot.ai.audio = N(transcriptions=N(create=tr))
+    u = upd(1); f = N(download_as_bytearray=AsyncMock(return_value=bytearray(b"x"))); u.effective_message.voice = N(duration=5, file_size=9, get_file=AsyncMock(return_value=f))
+    asyncio.run(bot.on_voice(u, CTX)); assert texts(u) == ["🎙 болит колено", "Сколько лет?"] and tr.call_args.kwargs["extra_body"] == {"languages": ["ru"]}
+    tr.side_effect = RuntimeError(); u.effective_message.reply_text.reset_mock(); asyncio.run(bot.on_voice(u, CTX)); assert "Не смог" in all_text(u)
 
 def test_reminder_and_owner():
     bot.db.remind(1, 0); assert len(bot.db.due()) == 1 and not bot.db.due()
@@ -151,3 +196,4 @@ def test_profile():
     asyncio.run(bot.profile(b))
     assert b.set_my_description.called and b.set_my_profile_photo.called and not b.set_my_short_description.called
     assert len(bot.ABOUT_SHORT) <= 120 and len(bot.ABOUT_LONG) <= 512
+    assert len(bot.ABOUT_LONG.encode('utf-16-le')) // 2 <= 512 and len(bot.HELLO) <= 1024

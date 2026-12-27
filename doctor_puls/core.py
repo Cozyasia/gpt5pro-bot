@@ -41,18 +41,19 @@ class Session:
     saved: bool = False
     new: bool = True
     wait: str = ""
+    kind: str = ""
     zoomed: set = field(default_factory=set)
     consent: bool = False
     busy: bool = False
     seen: float = field(default_factory=time.time)
     def clear(self):
         self.history.clear(); self.pending.clear(); self.report = ""
-        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.zoomed = set()
+        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.zoomed = set()
 
-def parse_answer(raw):
+def parse_answer(raw, rx_note=True):
     """-> (текст, это_разбор). Приписки ставит код, а не модель."""
     report = "[[РАЗБОР]]" in raw
-    rx = "[[РЕЦЕПТ]]" in raw or bool(re.search(r"рецептурн", raw.lower()))
+    rx = rx_note and ("[[РЕЦЕПТ]]" in raw or bool(re.search(r"рецептурн", raw.lower())))
     text = re.sub(r"\[\[(РАЗБОР|РЕЦЕПТ|ГОТОВО)\]\]", "", raw).strip()
     if report or rx or len(text) > 700:
         long = len(text) > 700
@@ -194,3 +195,27 @@ def parse_regions(raw, limit):
     return str(d.get("kind")), str(d.get("what") or "")[:200], r[:limit]
 
 def is_bones(what): return bool(re.search(r"рентген|\bкт\b|томограф|x-?ray|\bct\b", what.lower()))
+
+
+# --- вторая проверка глубокой расшифровки
+CHECK = """Ты второй врач. Перед тобой данные пациента и готовое заключение коллеги. Найди в нём ошибки, не переписывая его.
+Сверь: каждую цифру, единицу, дату, сторону и норму с источником; не противоречат ли выводы данным; не пропущена ли опасная версия; верно ли указана срочность; нет ли препарата при названной аллергии, опасного сочетания, дозы рецептурного препарата; нет ли утверждений «болезни нет» по снимку.
+Верни только JSON: {"urgent": "", "fixes": [{"old": "точный фрагмент из заключения", "new": "исправленный фрагмент", "why": "коротко, что было неверно"}], "missed": ["важное, чего не хватает"]}
+urgent заполняй, только если нужна помощь сейчас, а в заключении этого нет. Нет замечаний: пустые списки. Не придирайся к стилю и не выдумывай замечания."""
+
+def apply_check(raw, answer):
+    """Правки вставляем, только если фрагмент найден ровно один раз. Остальное пишем отдельной строкой."""
+    d = json.loads(answer)
+    if not isinstance(d, dict): raise ValueError
+    s = lambda v: re.sub(r"\[\[.*?\]\]", "", str(v or "")).strip()[:600]
+    fixed, extra = [], []
+    for f in (d.get("fixes") or [])[:10]:
+        if not isinstance(f, dict): continue
+        old, new, why = str(f.get("old") or ""), s(f.get("new")), s(f.get("why"))
+        if len(old) >= 4 and new and "[[" not in old and raw.count(old) == 1: raw = raw.replace(old, new); fixed.append(why or new)
+        elif why or new: extra.append(why or new)
+    extra += [x for x in map(s, (d.get("missed") or [])[:6]) if x]
+    note = "\n\n**🔬 Вторая проверка**\n" + ("\n".join(["Исправлено:"] + [f"• {x}" for x in fixed]) + "\n" if fixed else "") + ("\n".join(["Обратите внимание:"] + [f"• {x}" for x in extra]) if extra else "")
+    if not fixed and not extra: note += "Расхождений с вашими данными не нашлось."
+    urgent = s(d.get("urgent"))
+    return ("🚨 **" + urgent.replace("**", "") + "**\n\n" if urgent else "") + raw + note.rstrip()
