@@ -1,9 +1,9 @@
 """Документы бота: соглашение, политика, согласие. При смене текста по существу увеличьте VER: бот спросит согласие заново."""
 import hashlib, os, re
-import core, i18n, legal_en, pay
+import core, i18n, legal_en, pay, place
 
 env = os.environ.get
-VER, DATE = 2026122805, "28.12.2026"
+VER, DATE = 2026122806 + place.RU, "28.12.2026"
 WHO, INN, ADDR = env("LEGAL_NAME", "Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)").strip(), env("LEGAL_INN", "").strip(), env("LEGAL_ADDRESS", "").strip()
 MAIL = env("LEGAL_EMAIL", "aldunenkov@gmail.com").strip()   # реквизиты взяты из опубликованного соглашения Neyronix, ИНН задаётся в DOCTOR_LEGAL_INN
 _L = "https://www.consultant.ru/document/cons_doc_LAW_%s/"
@@ -159,12 +159,13 @@ CONSENT = f"""**✍️ Согласие на обработку персонал
 {OWNER}"""
 
 _ASK = ("🔒 Последний шаг\n\n"
-       "Чтобы разобрать жалобы и анализы, мне нужно ваше согласие на обработку данных, в том числе о здоровье. Их обрабатывает ИИ на зарубежных серверах.\n\n"
-       "Удалить всё можно в любой момент.")
-DOCS = {"offer": OFFER, "priv": PRIVACY, "cons": CONSENT}
+       "Чтобы разобрать жалобы и анализы, мне нужно ваше согласие на обработку данных, в том числе о здоровье.\n\n"
+       "Медкарта и дневник хранятся в зашифрованном виде. Для разбора документ обрабатывает ИИ на зарубежном сервере. Удалить всё можно в любой момент.")
+DOCS = {"offer": OFFER, "priv": place.fix(PRIVACY), "cons": place.fix(CONSENT)}
 DOCS_EN = legal_en.build(DATE, MAIL, WHO, INN, ADDR, int(env("SESSION_HOURS", "3")), _L)
+DOCS_EN = {k: place.fix(v) for k, v in DOCS_EN.items()}
 def docs(): return DOCS_EN if i18n.en() else DOCS
-def ask(): return legal_en.ASK if i18n.en() else _ASK
+def ask(): return place.fix(legal_en.ASK if i18n.en() else _ASK)
 
 def sha(k): return hashlib.sha256(docs()[k].encode()).hexdigest()[:16]
 def pages(k): return [re.sub(r"\[([^\]]+)\]\((https://[^)\s]+)\)", r'<a href="\2">\1</a>', core.to_html(p)) for p in core.chunks(docs()[k])]

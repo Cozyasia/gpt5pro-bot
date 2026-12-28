@@ -7,7 +7,7 @@ from types import SimpleNamespace as N
 from urllib.parse import parse_qsl, unquote
 from aiohttp import web
 import httpx
-import core, diary, geo, i18n, legal, pay, visit
+import core, diary, geo, i18n, legal, pay, place, visit
 from store import CATS
 
 log = logging.getLogger("doctor")
@@ -501,7 +501,7 @@ def landing():
     """Рекламная страница: пути к картинкам, вход в кабинет, разрешение только для собственного скрипта."""
     out = {}
     for L, f, path in (("ru", "index.html", "/"), ("en", "en.html", "/en")):
-        s = (SITE / f).read_text("utf-8"); en_ = L == "en"
+        s = place.fix((SITE / f).read_text("utf-8")); en_ = L == "en"
         s = re.sub(r"(url\(|src=\"|href=\")((?:unbounded|golos-text)-\w+\.woff2|robot\.webp|head\.webp|icon\.png)", lambda m: m[1] + "/doctor/" + m[2].replace("icon.png", "icon-192.png"), s)
         base = "/" if OWN else "/doctor/"; two = ("Sign in", "Русский", base + "?l=ru") if en_ else ("Войти", "English", base + "en?l=en")
         s = s.replace("<!--LOGIN-->", f'<a style="display:block" href="{two[2]}">{two[1]}</a><a style="display:block" href="/doctor/app?l={L}">{two[0]}</a>')

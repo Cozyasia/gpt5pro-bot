@@ -239,7 +239,7 @@ def test_terms_open_before_consent():
 
 def test_two_separate_consents_and_revoke():
     import legal
-    u = raw("ok"); assert "зарубежных" in all_text(u) and "здоровье" in all_text(u) and not bot.S[1].consent and bot.db.accepted(1, "offer", legal.VER) and not bot.db.accepted(1, "cons", legal.VER)
+    u = raw("ok"); assert "зарубежном" in all_text(u) and "здоровье" in all_text(u) and not bot.S[1].consent and bot.db.accepted(1, "offer", legal.VER) and not bot.db.accepted(1, "cons", legal.VER)
     cr = fake("x"); say("болит"); assert not cr.called
     raw("okd"); assert bot.S[1].consent and bot.db.accepted(1, "cons", legal.VER)
     bot.db.visit_add(1, "ЛОР", [9e9]); press("l:del"); assert bot.db.reminders(1); press("l:dely"); assert not bot.db.reminders(1) and not bot.db.accepted(1, "offer", legal.VER)
@@ -668,3 +668,57 @@ def test_voice_on_site():
         h = {"h": {"Content-Type": "application/octet-stream"}}; assert (await x.post("voice", data=b"<html>", **h))[0] == 400
         assert (await x.post("voice", data=b"\x1aE\xdf\xa3" + b"0" * 50, **h))[0] == 200; d = str((await x.wait())["items"]); assert "🎙 болит колено" in d and "Давно болит" in d and bot.ai.audio.transcriptions.create.call_args.kwargs["file"].name == "voice.webm"
     site(f)
+
+# --- база в России
+@pytest.fixture
+def ru(tmp_path):
+    """Настоящий сервер базы: отдельный процесс, шифрованное соединение."""
+    import subprocess, socket, time, hashlib, ssl, pathlib
+    d = tmp_path / "ru"; d.mkdir(); here = pathlib.Path(__file__).parent
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "9", "-subj", "/CN=x", "-keyout", d / "k", "-out", d / "c"], check=True, capture_output=True)
+    with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert((d / "c").read_text())).hexdigest(); env = {**os.environ, "TOKEN": "t" * 64, "CERT": str(d / "c"), "KEYFILE": str(d / "k"), "PORT": str(port), "DATA": str(d / "data"), "CODE": str(here)}
+    box = N(dir=d / "data", url=f"doctordb://{'t' * 64}@127.0.0.1:{port}/{pin}", port=port, pin=pin, p=None)
+    def up():
+        box.p = subprocess.Popen([sys.executable, "-B", str(here.parent / "ops/ru_db/server.py")], env=env, stdout=subprocess.DEVNULL)
+        for _ in range(100):
+            try: socket.create_connection(("127.0.0.1", port), 1).close(); return
+            except OSError: time.sleep(.05)
+    def down(): box.p.kill(); box.p.wait()
+    box.up, box.down = up, down; up(); yield box; down()
+
+def test_move_to_russia(ru, tmp_path):
+    from remote import RemoteStore, StoreDown
+    old = Store(tmp_path / "o" / "doctor.db", "key"); old.user(1, 50); old.open_card(1); old.add_doc(1, {"title": "Анализ", "category": "labs"}, "Гемоглобин 124", [{"name": "a.jpg", "data": "x" * 300000}]); old.visit_add(1, "врач", [1])
+    with pytest.raises(StoreDown): RemoteStore(ru.url.replace(ru.pin, "0" * 64), "key", old.path).open()                       # чужой сертификат
+    with pytest.raises(StoreDown): RemoteStore(ru.url.replace("tttt", "zzzz", 1), "key", old.path).open()                      # чужой токен
+    assert os.path.exists(old.path)
+    r = RemoteStore(ru.url, "key", old.path).open(); assert not os.path.exists(old.path) and not list((tmp_path / "o").iterdir())   # на Render копии нет
+    assert r.user(1)["credits"] == 50 and r.docs(1)[0]["report"] == "Гемоглобин 124" and len(r.doc(1, 1)["files"][0]["data"]) == 300000 and dict(r.profiles(1)) == {1: "Я"} and r.used_profiles(1) == {1}
+    raw_ = b"".join(p.read_bytes() for p in ru.dir.rglob("*") if p.is_file()); assert "Гемоглобин".encode() not in raw_ and b"key\n" not in raw_ and (ru.dir / "backup" / "first.db").exists()
+    x = r.due()[0]; assert r.dec(x["body"])["t"] == "врач" and r.due() == []
+    with pytest.raises(StoreDown): RemoteStore(ru.url, "другой", old.path).open()                                             # другой ключ не подойдёт
+    h = r.hold(1, 20); assert r.user(1)["credits"] == 30; r.settle(h, False); assert r.user(1)["credits"] == 50
+    with pytest.raises(NoCredits): r.hold(1, 51)
+    ru.down(); ru.up(); assert r.docs(1)[0]["report"] == "Гемоглобин 124"                                                    # после перезагрузки сервер получает ключ сам
+    body = json.dumps({"id": "same", "m": "give", "a": [1, 5], "k": {}}).encode(); r._send("/rpc", body); r._send("/rpc", body); r.cache.clear(); assert r.user(1)["credits"] == 55      # повтор не удваивает
+    assert b'"locked"' not in r._send("/rpc", body); r.pull(str(tmp_path / "back.db")); assert Store(tmp_path / "back.db", "key").docs(1)[0]["report"] == "Гемоглобин 124"
+    with pytest.raises(StoreDown): r._send("/import", b"x")                                                                 # готовую базу не затереть
+    ru.down()
+    with pytest.raises(StoreDown): r.docs(1)
+
+def test_bot_works_on_russian_base(ru, tmp_path):
+    from remote import RemoteStore
+    bot.db = RemoteStore(ru.url, "key", tmp_path / "n" / "doctor.db").open(); assert "50" in all_text(press("ok")) or bot.db.user(1)["credits"] == 50
+    fake("[[РАЗБОР]]\nФерритин низкий"); bot.S[1].pending = [{"type": "text", "text": "Документ пациента:\nx"}]; assert "Ферритин" in all_text(press("quick")) and bot.db.user(1)["credits"] == 30
+    o = bot.db.new_order(1, "pro", 790, "yoo"); bot.db.bind(o, "e"); assert bot.db.paid(o, pay.ITEMS) and not bot.db.paid(o, pay.ITEMS); press("copen"); press("d:open"); press("d:bp"); say("125/80"); assert "125/80" in all_text(say(bot.DIARY)); press("rem"); press("r:visit"); assert "Записал" in all_text(say("завтра в 15:00 врач"))
+    assert bot.db.plan(1) == "pro" and bot.db.stats()["paid"] == 1
+
+def test_place_texts_follow_reality():
+    import place, legal, i18n
+    assert "в России" not in legal._ASK + bot.TERMS + bot.CARD_T + bot.DIARY_T and "зарубежном сервере" in legal.ask()
+    a = place.fix(legal._ASK, True); assert "Медкарта и дневник хранятся в России в зашифрованном виде. Для разбора документ обрабатывает ИИ на зарубежном сервере. Удалить всё можно в любой момент." in a
+    for t in (bot.TERMS, bot.CARD_T, bot.DIARY_T, bot.CARD_NOTE):
+        x = place.fix(t, True); assert "в России" in x and not CYR.search(i18n.tr(x, "en", "")), CYR.findall(i18n.tr(x, "en", ""))
+    for d in (legal.PRIVACY, legal.CONSENT, legal.DOCS_EN["priv"], legal.DOCS_EN["cons"]): x = place.fix(d, True); assert ("в России" in x or "in Russia" in x) and ("OpenAI" in x)
+    src = open(os.path.join(os.path.dirname(bot.__file__), "..", "doctor_site", "index.html"), encoding="utf-8").read(); assert "хранятся в России" in place.fix(src, True) and "база бота тоже за рубежом" not in place.fix(src, True)

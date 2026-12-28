@@ -8,7 +8,8 @@ from telegram import (BotCommand, CopyTextButton, InlineKeyboardButton as B, Inl
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, PreCheckoutQueryHandler, filters)
 from telegram.request import HTTPXRequest
-import core, diary, geo, i18n, legal, pay, thai, visit, web
+import core, diary, geo, i18n, legal, pay, place, thai, visit, web
+from remote import RemoteStore, StoreDown
 from store import CATS, NoCredits, Store
 
 env = os.environ.get
@@ -115,6 +116,7 @@ TERMS = ("📄 Условия и данные\n\nКоротко о главно�
          "• Документы другого человека присылайте с его согласия.\n"
          "• Если плохо прямо сейчас, звоните 103 или 112.\n\n"
          "Полные тексты по кнопкам ниже 👇")
+TERMS = place.fix(TERMS)
 def terms_kb(s): return kb([("📜 Соглашение", "l:offer")], [("🔒 Политика данных", "l:priv"), ("✍️ Согласие", "l:cons")], *([[("🗑 Отозвать согласие и удалить всё", "l:del")]] if s.consent else [[("🩺 Начать", "ok")]]))
 ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
            f"3️⃣ Выберите разбор:\n⚡ быстрый, {SMALL} кредитов: показатели простыми словами\n🔬 глубокий, {PRICE} кредитов: возможные причины, что делать, увеличение снимков и вторая проверка\n"
@@ -123,6 +125,7 @@ ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите
 CARD_T = ("📁 Медкарта\n\nЗдесь хранятся оригиналы, разборы, показатели и назначения. Данные зашифрованы и лежат на сервере бота, он может быть за рубежом. "
           "При новом заключении прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент.\n\nСоздать её?")
 
+CARD_T = place.fix(CARD_T)
 def kb(*rows): return KB([[B(t, callback_data=d) for t, d in r] for r in rows])
 BACK = [("⬅️ К карте", "card")]
 
@@ -400,6 +403,7 @@ async def visit_write(u, s, t):
 DIARY_T = ("📓 Дневник\n\nЗаписывайте давление, сахар, температуру и боль, а я построю графики. Записи зашифрованы и лежат на сервере бота, он может быть за рубежом. "
            "При глубокой расшифровке и подготовке к врачу они передаются ИИ. Очистить дневник можно в любой момент.\n\nВести дневник?")
 
+DIARY_T = place.fix(DIARY_T)
 async def diary_button(u, s, d):
     m, uid = u.effective_message, u.effective_user.id; act, _, arg = d[2:].partition(":")
     if not db.f: await m.reply_text("Дневник пока не подключён."); return
@@ -476,6 +480,7 @@ async def file_doc(send, uid, d):
 
 CARD_NOTE = ("Записи и файлы зашифрованы и лежат на сервере бота, он может быть за рубежом. Прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент. "
              "Карту близкого создавайте с его согласия.")
+CARD_NOTE = place.fix(CARD_NOTE)
 async def offer(u, s):
     """Предложить медкарту на человека с документа. Ответ «да» здесь же даёт согласие на хранение."""
     m, uid = u.effective_message, u.effective_user.id; n = s.patient
@@ -648,7 +653,9 @@ async def resume_card(bot, uid):
 async def pay_loop(bot):
     while True:
         await asyncio.sleep(25)
-        for o in db.pending():
+        try: rows = db.pending()
+        except Exception as e: log.error("pay loop: %s", type(e).__name__); continue
+        for o in rows:
             try:
                 if await pay.check(db, o["id"]) == "paid_now": await paid_note(bot, o)
             except Exception as e: log.error("pay loop: %s", type(e).__name__)
@@ -656,7 +663,9 @@ async def pay_loop(bot):
 async def remind_loop(bot):
     while True:
         await asyncio.sleep(60)
-        for r in db.due():
+        try: rows = db.due()
+        except Exception as e: log.error("remind loop: %s", type(e).__name__); continue
+        for r in rows:
             v = db.dec(r["body"]) if r["body"] else None
             try:
                 if v: await bot.send_message(r["uid"], f"📅 Напоминаю о визите\n{v['t']}\n\nВозьмите документы, прошлые анализы и список лекарств.", reply_markup=kb([("📝 Подготовить вопросы врачу", "goprep")]))
@@ -896,7 +905,11 @@ async def cmd_site(u, c):
 async def other(u, c):
     if await ready(u): await u.effective_message.reply_text("Понимаю текст, голосовые, фото и PDF.")
 
-async def on_error(u, c): log.error("handler error: %s", type(c.error).__name__)
+async def on_error(u, c):
+    log.error("handler error: %s", type(c.error).__name__)
+    if isinstance(c.error, StoreDown) and getattr(u, "effective_message", None):          # база не ответила: ничего не списано
+        try: await u.effective_message.reply_text("Хранилище не отвечает. Попробуйте через минуту. Если вам плохо, не ждите меня и звоните 103 или 112.")
+        except Exception as e: log.error("down note: %s", type(e).__name__)
 
 async def cleaner():
     while True:
@@ -1041,6 +1054,6 @@ def build(token):
     return a
 
 if __name__ == "__main__":
-    db = Store(env("DB_PATH", "/data/doctor.db"), env("MEDCARD_KEY", ""))
+    path, key = env("DB_PATH", "/data/doctor.db"), env("MEDCARD_KEY", ""); db = RemoteStore(env("DB_REMOTE"), key, path).open() if place.RU else Store(path, key)
     ai = AsyncOpenAI(api_key=os.environ["OPENAI_API_KEY"], base_url=BASE, timeout=240, max_retries=0)
     build(os.environ["TELEGRAM_BOT_TOKEN"]).run_polling(drop_pending_updates=False)

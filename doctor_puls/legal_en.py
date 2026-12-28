@@ -154,5 +154,5 @@ By tapping “✅ I agree, start”, I freely, of my own will and in my own inte
     return {"offer": offer, "priv": priv, "cons": cons}
 
 ASK = ("🔒 Last step\n\n"
-       "To go through your symptoms and tests I need your consent to process data, including health data. It is processed by AI on servers in the USA, the database is in Singapore.\n\n"
-       "You can delete everything at any time.")
+       "To go through your symptoms and tests I need your consent to process data, including health data.\n\n"
+       "The medical record and diary are stored encrypted in Singapore. For a report your document is processed by AI on a server in the USA. You can delete everything at any time.")

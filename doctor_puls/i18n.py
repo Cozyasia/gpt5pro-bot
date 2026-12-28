@@ -26,9 +26,15 @@ def zone_label(z=None):
     return "Москва, " + s if (raw == "Europe/Moscow" or raw == 180 and COUNTRY.get() in ("", "ru")) and not en() else s
 def sos(country=None): return geo.number(COUNTRY.get() if country is None else country).replace(" или ", " or ") or "your local emergency number (112 in the EU, 911 in the US)"
 
+RU = [("Данные зашифрованы и хранятся в России.", "The data is encrypted and stored in Russia."), ("Записи зашифрованы и хранятся в России.", "Entries are encrypted and stored in Russia."), ("Записи и файлы зашифрованы и хранятся в России.", "Entries and files are encrypted and stored in Russia."),
+    ("Медкарта и дневник хранятся в России. Сообщения и файлы для ответа обрабатывает ИИ на зарубежных серверах.", "The medical record and diary are stored in Russia. Messages and files are processed for the answer by AI on servers in the USA."),
+    ("Хранилище не отвечает. Попробуйте через минуту. Если вам плохо, не ждите меня и звоните 103 или 112.", "The storage does not answer. Try again in a minute. If you feel very unwell, do not wait for me, call §."),
+    ("Подробности в Политике данных.", "Details are in the Data policy."), ("При новом заключении прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент.", "For a new report your earlier values are sent to the AI for comparison. You can delete the record at any time."),
+    ("При глубокой расшифровке и подготовке к врачу они передаются ИИ. Очистить дневник можно в любой момент.", "For an in-depth report and doctor preparation they are sent to the AI. You can clear the diary at any time."), ("Здесь хранятся оригиналы, разборы, показатели и назначения.", "It keeps originals, reports, values and prescriptions."),
+    ("Записывайте давление, сахар, температуру и боль, а я построю графики.", "Record your blood pressure, sugar, temperature and pain, and I will draw charts."), ("Прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент. Карту близкого создавайте с его согласия.", "Earlier values are sent to the AI for comparison. You can delete the record at any time. Create a record for someone else only with their consent.")]
 def load(path):
     out = []
-    for line in Path(path).read_text("utf-8").split("\n"):
+    for line in (Path(path).read_text("utf-8") + "\n" + "\n".join(f"{a} => {b}" for a, b in RU)).split("\n"):
         if " => " not in line or line.startswith("#"): continue
         a, b = line.split(" => ", 1); lit = [x for x in a.split("{}")]
         rx = r"([^\n]+?)".join(re.escape(x) for x in lit)
