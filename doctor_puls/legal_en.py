@@ -102,7 +102,7 @@ Version of {DATE}. This is a translation, the Russian version prevails unless th
 The bot does not target advertising using your health data and does not sell data.
 
 **3. Who receives it**
-• OpenAI (USA): texts, voice and images for the AI's answer. When searching for a medicine in Thailand, OpenAI searches the internet by ingredient and form, without your data.
+• OpenAI (USA): texts, voice and images for the AI's answer. When searching for a medicine equivalent, OpenAI searches the internet by ingredient, form and country, without your data.
 • Render (a US company, server in Singapore): the hosting where the bot runs and its database is stored.
 • Telegram: message delivery and payment in Stars.
 • YooKassa and CryptoBot: invoice data, without health data.

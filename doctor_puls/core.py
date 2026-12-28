@@ -2,7 +2,7 @@
 import base64, html, io, json, re, time
 from dataclasses import dataclass, field
 from pathlib import Path
-import diary, i18n
+import diary, geo, i18n
 
 NOTE = ("⚕️ Это предположение ИИ-доктора. Для окончательной и достоверной "
         "информации проконсультируйтесь с врачом.")
@@ -81,10 +81,12 @@ def same_person(a, b):
     a, b = w(a), w(b)
     return bool(a and b) and a[0] == b[0] and all(x[0] == y[0] and (min(len(x), len(y)) == 1 or x == y) for x, y in zip(a[1:], b[1:]))
 
-def is_urgent(text): return bool(re.search(r"(?i)\b(103|112|1669|911|999)\b|emergency (number|services)|call an ambulance", text[:400]))
-def sos_th(text):
-    """Готовые тексты для Таиланда: меняем только номер после «звоните», цифры анализов не трогаем."""
-    return re.sub(r"(?i)((?:по)?звон\w+\s+|срочная помощь: )(?:103 или 112|103|112)\b", r"\g<1>1669", text)
+def is_urgent(text): return bool(re.search(r"(?i)(звон\w*|вызов\w*|вызыв\w*|скор\w+|call|dial|ambulance)[^.\n]{0,60}\b\d{3,4}\b|\b(103|911|1669)\b(?! ?(г/|мг|ммоль|нг|мкмоль|g/|mg|mmol|ng))|emergency (number|services)|номер\w* экстренн|call an ambulance", text[:400]))
+def sos_fit(text, country):
+    """Готовые тексты для другой страны: меняем только номер после «звоните», цифры анализов не трогаем."""
+    if not text or country in ("", "ru", None): return text
+    n = geo.number(country) or "по местному номеру экстренной помощи"
+    return re.sub(r"(?i)((?:по)?звон\w+\s+|срочная помощь: )(?:103 или 112|103|112)\b", lambda m: m[1] + n, text)
 
 def chunks(text, size=3500):
     out, cur = [], ""

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as N
 from urllib.parse import parse_qsl, unquote
 from aiohttp import web
-import core, diary, i18n, legal, pay, visit
+import core, diary, geo, i18n, legal, pay, visit
 from store import CATS
 
 log = logging.getLogger("doctor")
@@ -54,7 +54,7 @@ def drop(uid):
     for t in list(f.tasks) if f else (): t.cancel()
 
 def fit(uid, text):
-    p = B.db.prefs(uid); return i18n.tr(text, "en", p["country"] or "") if p.get("lang") == "en" else core.sos_th(text) if p.get("country") == "th" else text
+    p = B.db.prefs(uid); return i18n.tr(text, "en", p["country"] or "") if p.get("lang") == "en" else core.sos_fit(text, p.get("country"))
 class Msg:
     """Сообщение Telegram глазами bot.py: ответы попадают в ленту сайта."""
     photo = caption = document = voice = audio = None
@@ -210,7 +210,7 @@ async def me(req):
     uid, name = who(req); s = B.sess(uid); B.agreed(uid, s); a = B.db.user(uid, B.BONUS); p = B.plan(uid)
     ps = B.db.profiles(uid) if B.db.f else []
     return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": diary.day(a["until"], "%d.%m.%Y") if p and uid != B.OWNER else "",
-        "consent": s.consent, "lang": a["lang"] or ("ru" if s.consent else ""), "tz": a["tz"], "zone": i18n.zone_label(), "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ask().split("\n\n", 1)[1], "thai": a["country"] == "th", "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
+        "consent": s.consent, "lang": a["lang"] or ("ru" if s.consent else ""), "tz": a["tz"], "zone": i18n.zone_label(), "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ask().split("\n\n", 1)[1], "country": a["country"] or "", "place": geo.name(a["country"] or "", i18n.en()), "sos": core.sos_fit("Плохо прямо сейчас? Звоните 103 или 112.", "" if i18n.en() else a["country"]), "geo": [[c, geo.name(c, i18n.en())] for c in geo.C], "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
         "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
         "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL})
 
@@ -234,7 +234,7 @@ async def say(req):
     f = busy_check(uid, 30, "say"); s = ready(uid)
     f.add(who="me", kind="text", text=t); u, c = update(uid, t); run(uid, B.handle(u, c, s, t)); return js({"ok": True})
 
-FIXED = {"new", "quick", "now", "prep", "rx", "thai", "goprep", "ok", "okd"}
+FIXED = {"new", "quick", "now", "prep", "rx", "goprep", "ok", "okd"}
 @R.post("/doctor/api/button")
 async def button(req):
     uid, _ = who(req); x = await body(req); d = str(x.get("d", ""))[:64]; f = busy_check(uid)
@@ -254,7 +254,7 @@ async def button(req):
 async def ask(req):
     """Плитки на первом экране: назначения и подготовка к визиту."""
     uid, _ = who(req); k = (await body(req))["kind"]; busy_check(uid); s = ready(uid)
-    if k not in ("prep", "rx", "thai", "drug"): return bad("Нет такого раздела.")
+    if k not in ("prep", "rx", "drug"): return bad("Нет такого раздела.")
     u, _ = update(uid); await B.ask_for(u, s, k); return js({"ok": True})
 
 def sniff(b):
@@ -283,7 +283,7 @@ def give(data, name, mime):
 @R.post("/doctor/api/country")
 async def country(req):
     uid, _ = who(req); x = await body(req); B.db.user(uid, B.BONUS)
-    if "thai" in x: B.db.set(uid, "country", "th" if x["thai"] else "")
+    if isinstance(x.get("country"), str) and geo.valid(x["country"]): B.db.set(uid, "country", x["country"])
     if isinstance(x.get("tz"), int) and abs(x["tz"]) <= 840: B.db.set(uid, "tz", x["tz"])
     if x.get("lang") in i18n.LANGS: B.db.set(uid, "lang", x["lang"])
     return js({"ok": True})
@@ -375,7 +375,7 @@ async def diary_post(req):
         if k not in diary.KINDS: return bad("Нет такого показателя.")
         r = diary.parse(k, str(x.get("text", ""))[:200])
         if not r: return bad("Не понял цифры, ничего не записал. " + diary.ASK[k])
-        B.db.diary_add(uid, k, *r); return js({"ok": True, "saved": diary.show(k, r[0]), "warn": core.sos_th(diary.alarm(k, r[0])) if B.abroad(uid) else diary.alarm(k, r[0])})
+        B.db.diary_add(uid, k, *r); return js({"ok": True, "saved": diary.show(k, r[0]), "warn": core.sos_fit(diary.alarm(k, r[0]), "" if i18n.en() else B.country(uid))})
     if act == "pop": B.db.diary_pop(uid)
     elif act == "clear": B.db.diary_clear(uid)
     else: return bad("Не понял запрос.")

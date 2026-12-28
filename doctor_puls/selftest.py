@@ -393,18 +393,34 @@ def test_site_pages_and_bot_code():
 
 # --- Таиланд
 def test_thai_numbers_do_not_touch_lab_values():
-    f = bot.core.sos_th
+    f = lambda x: bot.core.sos_fit(x, "th")
     assert "1669" in f(core.URGENT) and "103" not in f(core.URGENT) and "112" not in f(core.CRISIS)
     assert f("Гемоглобин 103 г/л, норма 112-140. Звоните 103.") == "Гемоглобин 103 г/л, норма 112-140. Звоните 1669."
     for k, v in (("bp", [190, 125]), ("bp", [85, 50]), ("sugar", [3]), ("sugar", [16]), ("temp", [39.6]), ("temp", [34]), ("pain", [9])): x = f(diary.alarm(k, v)); assert "1669" in x and "103" not in x, x
 
-def test_thai_document():
-    press("ok"); u = say(bot.THAI); assert "Таиланд" in all_text(u); press("th:on"); assert bot.db.user(1)["country"] == "th"
-    press("th:doc"); assert bot.S[1].wait == "thai"; assert "Сначала пришлите" in all_text(press("thai")) and bot.db.user(1)["credits"] == 50
-    bot.S[1].pending = [{"type": "text", "text": "Документ пациента:\\nผลเลือด"}]
-    cr = fake("[[РАЗБОР]]\\n**Перевод** Гемоглобин (Hb): 103 г/л"); u = press("thai"); sysm = cr.call_args.kwargs["messages"][0]["content"]
-    assert "Гемоглобин" in all_text(u) and "1669" in sysm and "2569" in sysm and bot.db.user(1)["credits"] == 30 and bot.S[1].kind == "thai" and not bot.S[1].wait
-    press("th:off"); fake("Как дела?"); cr = fake("x"); say("болит голова"); assert "1669" not in cr.call_args.kwargs["messages"][0]["content"]
+def test_country_and_foreign_documents():
+    press("ok"); assert "Где вы сейчас" in all_text(press("geo")); u = press("geo:th"); assert "1669" in all_text(u) and bot.db.user(1)["country"] == "th"
+    bot.S[1].pending = [{"type": "text", "text": "Документ пациента:\nผลเลือด"}]
+    cr = fake("[[РАЗБОР]]\n**Перевод** Гемоглобин (Hb): 103 г/л"); u = press("thai"); sysm = cr.call_args.kwargs["messages"][0]["content"]                 # старая кнопка ведёт в обычную расшифровку
+    assert "Гемоглобин" in all_text(u) and "1669" in sysm and "**Перевод**" in sysm and "2569" in sysm and bot.db.user(1)["credits"] == 30 and bot.S[1].kind == "quick"
+    press("geo"); assert "Норвегия" in all_text(say("Норвегия")) and bot.db.user(1)["country"] == "*Норвегия"; fake("ok?"); cr = fake("x"); say("болит голова"); assert "Норвегия" in cr.call_args.kwargs["messages"][0]["content"]
+    press("geo"); say("тайланд"); assert bot.db.user(1)["country"] == "th"; press("geo:ru"); cr = fake("x"); say("болит голова"); assert "1669" not in cr.call_args.kwargs["messages"][0]["content"]
+    press("geo"); assert "Не понял" in all_text(say("1")) and bot.db.user(1)["country"] == "ru"
+
+def test_geo_table():
+    import geo; from zoneinfo import ZoneInfo
+    for c, v in geo.C.items(): ZoneInfo(v[3]); assert re.fullmatch(r"\d{3,4}|103 или 112", v[2]) and geo.name(c) and not CYR.search(geo.name(c, True, True)), c
+    assert geo.find("США") == "us" and geo.find("Germany") == "de" and geo.valid("*Кабо-Верде") and not geo.valid("<b>") and not geo.valid("zz")
+    f = core.sos_fit; assert "звоните 998" in f("Звоните 103 или 112.".lower(), "ae") and "местному номеру" in f(core.URGENT, "*Норвегия") and f(core.URGENT, "ru") == core.URGENT
+    i18n.enter({"country": "tr"}); assert i18n.zone_label() == "UTC+3"; i18n.enter({"country": "de"}); assert i18n.zone_label() in ("UTC+1", "UTC+2"); i18n.enter({}); assert i18n.zone_label().startswith("Москва")
+    assert core.is_urgent("Срочно звоните 998") and not core.is_urgent("Ферритин 120 нг/мл, гемоглобин 112 г/л, норма 103 г/л")
+
+def test_analog_in_other_country():
+    press("ok"); assert "В какой стране" in all_text(press("th:drug")); u = press("geo:tr"); assert "осталось 3 из 3" in all_text(u) and bot.S[1].wait == "drug"
+    ok = "https://www.titck.gov.tr/x"; fake(DRUGJ); r = web_resp([prod("BRUFEN TR", "ibuprofen", "200 mg", ok)], urls=[ok]); x = json.loads(r.output_text); x["card"] = "Şu etken maddeli ilaca ihtiyacım var: {MED}."; r.output_text = json.dumps(x)
+    bot.ai.responses = N(create=AsyncMock(return_value=r)); t = all_text(say("нурофен")); k = bot.ai.responses.create.call_args.kwargs
+    assert "BRUFEN TR" in t and "Турция" in t and "Şu etken maddeli ilaca ihtiyacım var: <b>ibuprofen 200 mg</b>" in t and "тайск" not in t.lower() and "ยา" not in t and "in Turkey" in k["instructions"] and k["tools"][0]["user_location"]["country"] == "TR" and bot.db.user(1)["drugs"] == 1
+    fake(DRUGJ); bot.ai.responses = N(create=AsyncMock(side_effect=RuntimeError)); press("geo:drug"); press("geo:*Норвегия"); assert "не списан" in all_text(say("нурофен")) and bot.db.user(1)["drugs"] == 1
 
 def test_local_bot_changes_only_static_number(monkeypatch):
     sent = []
@@ -431,7 +447,7 @@ def test_drug_strength():
 
 DRUGJ = json.dumps({"found": True, "sure": True, "name": "Нурофен 200 мг", "latin": "Nurofen", "items": [{"name": "ibuprofen", "aka": [], "amount": "200 мг"}], "form": "tablet", "use": "Боль и жар", "care": "Не принимайте при язве."}, ensure_ascii=False)
 def test_drug_flow_price_and_refund():
-    press("ok"); bot.S[1].pending = [{"type": "text", "text": "мой анализ"}]
+    press("ok"); bot.db.set(1, "country", "th"); bot.S[1].pending = [{"type": "text", "text": "мой анализ"}]
     for i in range(3):
         assert f"осталось {3 - i} из 3" in all_text(press("th:drug")); cr = fake(DRUGJ); t = all_text(say("нурофен 200"))
         assert "NUROFEN" in t and "ibuprofen 200 mg" in t and "ยาเม็ด" in t and "data.go.th" in t and "мой анализ" not in str(cr.call_args)
@@ -444,13 +460,13 @@ def test_drug_flow_price_and_refund():
 
 def test_drug_photo_is_not_mixed_with_tests():
     from PIL import Image
-    press("ok"); press("th:drug"); b = io.BytesIO(); Image.new("RGB", (300, 200), "white").save(b, "JPEG"); u = upd(1)
+    press("ok"); bot.db.set(1, "country", "th"); press("th:drug"); b = io.BytesIO(); Image.new("RGB", (300, 200), "white").save(b, "JPEG"); u = upd(1)
     asyncio.run(bot.take_file(u, bot.S[1], b.getvalue(), "image/jpeg", "p.jpg")); assert "Фото принято" in all_text(u) and not bot.S[1].pending and not bot.S[1].files
     cr = fake(DRUGJ); assert "NUROFEN" in all_text(press("th:find")) and "image_url" in str(cr.call_args) and not bot.S[1].drug
 
 def web_resp(products, status=("", ""), instead=(), urls=()):
     return N(output=[N(type="web_search_call", action=N(url=None, sources=[N(url=x) for x in urls]))], usage=None,
-             output_text=json.dumps({"products": products, "status": {"text": status[0], "url": status[1]}, "instead": list(instead)}))
+             output_text=json.dumps({"products": products, "status": {"text": status[0], "url": status[1]}, "card": "", "instead": list(instead)}))
 def prod(name, sub_, dose, url, form="tablet"): return {"name": name, "substances": [{"name": sub_, "strength": dose}], "form": form, "url": url}
 def test_fresh_web_keeps_only_proven():
     d = thai.read(DRUGJ); ok = "https://www.mims.com/thailand/drug/info/x"
@@ -461,7 +477,7 @@ def test_fresh_web_keeps_only_proven():
     r = thai.fresh(d, web_resp([prod("<b>x", "ibuprofen", "", ok)], urls=[ok])); assert "&lt;b&gt;x" in thai.fresh_html(r) and not r["exact"]
 
 def test_fresh_web_flow_cache_and_failure():
-    press("ok"); ok = "https://www.mims.com/thailand/x"; j = DRUGJ.replace("ibuprofen", "metamizole sodium").replace("200 мг", "500 мг")
+    press("ok"); bot.db.set(1, "country", "th"); ok = "https://www.mims.com/thailand/x"; j = DRUGJ.replace("ibuprofen", "metamizole sodium").replace("200 мг", "500 мг")
     press("th:drug"); fake(j); rs = bot.ai.responses = N(create=AsyncMock(return_value=web_resp([prod("ANALTH", "metamizole sodium", "500 mg", ok)], urls=[ok])))
     t = all_text(say("анальгин")); assert "совпадений нет" in t and "ANALTH" in t and bot.db.user(1)["drugs"] == 1          # нашли только в интернете: поиск засчитан
     sent = str(rs.create.call_args); assert "metamizole" in sent and "анальгин" not in sent
@@ -550,7 +566,7 @@ def test_english_has_no_russian_left(monkeypatch):
     for d in ("terms", "l:offer", "l:priv", "l:cons"): e.press(d)
     assert "USA" in e.press("ok") and "bothering" in e.press("okd")
     assert "What is bothering you" in e.say("🩺 Start a visit")
-    for t in [i18n.tr(x, "en") for x in (bot.UPLOAD, bot.CARD, bot.BAL, bot.PDF, bot.ABOUT, bot.PREP, bot.RX, bot.DIARY, bot.REM, bot.THAI)]: assert t != "x" and e.say(t)
+    for t in [i18n.tr(x, "en") for x in (bot.UPLOAD, bot.CARD, bot.BAL, bot.PDF, bot.ABOUT, bot.PREP, bot.RX, bot.DIARY, bot.REM, bot.ANALOG)]: assert t != "x" and e.say(t)
     cr = fake("[[ГОТОВО]] How old are you?"); t = e.say("I have chest pain"); assert "911" in t and "LANGUAGE" in cr.call_args.kwargs["messages"][0]["content"]
     fake("[[РАЗБОР]]\n**Summary** iron deficiency [[РЕЦЕПТ]]"); t = e.press("sure"); assert "valid prescription" in t and "Second check" in t; e.press("pdf")
     o = bot.db.new_order(1, "pro", 790, "yoo"); bot.db.bind(o, "z"); bot.db.paid(o, pay.ITEMS); asyncio.run(bot.paid_note(CTX.bot, bot.db.order(o))); e.take()
@@ -560,8 +576,8 @@ def test_english_has_no_russian_left(monkeypatch):
     assert "very high" in e.say("190/125 80"); e.press("d:sugar"); assert "5.6 mmol/L" in e.say("100 mg/dL fasting"); e.press("d:temp"); assert "38 °C" in e.say("100.4"); e.press("d:pain"); e.say("9 back"); e.press("d:sugar"); assert "Low blood sugar" in e.say("54 mg/dl")
     for d in ("d:menu", "d:chart", "d:pdf", "d:pop", "d:clear", "d:cleary", "rem"): e.press(d)
     assert "time zone" in e.press("r:visit"); assert "UTC+7" in e.press("z:420"); t = e.say("tomorrow at 3 pm cardiologist"); assert "15:00" in t and "cardiologist" in t and "UTC+7" in t
-    for d in ("rem", "r:check", "rd:7", "bal", "buy:plus", "pay:stars:plus", "th:menu", "th:on", "th:sos", "th:doc", "th:off", "goprep", "q", "new"): e.press(d)
-    e.press("th:on"); fake("ok?"); assert "1669" in e.say("I can't breathe") and "911" not in e.say("severe chest pain"); e.press("new")
+    for d in ("rem", "r:check", "rd:7", "bal", "buy:plus", "pay:stars:plus", "geo", "geo:more", "geo:own", "geo:tr", "th:doc", "geo:us", "goprep", "q", "new"): e.press(d)
+    e.press("geo:th"); fake("ok?"); assert "1669" in e.say("I can't breathe") and "911" not in e.say("severe chest pain"); e.press("new")
     ok = "https://www.mims.com/x"; e.press("th:drug"); cr = fake(DRUGJ.replace("Нурофен 200 мг", "Nurofen").replace("Боль и жар", "Pain").replace("Не принимайте при язве.", "Not with an ulcer."))
     bot.ai.responses = N(create=AsyncMock(return_value=web_resp([prod("NEWFEN", "ibuprofen", "200 mg", ok), prod("N2", "ibuprofen", "400 mg", ok)], ("Sold in pharmacies.", ok), urls=[ok])))
     t = e.say("nurofen"); assert "Same ingredient, strength and form" in t and "NEWFEN" in t and "English" in str(cr.call_args) and "English" in bot.ai.responses.create.call_args.kwargs["instructions"]
@@ -590,7 +606,7 @@ def test_english_site():
         await x.enter(); bot.db.user(1, 50); assert (await x.post("country", {"lang": "en", "tz": 420}))[0] == 200 and "const LNG='en'" in await (await x.c.get("/doctor/app.js")).text()
         await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); m = (await x.get("me"))[1]; assert m["zone"] == "UTC+7" and m["credits"] == 50 and not CYR.search(json.dumps(m, ensure_ascii=False).replace("Аня", ""))
         o = bot.db.new_order(1, "pro", 790, "yoo"); bot.db.bind(o, "e"); bot.db.paid(o, pay.ITEMS); await x.post("card", {"act": "open"}); await x.post("diary", {"act": "open"}); await x.post("diary", {"act": "add", "k": "bp", "text": "190/125"}); assert "January 15" in str((await x.post("remind", {"act": "visit", "text": "January 15 at 10:30 cardiologist"}), await x.get("remind")))
-        for k in ("prep", "rx", "thai", "drug"): await x.post("ask", {"kind": k})
+        for k in ("prep", "rx", "drug"): await x.post("ask", {"kind": k})
         for p in ("card", "diary", "remind", "feed", "legal/offer", "legal/priv", "legal/cons"): r = json.dumps((await x.get(p))[1], ensure_ascii=False); assert not CYR.search(r), (p, CYR.findall(r)[:9])
         r = await x.post("pay", {"item": "no", "by": "x"}); assert not CYR.search(str(r)), r
     site(f)
