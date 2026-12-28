@@ -46,12 +46,13 @@ class Session:
     patient: str = ""
     offered: str = ""
     zoomed: set = field(default_factory=set)
+    drug: list = field(default_factory=list)
     consent: bool = False
     busy: bool = False
     seen: float = field(default_factory=time.time)
     def clear(self):
         self.history.clear(); self.pending.clear(); self.report = ""
-        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.asked = False; self.patient = self.offered = ""; self.zoomed = set()
+        self.files = []; self.saved = False; self.new = True; self.wait = ""; self.kind = ""; self.asked = False; self.patient = self.offered = ""; self.zoomed = set(); self.drug = []
 
 def parse_answer(raw, rx_note=True):
     """-> (текст, это_разбор). Приписки ставит код, а не модель."""

@@ -8,7 +8,7 @@ from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarku
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, filters)
 from telegram.request import HTTPXRequest
-import core, diary, legal, pay, visit, web
+import core, diary, legal, pay, thai, visit, web
 from store import CATS, NoCredits, Store
 
 env = os.environ.get
@@ -89,6 +89,7 @@ SITE = "🌐 Кабинет на сайте"
 THAI = "🇹🇭 Таиланд"
 MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [THAI, ABOUT], *([[SITE]] if web.URL else [])], resize_keyboard=True)
 SMALL = int(env("SMALL_CREDITS", "20"))
+DRUG, DRUG_FREE = int(env("DRUG_CREDITS", "5")), 3      # поиск лекарства в Таиланде
 # вид -> цена, модель, режим, сообщение об ожидании, имя файла PDF, заголовок PDF
 KINDS = {
     "deep": (PRICE, MODEL, REPORT_MODE, "🔬 Готовлю глубокую расшифровку и проверяю её второй раз. Обычно это 2-4 минуты.", "zaklyuchenie.pdf", "Заключение"),
@@ -121,7 +122,7 @@ TERMS = ("📄 Условия и данные\n\nКоротко о главно�
 def terms_kb(s): return kb([("📜 Соглашение", "l:offer")], [("🔒 Политика данных", "l:priv"), ("✍️ Согласие", "l:cons")], *([[("🗑 Отозвать согласие и удалить всё", "l:del")]] if s.consent else [[("🩺 Начать", "ok")]]))
 ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
            f"3️⃣ Выберите разбор:\n⚡ быстрый, {SMALL} кредитов: показатели простыми словами\n🔬 глубокий, {PRICE} кредитов: возможные причины, что делать, увеличение снимков и вторая проверка\n"
-           f"📝 Подготовиться к врачу, {SMALL} кредитов: лист с фактами и вопросами в PDF\n💊 Что назначил врач, {SMALL} кредитов: для чего лекарства и как сочетаются\n🇹🇭 Документ на тайском, {SMALL} кредитов: перевод и объяснение\n"
+           f"📝 Подготовиться к врачу, {SMALL} кредитов: лист с фактами и вопросами в PDF\n💊 Что назначил врач, {SMALL} кредитов: для чего лекарства и как сочетаются\n🇹🇭 Документ на тайском, {SMALL} кредитов: перевод и объяснение\n🇹🇭 Чем заменить лекарство в Таиланде: первые 3 поиска бесплатно, дальше по {DRUG} кредитов\n"
            "📓 Дневник бесплатно: давление, сахар, температура, боль и графики\n⏰ Напоминания о визитах бесплатно\n🎙 Можно говорить голосом\n📁 Медкарта: Плюс на одного человека, Про на всю семью. Запоминаю анализы и сравниваю новые с прошлыми\n\nПри сбое кредиты возвращаются.\n\n" + core.NOTE)
 CARD_T = ("📁 Медкарта\n\nЗдесь хранятся оригиналы, разборы, показатели и назначения. Данные зашифрованы и лежат на сервере бота, он может быть за рубежом. "
           "При новом заключении прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент.\n\nСоздать её?")
@@ -302,14 +303,19 @@ ABOUT_ME = ("Пока кредиты не списаны. Пара слов о �
 def told(s):
     """Рассказал ли человек хоть что-то сам, кроме файлов."""
     said = [p["text"] for h in s.history if h["role"] == "user" for p in h["content"] if p["type"] == "text"] + [p["text"] for p in s.pending if p["type"] == "text"]
-    return any((len(x) > 8 or core.is_danger(x)) and x not in TASK.values() and not x.startswith(("Документ пациента:", "(Показаны", "Снимок вырезан", "Увеличено")) for x in said)
+    return any((len(x) > 8 or core.is_danger(x)) and x not in TASK.values() and not x.startswith(("Документ пациента:", "Аналог лекарства", "(Показаны", "Снимок вырезан", "Увеличено")) for x in said)
 
 ASK = {"prep": "📝 К какому врачу идёте и что хотите выяснить? Напишите или скажите голосом. Добавьте жалобы, лекарства и аллергии, если ещё не рассказывали. Можно прислать анализы.",
        "rx": "💊 Пришлите фото назначения или рецепта либо перечислите лекарства. Добавьте, что ещё принимаете и на что есть аллергия: так я проверю сочетания.",
        "thai": "🇹🇭 Пришлите фото или PDF: анализ, выписку, описание снимка, назначение. Можно на тайском или английском, до 15 страниц за раз. Снимайте ровно и без бликов, номер паспорта закройте."}
 def go(kind): return kb([({"prep": "📝 Составить лист", "rx": "💊 Разобрать назначения", "thai": "🇹🇭 Перевести и объяснить"}[kind] + f" · {SMALL} кр.", kind)])
+def drug_price(uid):
+    left = DRUG_FREE - db.user(uid)["drugs"]
+    return 0 if uid == OWNER or left > 0 else DRUG, "для вас бесплатно" if uid == OWNER else f"бесплатно, осталось {left} из {DRUG_FREE}" if left > 0 else f"{DRUG} кредитов"
 async def ask_for(u, s, kind):
     s.wait = kind
+    if kind == "drug":
+        s.drug = []; await u.effective_message.reply_text("💊 Чем заменить лекарство в Таиланде\n\nНапишите название и дозу или пришлите фото упаковки, где виден состав. Одно лекарство за раз.\n\nЦена поиска: " + drug_price(u.effective_user.id)[1] + ". Если совпадений нет, поиск не списывается."); return
     await u.effective_message.reply_text(ASK[kind], reply_markup=go(kind) if kind == "prep" and s.history else None)
 
 async def new_visit(u, s):
@@ -327,13 +333,15 @@ async def send_pdf(u, s):
 async def thai_button(u, s, d="th:menu"):
     m, uid = u.effective_message, u.effective_user.id
     if d == "th:doc": await ask_for(u, s, "thai"); return
+    if d == "th:drug": await ask_for(u, s, "drug"); return
+    if d == "th:find": await drug(u, s); return
     if d == "th:sos":
         await m.reply_text("🆘 Экстренная помощь в Таиланде\n\n1669 скорая, бесплатно по всей стране\n1155 туристическая полиция, говорят по-английски\n191 полиция\n\nЧастный госпиталь можно вызвать напрямую, но обычно это платно. "
                            "Скажите по-английски: «Medical emergency», адрес и что случилось. Сразу после этого позвоните в страховую по номеру из полиса."); return
     if d in ("th:on", "th:off"): db.set(uid, "country", "th" if d == "th:on" else ""); await m.reply_text("Учёл: в опасных случаях буду называть тайские номера помощи." if d == "th:on" else "Учёл: буду называть 103 и 112.")
     s.wait = ""; on = abroad(uid)
-    await m.reply_text("🇹🇭 Таиланд\n\n📄 Переведу на русский и объясню тайские анализы, выписки, описания снимков и назначения\n🆘 Подскажу, куда звонить в экстренном случае\n\n" + ("📍 Вы отметили, что сейчас в Таиланде" if on else "📍 Если вы сейчас в Таиланде, отметьте это: номера помощи там другие"),
-        reply_markup=kb([(f"📄 Перевести документ · {SMALL} кр.", "th:doc")], [("🆘 Экстренные номера", "th:sos")], [("📍 Я уже не в Таиланде", "th:off") if on else ("📍 Я сейчас в Таиланде", "th:on")]))
+    await m.reply_text("🇹🇭 Таиланд\n\n💊 Найду, чем заменить ваше лекарство в тайской аптеке, и дам карточку для аптекаря на тайском\n📄 Переведу на русский и объясню тайские анализы, выписки, описания снимков и назначения\n🆘 Подскажу, куда звонить в экстренном случае\n\n" + ("📍 Вы отметили, что сейчас в Таиланде" if on else "📍 Если вы сейчас в Таиланде, отметьте это: номера помощи там другие"),
+        reply_markup=kb([("💊 Чем заменить лекарство", "th:drug")], [(f"📄 Перевести документ · {SMALL} кр.", "th:doc")], [("🆘 Экстренные номера", "th:sos")], [("📍 Я уже не в Таиланде", "th:off") if on else ("📍 Я сейчас в Таиланде", "th:on")]))
 
 # --- напоминания
 VISIT_ASK = "📅 Когда и к кому приём? Напишите или скажите голосом. Например:\n\n15 января в 10:30 кардиолог\nзавтра в 9 сдать кровь\n\nВремя московское."
@@ -606,6 +614,37 @@ async def not_ready(m, t):
     if core.is_crisis(t): await m.reply_text(core.CRISIS)
     elif core.is_danger(t): await m.reply_text(core.URGENT)
 
+async def drug(u, s, text=""):
+    """ИИ читает упаковку, аналоги подбирает thai.py по списку. Списание только за найденное."""
+    m, uid = u.effective_message, u.effective_user.id
+    if s.busy: await m.reply_text("Ещё думаю над прошлым сообщением. Подождите немного."); return
+    if not s.drug and not text: await ask_for(u, s, "drug"); return
+    price, hid, ok = drug_price(uid)[0], None, False
+    if price:
+        try: hid = db.hold(uid, price)
+        except NoCredits: await shop(u, f"Не хватает кредитов: нужно {price}."); return
+    if not take_limit(uid):
+        if hid: db.settle(hid, False)
+        await m.reply_text("На сегодня лимит исчерпан. Попробуйте завтра."); return
+    s.busy = True; data, s.drug = s.drug + ([{"type": "text", "text": text[:500]}] if text else []), []
+    try:
+        await m.reply_text("🔎 Читаю состав и ищу в тайском списке, обычно до минуты.")
+        d = thai.read(await ask_ai(MODEL_CHAT, [{"role": "system", "content": thai.ASK}, {"role": "user", "content": data}], 5000, response_format={"type": "json_object"}))
+        if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
+        if not d: s.wait = "drug"; await m.reply_text("Не смог определить состав. Напишите название латиницей и дозу или пришлите чёткое фото стороны, где указан состав. Поиск не списан."); return
+        body, card, found = await asyncio.to_thread(thai.answer, d)
+        await m.reply_text(core.to_html(body), parse_mode="HTML")
+        await m.reply_text(core.to_html(card), parse_mode="HTML", reply_markup=kb([("🔎 Искать ещё", "th:drug")], [("❓ Задать вопрос", "q")]))
+        s.wait = ""; s.history += [{"role": "user", "content": [{"type": "text", "text": "Аналог лекарства в Таиланде: " + d["name"]}]}, {"role": "assistant", "content": body}]
+        ok = found
+        if ok and not price and uid != OWNER: db.set(uid, "drugs", db.user(uid)["drugs"] + 1)
+    except Exception as e:
+        log.error("drug: %s", type(e).__name__); s.wait = "drug"
+        await m.reply_text("Не получилось найти: сервис не ответил. Поиск не списан. Пришлите название или фото ещё раз через минуту.")
+    finally:
+        s.busy = False
+        if hid: db.settle(hid, ok)
+
 async def on_text(u, c):
     s = await ready(u); t = u.effective_message.text
     if s: await handle(u, c, s, t)
@@ -651,6 +690,7 @@ async def handle(u, c, s, t):
             s.pending.append({"type": "text", "text": t[:3000]}); await m.reply_text("Записал. Можно добавить ещё или прислать документы.", reply_markup=go(w)); return
         if w == "about":
             s.wait = ""; s.pending.append({"type": "text", "text": "О себе: " + t[:3000]}); await m.reply_text("Спасибо, учту.", reply_markup=choose()); return
+        if w == "drug": await drug(u, s, t); return
         if w == "visit": await visit_write(u, s, t); return
         if w.startswith("d:"): await diary_write(u, s, w[2:], t); return
         s.wait = ""
@@ -684,6 +724,11 @@ async def take_file(u, s, data, mime, name, caption=None):
     """Общий приём файла: из Telegram и с сайта."""
     m = u.effective_message
     if len(s.pending) >= 15: await m.reply_text("Файлов уже много. Получите заключение, потом пришлите остальные."); return
+    if s.wait == "drug":                      # фото упаковки не смешиваем с анализами
+        try: s.drug = (s.drug + (await asyncio.to_thread(core.pdf_parts, data, 3) if mime == "application/pdf" else [core.image_part(await asyncio.to_thread(lambda: core.jpeg(core.open_image(data))))]))[-4:]
+        except Exception as e: log.error("file error: %s", type(e).__name__); await m.reply_text("Не смог открыть файл. Попробуйте прислать фото."); return
+        if caption: s.drug.append({"type": "text", "text": caption[:500]})
+        await m.reply_text("Фото принято. Можно добавить другую сторону этой же упаковки.", reply_markup=kb([("🔎 Найти аналог · " + ("бесплатно" if not drug_price(u.effective_user.id)[0] else f"{DRUG} кр."), "th:find")])); return
     try:
         s.pending += await asyncio.to_thread(core.pdf_parts, data) if mime == "application/pdf" else [core.image_part(await asyncio.to_thread(lambda: core.jpeg(core.open_image(data))))]
         if sum(len(x["data"]) for x in s.files) + len(data) < 25_000_000: s.files.append({"name": name, "mime": mime, "data": base64.b64encode(data).decode()})
@@ -765,7 +810,7 @@ async def setup(app):
     if env("WEB_PORT") and web.URL:          # сбой сайта не должен останавливать бота
         try: app.bot_data["web"] = await web.start(sys.modules[__name__], app.bot, int(env("WEB_PORT")))
         except Exception as e: log.error("web start: %s", type(e).__name__)
-    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("thailand", "Таиланд: перевод документов"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("thailand", "Таиланд: лекарства и документы"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
     await profile(app.bot)
 
 ABOUT_SHORT = "🩺 ИИ-доктор 24/7: объяснит анализы и снимки, разберёт симптомы, ведёт медкарту семьи и напомнит о приёме"

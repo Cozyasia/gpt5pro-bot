@@ -34,6 +34,7 @@ class Store:
                 c.execute("ALTER TABLE users ADD COLUMN diary_consent INTEGER DEFAULT 0")
             if "terms" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN terms INTEGER DEFAULT 0")
             if "country" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN country TEXT DEFAULT ''")
+            if "drugs" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN drugs INTEGER DEFAULT 0")
             if "body" not in [r["name"] for r in c.execute("PRAGMA table_info(reminders)")]: c.execute("ALTER TABLE reminders ADD COLUMN body BLOB")
 
     @contextmanager
@@ -114,7 +115,7 @@ class Store:
     def enc(self, v): return self.f.encrypt(json.dumps(v, ensure_ascii=False).encode())
     def dec(self, b): return json.loads(self.f.decrypt(b))
     def set(self, uid, field, v):
-        assert field in ("card_consent", "autosave", "profile", "diary_consent", "terms", "country")
+        assert field in ("card_consent", "autosave", "profile", "diary_consent", "terms", "country", "drugs")
         with self.db() as c: c.execute(f"UPDATE users SET {field}=? WHERE id=?", (v, uid))
     def open_card(self, uid):
         self.set(uid, "card_consent", int(time.time()))

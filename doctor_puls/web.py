@@ -209,7 +209,7 @@ async def button(req):
 async def ask(req):
     """Плитки на первом экране: назначения и подготовка к визиту."""
     uid, _ = who(req); k = (await body(req))["kind"]; busy_check(uid); s = ready(uid)
-    if k not in ("prep", "rx", "thai"): return bad("Нет такого раздела.")
+    if k not in ("prep", "rx", "thai", "drug"): return bad("Нет такого раздела.")
     u, _ = update(uid); await B.ask_for(u, s, k); return js({"ok": True})
 
 def sniff(b):

@@ -411,3 +411,38 @@ def test_local_bot_changes_only_static_number(monkeypatch):
     monkeypatch.setattr(bot.ExtBot, "send_message", base); b = bot.build("1:x").bot; assert isinstance(b, bot.LocalBot)
     bot.db.user(1); bot.db.set(1, "country", "th"); asyncio.run(b.send_message(1, "Hb 103. " + core.URGENT)); asyncio.run(b.send_message(3, core.URGENT))
     assert sent[0].startswith("Hb 103. ") and "1669" in sent[0] and "103 или 112" in sent[1]
+
+import thai
+def _find(names, amount, form="", latin=""): return thai.search([{"names": names, "amount": amount}], form, latin)
+def test_drug_search_exact_and_safe():
+    r = _find(["ibuprofen"], "200 mg", "tablet", "Nurofen"); assert thai.brands(r["exact"], "Nurofen")[0][0].startswith("NUROFEN") and all(x["comp"] == "ibuprofen 200 mg" for x in r["exact"])
+    assert not any("pseudoephedrine" in x["comp"] for x in r["exact"] + r["near"])             # сочетания не выдаём за одно вещество
+    r = _find(["metoprolol succinate"], "47.5 mg", "prolonged"); assert not r["exact"] and r["near"]          # соль не указана: не точное совпадение
+    r = _find(["prednisone"], "5 mg", "tablet"); assert all("prednisolone" not in x["comp"] for x in r["exact"] + r["near"])
+    assert not _find(["metamizole sodium"], "500 mg")["exact"] and _find(["metamizole sodium"], "500 mg")["missing"]
+    r = _find(["ibuprofen"], "100 mg/5 mL", "liquid"); assert r["exact"] and all(x["form"] in ("liquid", "drops", "powder") for x in r["near"])
+    assert _find(["clotrimazole"], "1 %", "cream")["exact"] and _find(["omeprazole"], "20 mg", "capsule")["exact"]
+    assert "ibuprofen" in _find(["drotaverine"], "40 mg", "tablet", "Nurofen")["clash"] and not _find(["ibuprofen"], "", "", "Nurofen")["clash"]
+
+def test_drug_strength():
+    f = thai.strength; assert thai.same(f("1 g"), f("1000 мг")) and thai.same(f("1 g/100 g"), f("1%")) and thai.same(f("250 mg/5 mL"), f("50 mg/1 mL")) and thai.same(f("0.05 mg"), f("50 мкг"))
+    assert not thai.same(f("50 mg"), f("50 mcg")) and not thai.same(f("50 mg"), f("50 mg/1 mL")) and f("много") is None and thai.lat("100 мкг/доза") == "100 mcg/dose"
+
+DRUGJ = json.dumps({"found": True, "sure": True, "name": "Нурофен 200 мг", "latin": "Nurofen", "items": [{"name": "ibuprofen", "aka": [], "amount": "200 мг"}], "form": "tablet", "use": "Боль и жар", "care": "Не принимайте при язве."}, ensure_ascii=False)
+def test_drug_flow_price_and_refund():
+    press("ok"); bot.S[1].pending = [{"type": "text", "text": "мой анализ"}]
+    for i in range(3):
+        assert f"осталось {3 - i} из 3" in all_text(press("th:drug")); cr = fake(DRUGJ); t = all_text(say("нурофен 200"))
+        assert "NUROFEN" in t and "ibuprofen 200 mg" in t and "ยาเม็ด" in t and "data.go.th" in t and "мой анализ" not in str(cr.call_args)
+    assert bot.db.user(1)["credits"] == 50 and len(bot.S[1].pending) == 1
+    assert "5 кредитов" in all_text(press("th:drug")); fake(DRUGJ); say("нурофен"); assert bot.db.user(1)["credits"] == 45
+    press("th:drug"); fake(RuntimeError("x")); assert "не списан" in all_text(say("нурофен")) and bot.db.user(1)["credits"] == 45
+    fake('{"found": false}'); assert "не списан" in all_text(say("абвгд")) and bot.db.user(1)["credits"] == 45 and bot.S[1].wait == "drug"
+    fake(DRUGJ.replace("ibuprofen", "metamizole sodium")); assert "совпадений нет" in all_text(say("анальгин")) and bot.db.user(1)["credits"] == 45
+    fake("Как дела?"); cr = fake("x"); say("а можно его при язве?"); assert "Аналог лекарства" in str(cr.call_args)
+
+def test_drug_photo_is_not_mixed_with_tests():
+    from PIL import Image
+    press("ok"); press("th:drug"); b = io.BytesIO(); Image.new("RGB", (300, 200), "white").save(b, "JPEG"); u = upd(1)
+    asyncio.run(bot.take_file(u, bot.S[1], b.getvalue(), "image/jpeg", "p.jpg")); assert "Фото принято" in all_text(u) and not bot.S[1].pending and not bot.S[1].files
+    cr = fake(DRUGJ); assert "NUROFEN" in all_text(press("th:find")) and "image_url" in str(cr.call_args) and not bot.S[1].drug
