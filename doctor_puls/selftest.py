@@ -299,3 +299,92 @@ def test_profile():
     assert len(bot.ABOUT_LONG.encode('utf-16-le')) // 2 <= 512 and len(bot.HELLO) <= 1024
     for w in ("медкарт", "напомин", "дневник", "голосов", "анализ", "симптом", "снимк", "лекарств", "вопросы", "срочност"):  # каждая возможность названа ровно в одном из двух сообщений
         assert (w in bot.ABOUT_LONG.lower()) != (w in bot.HELLO.lower()), w
+
+
+# --- кабинет на сайте
+def site(f):
+    """Прогон настоящего HTTP-сервера кабинета."""
+    import web; from aiohttp.test_utils import TestClient, TestServer
+    async def go():
+        web.B, web.TG, web.URL = bot, N(send_message=AsyncMock(), username="x_bot"), "http://t/doctor"; web.codes.clear(); web.fails.clear(); web.W.clear()
+        async with TestClient(TestServer(web.app())) as c:
+            async def post(p, d=None, **k):
+                r = await c.post("/doctor/api/" + p, headers={"X-Doctor": "1", **k.pop("h", {})}, **({"json": d or {}} if "data" not in k else k)); return r.status, await r.json()
+            async def get(p): r = await c.get("/doctor/api/" + p); return r.status, (await r.json() if "json" in r.content_type else await r.read())
+            async def enter(uid=1): return await post("login", {"code": web.new_code(uid, "Аня")})
+            async def wait():
+                for _ in range(200):
+                    d = (await get("feed"))[1]
+                    if not d["busy"]: return d
+                    await asyncio.sleep(0.01)
+            await f(N(c=c, post=post, get=get, enter=enter, wait=wait, web=web))
+    asyncio.run(go())
+
+def test_site_login_once_and_guard():
+    async def f(x):
+        assert (await x.get("me"))[0] == 401 and (await x.get("card/pdf"))[0] == 401
+        code = x.web.new_code(1, "Аня"); assert (await x.post("peek", {"code": code[:4] + "-" + code[4:].lower()}))[1]["name"] == "Аня"
+        r = await x.c.post("/doctor/api/login", json={"code": code}); assert r.status == 403                                    # без своего заголовка
+        r = await x.c.post("/doctor/api/login", json={"code": code}, headers={"X-Doctor": "1", "Origin": "https://evil.ru"}); assert r.status == 403
+        assert (await x.post("login", {"code": code}))[0] == 200 and (await x.post("login", {"code": code}))[0] == 400            # код одноразовый
+        assert (await x.get("me"))[1]["name"] == "Аня" and x.web.TG.send_message.called
+        raw_ = open(bot.db.path, "rb").read(); tok = next(iter(x.c.session.cookie_jar)).value; assert tok.encode() not in raw_
+        assert (await x.post("login", {"code": x.web.new_code(2, "чужой")}))[0] == 400                                            # закрытый тест
+        bot.db.web_out(1); assert (await x.get("me"))[0] == 401
+        for _ in range(200): await x.post("peek", {"code": "ZZZZZZZZ"})
+        assert (await x.post("peek", {"code": "ZZZZZZZZ"}))[0] == 429
+    site(f)
+
+def test_site_consent_chat_and_report():
+    async def f(x):
+        await x.enter(); assert (await x.post("say", {"text": "болит"}))[0] == 403 and (await x.get("card"))[0] == 403
+        assert (await x.post("button", {"d": "okd"}))[0] == 400; await x.post("button", {"d": "ok"}); assert not (await x.get("me"))[1]["consent"]
+        await x.post("button", {"d": "okd"}); assert (await x.get("me"))[1]["consent"]
+        fake("Сколько **лет**? [[ГОТОВО]]"); await x.post("say", {"text": "давит в груди <b>"}); d = await x.wait(); t = [i["text"] for i in d["items"]]
+        assert "давит в груди <b>" in t and bot.core.URGENT in t and "Сколько <b>лет</b>?" in t
+        assert (await x.post("button", {"d": "cxy:1"}))[0] == 400                                                              # чужую кнопку нажать нельзя
+        fake("[[РАЗБОР]]\n**Что это** анализ"); await x.post("button", {"d": "quick", "t": "Быстрая"}); d = await x.wait()
+        assert bot.db.user(1)["credits"] == 30 and any("Что это" in i["text"] for i in d["items"]) and bot.S[1].report           # та же беседа, что в Telegram
+        fake(RuntimeError("x")); await x.post("say", {"text": "ещё"}); await x.post("button", {"d": "rx"}); await x.wait(); assert bot.db.user(1)["credits"] == 30
+    site(f)
+
+def test_site_files_and_pdf():
+    async def f(x):
+        await x.enter(); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"})
+        from PIL import Image; b = io.BytesIO(); Image.new("RGB", (300, 400), "white").save(b, "JPEG")
+        assert (await x.post("file", data=b.getvalue(), h={"X-Name": "%D0%B0.jpg"}))[0] == 200 and len(bot.S[1].pending) == 1 and bot.S[1].files[0]["name"] == "а.jpg"
+        assert (await x.post("file", data=b"<html>", h={"X-Name": "a.jpg"}))[0] == 400
+        assert (await x.post("file", data=b"x" * 15_100_000))[0] == 413
+        bot.S[1].report, bot.S[1].kind = "**Главное** x", "deep"; x.web.feed(1).data.add("pdf"); await x.post("button", {"d": "pdf"}); d = await x.wait(); k = d["items"][-1]["blob"]
+        s_, body = await x.get("blob/" + k); assert s_ == 200 and body[:4] == b"%PDF"
+        await x.post("logout"); await x.enter(3); assert (await x.get("blob/" + k))[0] == 404                                    # чужой файл не отдаём
+    site(f)
+
+def test_site_card_diary_remind_pay():
+    async def f(x):
+        await x.enter(); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"})
+        assert (await x.get("card"))[1]["open"] is False and (await x.post("card", {"act": "open"}))[0] == 400
+        o = bot.db.new_order(1, "pro", 790, "yoo"); bot.db.bind(o, "e"); bot.db.paid(o, pay.ITEMS)
+        assert (await x.post("card", {"act": "open"}))[0] == 200
+        did = bot.db.add_doc(1, {"title": "ОАК", "category": "labs", "measurements": [{"name": "Hb", "value": "120", "unit": "г/л", "ref": "120-140"}]}, "разбор <i>", [{"name": "a.jpg", "mime": "image/jpeg", "data": "/9j/AA=="}])
+        c = (await x.get("card"))[1]; assert c["docs"][0]["title"] == "ОАК" and c["trends"][0]["v"][0][1] == 120
+        d = (await x.get(f"card/{did}"))[1]; assert "&lt;i&gt;" in d["report"] and (await x.get(f"card/{did}/file/0"))[0] == 200 and (await x.get("card/pdf"))[1][:4] == b"%PDF"
+        assert (await x.post("card", {"act": "add", "name": "Мама"}))[0] == 200 and not (await x.get("card"))[1]["docs"]
+        assert (await x.get("diary"))[1]["open"] is False; await x.post("diary", {"act": "open"})
+        r = (await x.post("diary", {"act": "add", "k": "bp", "text": "190/125"}))[1]; assert "высокое" in r["warn"] and (await x.get("diary"))[1]["rows"][0]["s"] == "190/125"
+        assert (await x.post("diary", {"act": "add", "k": "bp", "text": "привет"}))[0] == 400 and (await x.get("diary/pdf"))[0] == 200
+        assert (await x.post("remind", {"act": "visit", "text": "завтра в 23:50 ЛОР"}))[0] == 200; g = (await x.get("remind"))[1]["list"]; assert "ЛОР" in g[0]["t"]
+        await x.post("remind", {"act": "del", "g": g[0]["g"]}); assert not (await x.get("remind"))[1]["list"]
+        assert (await x.post("pay", {"item": "plus", "by": "yoo"}))[0] == 400 and (await x.get("pay/" + o))[1]["state"] == "paid"
+        await x.post("logout"); await x.enter(3); assert (await x.get("pay/" + o))[0] == 404; await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); assert (await x.get(f"card/{did}"))[0] == 404
+        await x.post("logout"); await x.enter(); await x.post("forget"); assert not bot.db.profiles(1) and (await x.get("me"))[0] == 401
+    site(f)
+
+def test_site_pages_and_bot_code():
+    async def f(x):
+        for p, t in (("app", "html"), ("app.js", "javascript"), ("app.css", "css"), ("robot.webp", "webp"), ("manifest.json", "json")):
+            r = await x.c.get("/doctor/" + p); assert r.status == 200 and t in r.content_type and "default-src 'none'" in r.headers["Content-Security-Policy"], p
+        assert (await x.c.get("/doctor/..%2fbot.py")).status == 404 and (await x.c.get("/doctor/web.py")).status == 404
+        bot.db.user(1); bot.db.set(1, "terms", bot.legal.VER); u = upd(1); await bot.cmd_site(u, CTX); m = u.effective_message.reply_text.call_args
+        c = m.kwargs["reply_markup"].inline_keyboard[0][0].url.split("#")[1]; assert (await x.post("login", {"code": c}))[0] == 200
+    site(f)

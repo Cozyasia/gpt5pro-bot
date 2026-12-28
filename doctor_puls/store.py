@@ -28,6 +28,7 @@ class Store:
             CREATE INDEX IF NOT EXISTS diary_i ON diary(uid, profile, ts);
             CREATE TABLE IF NOT EXISTS drafts(uid INTEGER PRIMARY KEY, body BLOB, ts INTEGER);
             CREATE TABLE IF NOT EXISTS consents(id INTEGER PRIMARY KEY, uid INTEGER, doc TEXT, ver INTEGER, sha TEXT, ts INTEGER);
+            CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, uid INTEGER, name TEXT, till INTEGER);
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
             if "diary_consent" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
                 c.execute("ALTER TABLE users ADD COLUMN diary_consent INTEGER DEFAULT 0")
@@ -154,6 +155,18 @@ class Store:
         with self.db() as c: r = c.execute("SELECT * FROM docs WHERE uid=? AND id=?", (uid, did)).fetchone(); return self._doc(r, True) if r else None
     def del_doc(self, uid, did):
         with self.db() as c: c.execute("DELETE FROM docs WHERE uid=? AND id=?", (uid, did))
+    # --- вход на сайт: в базе только отпечаток ключа
+    def web_add(self, hsh, uid, name, life):
+        now = int(time.time())
+        with self.db() as c:
+            c.execute("DELETE FROM web_sessions WHERE till<? OR hash IN (SELECT hash FROM web_sessions WHERE uid=? ORDER BY till DESC LIMIT -1 OFFSET 9)", (now, uid))
+            c.execute("INSERT INTO web_sessions VALUES(?,?,?,?)", (hsh, uid, name, now + life))
+    def web_get(self, hsh):
+        with self.db() as c: r = c.execute("SELECT * FROM web_sessions WHERE hash=? AND till>?", (hsh, int(time.time()))).fetchone(); return dict(r) if r else None
+    def web_del(self, hsh):
+        with self.db() as c: c.execute("DELETE FROM web_sessions WHERE hash=?", (hsh,))
+    def web_out(self, uid):
+        with self.db() as c: c.execute("DELETE FROM web_sessions WHERE uid=?", (uid,))
     def accept(self, uid, doc, ver, sha=""):
         """Журнал согласий: кто, какую редакцию и когда принял. Нужен, чтобы подтвердить согласие (ст. 9 152-ФЗ)."""
         with self.db() as c: c.execute("INSERT INTO consents(uid,doc,ver,sha,ts) VALUES(?,?,?,?,?)", (uid, doc, ver, sha, int(time.time())))

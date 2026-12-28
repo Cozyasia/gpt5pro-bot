@@ -1,4 +1,4 @@
-import asyncio, base64, hashlib, io, json, logging, os, time
+import asyncio, base64, hashlib, io, json, logging, os, sys, time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -7,7 +7,7 @@ from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarku
                       InputFile, InputProfilePhotoStatic, ReplyKeyboardMarkup, Update)
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters)
-import core, diary, legal, pay, visit
+import core, diary, legal, pay, visit, web
 from store import CATS, NoCredits, Store
 
 env = os.environ.get
@@ -73,7 +73,8 @@ db: Store = None
 
 START, UPLOAD, CARD, BAL, PDF, ABOUT = ("🩺 Начать приём", "📄 Загрузить анализы", "📁 Медкарта", "💎 Баланс", "📋 Заключение в PDF", "ℹ️ Как это работает")
 PREP, RX, DIARY, REM = "📝 Подготовиться к врачу", "💊 Что назначил врач", "📓 Дневник", "⏰ Напоминания"
-MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [ABOUT]], resize_keyboard=True)
+SITE = "🌐 Кабинет на сайте"
+MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [ABOUT, SITE] if web.URL else [ABOUT]], resize_keyboard=True)
 SMALL = int(env("SMALL_CREDITS", "20"))
 # вид -> цена, модель, режим, сообщение об ожидании, имя файла PDF, заголовок PDF
 KINDS = {
@@ -517,7 +518,7 @@ async def pay_button(u, c, d):
     elif key == "pay":
         prov, _, item = arg.partition(":")
         if item not in pay.ITEMS or not {"yoo": pay.yoo_on, "crypto": pay.crypto_on}.get(prov, lambda: False)(): return
-        try: oid, url = await pay.create(db, uid, item, prov, f"https://t.me/{c.bot.username}")
+        try: oid, url = await pay.create(db, uid, item, prov, getattr(c, "back", None) or f"https://t.me/{c.bot.username}")
         except Exception as e: log.error("pay create %s: %s", prov, type(e).__name__); await m.reply_text("Не удалось создать счёт. Деньги не списаны, попробуйте позже."); return
         await m.reply_text(f"Счёт: {pay.ITEMS[item]['title']}, {pay.ITEMS[item]['rub']} ₽\nНомер: {oid}\n\nНачислю сам в течение минуты после оплаты.",
                            reply_markup=KB([[B("Оплатить", url=url)], [B("🔄 Проверить оплату", callback_data=f"chk:{oid}")]]))
@@ -600,7 +601,7 @@ async def on_voice(u, c):
 
 async def handle(u, c, s, t):
     m, uid = u.effective_message, u.effective_user.id
-    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM): s.wait = ""
+    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM, SITE): s.wait = ""
     if t == START: await new_visit(u, s)
     elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Рентген и другие снимки я тоже смотрю: лучше отправить их файлом, без сжатия, и без бликов. Номер полиса и адрес закройте.")
     elif t == PDF: await send_pdf(u, s)
@@ -611,6 +612,7 @@ async def handle(u, c, s, t):
     elif t == RX: await ask_for(u, s, "rx")
     elif t == DIARY: await diary_button(u, s, "d:menu")
     elif t == REM: await remind_button(u, s, "rem")
+    elif t == SITE and web.URL: await site(u)
     elif s.wait and not (core.is_danger(t) or core.is_crisis(t)):
         w = s.wait
         if w in ("prep", "rx"):
@@ -628,7 +630,7 @@ async def handle(u, c, s, t):
 
 async def wipe(u, c):
     if not await allowed(u): return
-    uid = u.effective_user.id; S.pop(uid, None); a = db.user(uid); db.set(uid, "terms", 0); db.take_draft(uid) if db.f else None; has = " Медкарта осталась." * bool(a["card_consent"]) + " Дневник остался." * bool(a["diary_consent"]) + " Напоминания остались." * bool(db.f and db.reminders(uid))
+    uid = u.effective_user.id; web.W.pop(uid, None); S.pop(uid, None); a = db.user(uid); db.set(uid, "terms", 0); db.take_draft(uid) if db.f else None; has = " Медкарта осталась." * bool(a["card_consent"]) + " Дневник остался." * bool(a["diary_consent"]) + " Напоминания остались." * bool(db.f and db.reminders(uid))
     await u.effective_message.reply_text("Переписка удалена из памяти бота. Сообщения в этом чате удалите сами." + has + " Чтобы начать заново, нажмите /start.")
 
 async def on_file(u, c):
@@ -642,14 +644,24 @@ async def on_file(u, c):
         if (f.file_size or 0) > 15_000_000: await m.reply_text("Файл больше 15 МБ. Пришлите поменьше."); return
         if mime not in ("application/pdf", "image/jpeg", "image/png", "image/webp"): await m.reply_text("Принимаю фото (JPG, PNG) и PDF."); return
         data = bytes(await (await f.get_file()).download_as_bytearray())
+    except Exception as e:
+        log.error("file error: %s", type(e).__name__)
+        await m.reply_text("Не смог открыть файл. Попробуйте прислать фото."); return
+    await take_file(u, s, data, mime, name, m.caption)
+
+async def take_file(u, s, data, mime, name, caption=None):
+    """Общий приём файла: из Telegram и с сайта."""
+    m = u.effective_message
+    if len(s.pending) >= 15: await m.reply_text("Файлов уже много. Получите заключение, потом пришлите остальные."); return
+    try:
         s.pending += await asyncio.to_thread(core.pdf_parts, data) if mime == "application/pdf" else [core.image_part(await asyncio.to_thread(lambda: core.jpeg(core.open_image(data))))]
         if sum(len(x["data"]) for x in s.files) + len(data) < 25_000_000: s.files.append({"name": name, "mime": mime, "data": base64.b64encode(data).decode()})
     except Exception as e:
         log.error("file error: %s", type(e).__name__)
         await m.reply_text("Не смог открыть файл. Попробуйте прислать фото."); return
-    if m.caption: s.pending.append({"type": "text", "text": m.caption[:2000]})
-    if core.is_crisis(m.caption): await m.reply_text(core.CRISIS)
-    elif core.is_danger(m.caption): await m.reply_text(core.URGENT)
+    if caption: s.pending.append({"type": "text", "text": caption[:2000]})
+    if core.is_crisis(caption): await m.reply_text(core.CRISIS)
+    elif core.is_danger(caption): await m.reply_text(core.URGENT)
     if s.wait in ("prep", "rx"): await m.reply_text("Файл принят. Можно добавить ещё.", reply_markup=go(s.wait)); return
     if s.wait.startswith("d:"): s.wait = ""
     await m.reply_text("Файл принят. Добавьте ещё, опишите жалобы или выберите разбор.\n\n⚡ Быстрая: показатели простыми словами.\n🔬 Глубокая: причины, что делать, увеличение снимков и вторая проверка.", reply_markup=choose())
@@ -668,6 +680,7 @@ async def on_button(u, c):
     if d == "okd":
         if not s.consent: db.user(uid, BONUS); db.accept(uid, "cons", legal.VER, legal.sha("cons")); db.set(uid, "terms", legal.VER); s.consent = True
         await new_visit(u, s); return
+    if d == "w:out": db.web_out(uid); await q.message.reply_text("Готово: на сайте вышли со всех устройств."); return
     if d.split(":")[0] in ("bal", "buy", "pay", "chk"): await pay_button(u, c, d); return
     if not s.consent: await ask_consent(u); return
     if d == "new": await new_visit(u, s)
@@ -691,8 +704,17 @@ async def legal_button(u, s, k):
         for i, p in enumerate(ps): await m.reply_text(p, parse_mode="HTML", disable_web_page_preview=True, reply_markup=last if i == len(ps) - 1 else None)
     elif k == "del": await m.reply_text("Отозвать согласие и удалить всё: медкарту, все профили, дневник, напоминания и переписку?\n\nВосстановить их будет нельзя. Кредиты, подписка и сведения об оплате останутся.", reply_markup=kb([("🗑 Да, удалить всё", "l:dely")], [("Оставить", "terms")]))
     elif k == "dely":
-        db.del_card(uid); db.set(uid, "terms", 0); db.accept(uid, "revoked", legal.VER); S.pop(uid, None)
+        db.del_card(uid); db.set(uid, "terms", 0); db.accept(uid, "revoked", legal.VER); S.pop(uid, None); web.W.pop(uid, None)
         await m.reply_text("Согласие отозвано, данные удалены из базы бота. Сообщения в этом чате удалите сами. Чтобы вернуться, нажмите /start.")
+
+async def site(u):
+    """Одноразовый вход на сайт: ссылка для телефона и код для компьютера."""
+    if isinstance(u.effective_message, web.Msg): return
+    c = web.new_code(u.effective_user.id, getattr(u.effective_user, "first_name", ""))
+    await u.effective_message.reply_text(f"🌐 Кабинет на сайте\n\nТе же медкарта, дневник и кредиты, что и здесь.\n\nС этого телефона нажмите кнопку. На компьютере откройте {web.URL}/app и введите код:\n\n<b>{c[:4]}-{c[4:]}</b>\n\n"
+        "Код действует 10 минут и только один раз. Никому его не пересылайте: по нему открывается ваша медкарта.", parse_mode="HTML", disable_web_page_preview=True, reply_markup=KB([[B("Войти в кабинет", url=f"{web.URL}/app#{c}")]]))
+async def cmd_site(u, c):
+    if await ready(u): await (site(u) if web.URL else u.effective_message.reply_text("Сайт пока не подключён."))
 
 async def other(u, c):
     if await ready(u): await u.effective_message.reply_text("Понимаю текст, голосовые, фото и PDF.")
@@ -703,11 +725,15 @@ async def cleaner():
     while True:
         await asyncio.sleep(300)
         for uid in [k for k, s in S.items() if not s.busy and time.time() - s.seen > TTL]: S.pop(uid, None)
+        if web.B: web.clean()
 
 async def setup(app):
     db.release_all()
     app.bot_data["tasks"] = [asyncio.create_task(x) for x in (cleaner(), pay_loop(app.bot), remind_loop(app.bot))]
-    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    if env("WEB_PORT") and web.URL:          # сбой сайта не должен останавливать бота
+        try: app.bot_data["web"] = await web.start(sys.modules[__name__], app.bot, int(env("WEB_PORT")))
+        except Exception as e: log.error("web start: %s", type(e).__name__)
+    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
     await profile(app.bot)
 
 ABOUT_SHORT = "🩺 ИИ-доктор 24/7: объяснит анализы и снимки, разберёт симптомы, ведёт медкарту семьи и напомнит о приёме"
@@ -746,6 +772,7 @@ async def profile(bot):
 
 async def stop(app):
     for t in app.bot_data["tasks"]: t.cancel()
+    if app.bot_data.get("web"): await app.bot_data["web"].cleanup()
 
 async def cmd_balance(u, c):
     if await ready(u): await shop(u)
@@ -762,7 +789,7 @@ async def cmd_remind(u, c):
 
 def build(token):
     a = Application.builder().token(token).concurrent_updates(True).connect_timeout(15).read_timeout(40).write_timeout(40).media_write_timeout(90).pool_timeout(15).connection_pool_size(64).post_init(setup).post_stop(stop).build()
-    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
+    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
     a.add_handler(CallbackQueryHandler(on_button))
     a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
     a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))

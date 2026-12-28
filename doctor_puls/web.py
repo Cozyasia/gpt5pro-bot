@@ -1,0 +1,393 @@
+"""Кабинет на сайте: второй экран того же доктора. Логика вся в bot.py, здесь вход, лента сообщений и JSON для экранов."""
+import asyncio, hashlib, json, logging, os, re, secrets, time
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace as N
+from urllib.parse import unquote
+from aiohttp import web
+import core, diary, legal, pay, visit
+from store import CATS
+
+log = logging.getLogger("doctor")
+HERE = Path(__file__).parent; SITE = HERE.parent / "doctor_site"
+URL = os.environ.get("SITE_URL", "").rstrip("/")
+B = None                                                 # модуль bot: он запущен как __main__, поэтому передаётся в start()
+TG = None
+ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+CODE_TTL, LIFE = 600, 30 * 86400
+codes: dict[str, tuple] = {}
+fails: deque = deque()
+W: dict[int, "Feed"] = {}
+parse_slots = asyncio.Semaphore(2)
+
+@dataclass
+class Feed:
+    items: list = field(default_factory=list)
+    n: int = 0
+    blobs: dict = field(default_factory=dict)
+    data: set = field(default_factory=set)
+    tasks: set = field(default_factory=set)
+    hits: dict = field(default_factory=dict)
+    def add(self, **x):
+        self.n += 1; self.items.append({"id": self.n, **x})
+        if len(self.items) > 300: del self.items[:50]
+        return self.n
+    def file(self, body, name, mime, text="", kb=None):
+        while self.blobs and (len(self.blobs) >= 20 or sum(len(b[0]) for b in self.blobs.values()) + len(body) > 25_000_000): self.blobs.pop(next(iter(self.blobs)))
+        k = secrets.token_urlsafe(12); self.blobs[k] = (body, name, mime)
+        self.add(who="bot", kind="photo" if mime.startswith("image/") else "file", blob=k, name=name, text=text, kb=self.keys(kb))
+    def keys(self, m):
+        out = []
+        for row in getattr(m, "inline_keyboard", None) or ():
+            r = []
+            for b in row:
+                if b.url: r.append({"t": b.text, "u": b.url})
+                elif b.callback_data: self.data.add(b.callback_data); r.append({"t": b.text, "d": b.callback_data})
+            out.append(r)
+        return out
+
+def feed(uid): return W.setdefault(uid, Feed())
+def drop(uid):
+    f = W.pop(uid, None)
+    for t in list(f.tasks) if f else (): t.cancel()
+
+class Msg:
+    """Сообщение Telegram глазами bot.py: ответы попадают в ленту сайта."""
+    photo = caption = document = voice = audio = None
+    def __init__(self, uid, text=""): self.uid = self.chat_id = uid; self.text = text
+    async def reply_text(self, text, parse_mode=None, reply_markup=None, **k):
+        for a in (", можно голосом", " или скажите голосом", " или надиктуйте"): text = text.replace(a, "")   # голоса на сайте пока нет
+        f = feed(self.uid); f.add(who="bot", kind="text", text=text, html=parse_mode == "HTML", kb=f.keys(reply_markup)); return N(photo=[])
+    async def reply_document(self, doc, caption="", reply_markup=None, **k):
+        name = doc.filename or "file"; feed(self.uid).file(doc.input_file_content, name, "application/pdf" if name.lower().endswith(".pdf") else "application/octet-stream", caption or "", reply_markup)
+    async def reply_photo(self, photo, caption="", reply_markup=None, **k):
+        if caption != B.HELLO: feed(self.uid).file(photo, "grafik.png", "image/png", caption or "", reply_markup)
+        return N(photo=[])
+
+class Bot:
+    username = ""
+    async def send_chat_action(self, *a, **k): pass
+    async def send_message(self, uid, text, **k): return await Msg(uid).reply_text(text, **k)
+
+def update(uid, text="", data=""):
+    m, bot = Msg(uid, text), Bot(); bot.username = getattr(TG, "username", "")
+    async def ok(*a, **k): pass
+    return N(effective_user=N(id=uid), effective_chat=N(type="private"), effective_message=m, callback_query=N(data=data, answer=ok, message=m), get_bot=lambda: bot), N(bot=bot, back=URL + "/app#balance", args=[])
+
+# --- вход
+def h(x): return hashlib.sha256(x.encode()).hexdigest()
+def allowed(uid): return B.OPEN or uid == B.OWNER or uid in B.ALLOWED
+def new_code(uid, name):
+    now = time.time()
+    for k in [k for k, v in codes.items() if v[2] < now or v[0] == uid]: codes.pop(k, None)
+    c = "".join(secrets.choice(ABC) for _ in range(8)); codes[h(c)] = (uid, (name or "")[:40], now + CODE_TTL); return c
+def find_code(text):
+    now = time.time()
+    while fails and fails[0] < now - 600: fails.popleft()
+    if len(fails) >= 200: raise web.HTTPTooManyRequests()
+    k = h(re.sub(r"[^A-Z0-9]", "", str(text or "").upper())[:16]); v = codes.get(k)
+    if not v or v[2] < now: fails.append(now); return None, None
+    return k, v
+def cookie(r, v, age): r.set_cookie("dp", v, max_age=age, path="/doctor", httponly=True, secure=not URL.startswith("http://"), samesite="Strict")
+
+def who(req):
+    t = req.cookies.get("dp", ""); s = B.db.web_get(h(t)) if len(t) > 30 else None
+    if not s or not allowed(s["uid"]): raise web.HTTPUnauthorized()
+    return s["uid"], s["name"]
+
+R = web.RouteTableDef()
+def js(x, **k): return web.json_response(x, dumps=lambda v: json.dumps(v, ensure_ascii=False), **k)
+def bad(t, code=400): return js({"error": t}, status=code)
+
+@web.middleware
+async def guard(req, handler):
+    api = req.path.startswith("/doctor/api/")
+    try:
+        if req.method == "POST":                          # чужой сайт не сможет отправить запрос от имени человека
+            o = req.headers.get("Origin", "")
+            if req.headers.get("X-Doctor") != "1" or (o and URL and o != "/".join(URL.split("/")[:3])): return bad("Обновите страницу и попробуйте снова.", 403)
+        r = await handler(req)
+    except web.HTTPException as e:
+        if not api or e.status < 400: raise
+        r = bad({401: "Войдите заново.", 403: "Сначала примите условия.", 413: "Файл больше 15 МБ.", 429: "Слишком часто. Подождите немного и повторите."}.get(e.status, "Не найдено."), e.status)
+    except (json.JSONDecodeError, KeyError, TypeError, ValueError, UnicodeDecodeError): r = bad("Не понял запрос.")
+    except asyncio.CancelledError: raise
+    except Exception as e: log.error("web: %s", type(e).__name__); r = bad("Не получилось. Попробуйте через минуту.", 500)
+    r.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex", "Strict-Transport-Security": "max-age=31536000",
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+    if api: r.headers["Cache-Control"] = "no-store"
+    return r
+
+async def body(req):
+    d = await req.json()
+    if not isinstance(d, dict): raise ValueError
+    return d
+def busy_check(uid, limit=60, kind="any"):
+    f = feed(uid); now = time.time(); q = f.hits.setdefault(kind, deque())
+    while q and q[0] < now - 60: q.popleft()
+    if len(q) >= limit: raise web.HTTPTooManyRequests()
+    q.append(now); return f
+def ready(uid):
+    s = B.sess(uid); B.agreed(uid, s)
+    if not s.consent: raise web.HTTPForbidden()
+    return s
+def run(uid, coro):
+    """Разбор идёт минуты: отвечаем сразу, результат придёт в ленту."""
+    f = feed(uid)
+    async def go():
+        try: await coro
+        except Exception as e: log.error("web task: %s", type(e).__name__); f.add(who="bot", kind="text", text="Не получилось. Попробуйте ещё раз. Если вам плохо, звоните 103 или 112.", kb=[])
+    t = asyncio.create_task(go()); f.tasks.add(t); t.add_done_callback(f.tasks.discard)
+
+@R.post("/doctor/api/peek")
+async def peek(req):
+    _, v = find_code((await body(req)).get("code"))
+    return js({"name": v[1]}) if v else bad("Код не подошёл или устарел. Возьмите новый в боте: команда /site.")
+
+@R.post("/doctor/api/login")
+async def login(req):
+    k, v = find_code((await body(req)).get("code"))
+    if not v or not allowed(v[0]): return bad("Код не подошёл или устарел. Возьмите новый в боте: команда /site.")
+    codes.pop(k, None); t = secrets.token_urlsafe(32); B.db.web_add(h(t), v[0], v[1], LIFE); r = js({"ok": True}); cookie(r, t, LIFE)
+    if TG:
+        try: await TG.send_message(v[0], "🌐 Выполнен вход в кабинет на сайте. Если это не вы, нажмите кнопку.", reply_markup=B.kb([("🚪 Выйти на всех устройствах", "w:out")]))
+        except Exception as e: log.warning("web login note: %s", type(e).__name__)
+    return r
+
+@R.post("/doctor/api/logout")
+async def logout(req):
+    t = req.cookies.get("dp", ""); B.db.web_del(h(t)); r = js({"ok": True}); cookie(r, "", 0); return r
+
+@R.get("/doctor/api/me")
+async def me(req):
+    uid, name = who(req); s = B.sess(uid); B.agreed(uid, s); a = B.db.user(uid, B.BONUS); p = B.plan(uid)
+    ps = B.db.profiles(uid) if B.db.f else []
+    return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": time.strftime("%d.%m.%Y", time.localtime(a["until"])) if p and uid != B.OWNER else "",
+        "consent": s.consent, "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ASK.split("\n\n", 1)[1], "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
+        "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
+        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL})
+
+@R.get("/doctor/api/legal/{k}")
+async def law(req):
+    k = req.match_info["k"]
+    if k not in legal.DOCS: raise web.HTTPNotFound()
+    return js({"html": "\n".join(legal.pages(k))})
+
+# --- беседа
+@R.get("/doctor/api/feed")
+async def get_feed(req):
+    uid, _ = who(req); f = feed(uid); after = int(req.query.get("after", 0)); s = B.S.get(uid)
+    if s and f.tasks: s.seen = time.time()
+    return js({"n": f.n, "items": [x for x in f.items if x["id"] > after], "busy": bool(f.tasks) or bool(s and s.busy), "wait": s.wait if s else ""})
+
+@R.post("/doctor/api/say")
+async def say(req):
+    uid, _ = who(req); t = str((await body(req)).get("text", "")).strip()[:6000]
+    if not t: return bad("Напишите сообщение.")
+    f = busy_check(uid, 30, "say"); s = ready(uid)
+    f.add(who="me", kind="text", text=t); u, c = update(uid, t); run(uid, B.handle(u, c, s, t)); return js({"ok": True})
+
+FIXED = {"new", "quick", "now", "prep", "rx", "goprep", "ok", "okd"}
+@R.post("/doctor/api/button")
+async def button(req):
+    uid, _ = who(req); x = await body(req); d = str(x.get("d", ""))[:64]; f = busy_check(uid)
+    if d not in FIXED and d not in f.data: return bad("Кнопка устарела. Откройте раздел заново.")
+    if d in ("ok", "okd"):
+        if d == "okd" and not B.db.accepted(uid, "offer", legal.VER): return bad("Сначала примите Соглашение.")
+        u, c = update(uid, data=d); f.items.clear(); await B.on_button(u, c)
+        f.items.clear()                                   # на сайте вместо первого вопроса экран с плитками
+        return js({"ok": True})
+    ready(uid)
+    if x.get("t"): f.add(who="me", kind="text", text=str(x["t"])[:80])
+    u, c = update(uid, data=d)
+    if d == "new": await B.on_button(u, c); f.items.clear(); return js({"ok": True})
+    run(uid, B.on_button(u, c)); return js({"ok": True})
+
+@R.post("/doctor/api/ask")
+async def ask(req):
+    """Плитки на первом экране: назначения и подготовка к визиту."""
+    uid, _ = who(req); k = (await body(req))["kind"]; busy_check(uid); s = ready(uid)
+    if k not in ("prep", "rx"): return bad("Нет такого раздела.")
+    u, _ = update(uid); await B.ask_for(u, s, k); return js({"ok": True})
+
+def sniff(b):
+    return ("application/pdf" if b[:5] == b"%PDF-" else "image/jpeg" if b[:3] == b"\xff\xd8\xff" else "image/png" if b[:8] == b"\x89PNG\r\n\x1a\n" else "image/webp" if b[:4] == b"RIFF" and b[8:12] == b"WEBP" else "")
+
+@R.post("/doctor/api/file")
+async def upload(req):
+    uid, _ = who(req); f = busy_check(uid, 20, "file"); s = ready(uid)
+    if (req.content_length or 0) > 15_000_000: raise web.HTTPRequestEntityTooLarge(15_000_000, req.content_length)
+    async with parse_slots:
+        data = await req.read(); mime = sniff(data); name = re.sub(r"[^\w .()\-]", "_", unquote(req.headers.get("X-Name", "")))[-60:] or "file"
+        if not mime: return bad("Принимаю фото JPG, PNG, WebP и PDF.")
+        f.add(who="me", kind="text", text="📎 " + name); u, _ = update(uid)
+        await B.take_file(u, s, data, mime, name)
+    return js({"ok": True})
+
+@R.get("/doctor/api/blob/{k}")
+async def blob(req):
+    uid, _ = who(req); b = feed(uid).blobs.get(req.match_info["k"])
+    if not b: raise web.HTTPNotFound()
+    return give(*b)
+def give(data, name, mime):
+    ok = mime in ("application/pdf", "image/png", "image/jpeg", "image/webp"); from urllib.parse import quote
+    return web.Response(body=data, content_type=mime if ok else "application/octet-stream", headers={"Content-Disposition": f"{'inline' if ok and mime != 'application/pdf' else 'attachment'}; filename*=UTF-8''{quote(name)}"})
+
+@R.post("/doctor/api/wipe")
+async def wipe(req):
+    uid, _ = who(req); drop(uid); B.S.pop(uid, None); u, c = update(uid); await B.wipe(u, c); drop(uid); return js({"ok": True})
+@R.post("/doctor/api/forget")
+async def forget(req):
+    uid, _ = who(req); drop(uid); u, _ = update(uid); await B.legal_button(u, B.sess(uid), "dely"); drop(uid); B.db.web_out(uid); r = js({"ok": True}); cookie(r, "", 0); return r
+
+# --- медкарта
+def short(d): v = d["meta"]; return {"id": d["id"], "cat": d["cat"], "title": v.get("title") or "Запись", "date": v.get("date") or time.strftime("%d.%m.%Y", time.localtime(d["ts"])), "summary": v.get("summary", ""), "n": len(v.get("measurements", []))}
+def series(docs):
+    g = {}
+    for d in sorted(docs, key=core.when):
+        for m in d["meta"].get("measurements", []):
+            x = re.fullmatch(r"\s*(\d+(?:[.,]\d+)?)\s*", m["value"])
+            if x: g.setdefault((m["name"].strip().lower(), m["unit"].strip().lower()), {"name": m["name"], "unit": m["unit"], "ref": m["ref"], "v": []})["v"].append([time.strftime("%d.%m.%y", time.localtime(core.when(d))), float(x[1].replace(",", "."))])
+    out = list(g.values())
+    for x in out: x["v"] = x["v"][-12:]
+    return sorted(out, key=lambda x: -len(x["v"]))[:60]
+def card_uid(req):
+    uid, _ = who(req); ready(uid)
+    if not B.db.f or not B.db.user(uid)["card_consent"]: raise web.HTTPNotFound()
+    return uid
+
+@R.get("/doctor/api/card")
+async def card(req):
+    uid, _ = who(req); ready(uid); a = B.db.user(uid)
+    if not B.db.f: return bad("Медкарта пока не подключена.")
+    if not a["card_consent"]: return js({"open": False, "plan": B.plan(uid), "text": B.CARD_T.split("\n\n")[1]})
+    docs = await asyncio.to_thread(B.db.docs, uid)
+    return js({"open": True, "plan": B.plan(uid), "cats": {k: v.split(" ", 1)[1] for k, v in CATS.items()}, "docs": [short(d) for d in docs], "trends": series(docs),
+        "attention": [x for d in docs[:8] for x in d["meta"].get("attention", [])][:12], "meds": list(dict.fromkeys(q for d in docs for q in d["meta"].get("meds", [])))[:40]})
+
+@R.post("/doctor/api/card")
+async def card_act(req):
+    uid, _ = who(req); ready(uid); busy_check(uid); x = await body(req); act = x.get("act"); s = B.sess(uid)
+    if act == "open":
+        if not B.plan(uid): return bad("Медкарта входит в подписку.")
+        B.db.open_card(uid); return js({"ok": True})
+    uid = card_uid(req)
+    if act == "profile":
+        B.db.choose(uid, int(x["id"])); s.clear(); feed(uid).items.clear()
+    elif act == "add":
+        n = re.sub(r"\s+", " ", str(x.get("name", ""))).strip()[:40]
+        if not n: return bad("Напишите имя, например: Мама.")
+        if B.plan(uid) != "pro": return bad("Карты близких входят в подписку Про.")
+        if len(B.db.profiles(uid)) >= 6: return bad("Можно вести до 6 профилей.")
+        B.db.add_profile(uid, n, False); s.clear(); feed(uid).items.clear()
+    elif act == "autosave": B.db.set(uid, "autosave", 1 if x.get("on") else 0)
+    elif act == "del": B.db.del_doc(uid, int(x["id"]))
+    elif act == "delall": B.db.del_card(uid); s.clear(); feed(uid).items.clear()
+    else: return bad("Не понял запрос.")
+    return js({"ok": True})
+
+@R.get("/doctor/api/card/{id:\\d+}")
+async def card_doc(req):
+    uid = card_uid(req); d = await asyncio.to_thread(B.db.doc, uid, int(req.match_info["id"]))
+    if not d: raise web.HTTPNotFound()
+    return js({**short(d), "m": d["meta"].get("measurements", []), "report": core.to_html(d["report"]), "files": [f["name"] for f in d["files"]]})
+@R.get("/doctor/api/card/{id:\\d+}/file/{i:\\d+}")
+async def card_file(req):
+    import base64
+    uid = card_uid(req); d = await asyncio.to_thread(B.db.doc, uid, int(req.match_info["id"])); i = int(req.match_info["i"])
+    if not d or i >= len(d["files"]): raise web.HTTPNotFound()
+    data = base64.b64decode(d["files"][i]["data"]); return give(data, d["files"][i]["name"], sniff(data))
+@R.get("/doctor/api/card/pdf")
+async def card_pdf(req):
+    uid = card_uid(req); docs = B.db.docs(uid)
+    if not docs: return bad("Карта пока пустая.")
+    return give(await asyncio.to_thread(core.card_pdf, dict(B.db.profiles(uid)).get(B.db.user(uid)["profile"], "Я"), docs, B.NAME), "medkarta.pdf", "application/pdf")
+
+# --- дневник и напоминания
+@R.get("/doctor/api/diary")
+async def diary_get(req):
+    uid, _ = who(req); ready(uid)
+    if not B.db.f: return bad("Дневник пока не подключён.")
+    if not B.db.user(uid)["diary_consent"]: return js({"open": False, "text": B.DIARY_T.split("\n\n")[1]})
+    return js({"open": True, "ask": diary.ASK, "rows": [{"k": r["k"], "v": r["v"], "n": r["n"], "d": diary.day(r["ts"], "%d.%m"), "t": diary.day(r["ts"], "%d.%m %H:%M"), "s": diary.show(r["k"], r["v"])} for r in B.db.diary(uid)]})
+@R.post("/doctor/api/diary")
+async def diary_post(req):
+    uid, _ = who(req); ready(uid); busy_check(uid); x = await body(req); act = x.get("act")
+    if act == "open": B.db.set(uid, "diary_consent", int(time.time())); return js({"ok": True})
+    if not B.db.f or not B.db.user(uid)["diary_consent"]: return bad("Сначала откройте дневник.")
+    if act == "add":
+        k = x["k"]
+        if k not in diary.KINDS: return bad("Нет такого показателя.")
+        r = diary.parse(k, str(x.get("text", ""))[:200])
+        if not r: return bad("Не понял цифры, ничего не записал. " + diary.ASK[k])
+        B.db.diary_add(uid, k, *r); return js({"ok": True, "saved": diary.show(k, r[0]), "warn": diary.alarm(k, r[0])})
+    if act == "pop": B.db.diary_pop(uid)
+    elif act == "clear": B.db.diary_clear(uid)
+    else: return bad("Не понял запрос.")
+    return js({"ok": True})
+@R.get("/doctor/api/diary/pdf")
+async def diary_pdf(req):
+    uid, _ = who(req); ready(uid); rows = B.db.diary(uid) if B.db.f else []
+    if not rows: return bad("Дневник пока пустой.")
+    return give(await asyncio.to_thread(diary.pdf, rows, B.NAME), "dnevnik.pdf", "application/pdf")
+
+@R.get("/doctor/api/remind")
+async def rem_get(req):
+    uid, _ = who(req); ready(uid)
+    return js({"list": [{"g": r["g"], "t": r["t"] or "Спросить о самочувствии, " + diary.day(r["due"], "%d.%m.%Y")} for r in (B.db.reminders(uid) if B.db.f else [])]})
+@R.post("/doctor/api/remind")
+async def rem_post(req):
+    from datetime import datetime
+    uid, _ = who(req); ready(uid); busy_check(uid); x = await body(req); act = x.get("act")
+    if not B.db.f: return bad("Напоминания пока не подключены.")
+    if act == "del": B.db.remind_del(uid, str(x["g"])); return js({"ok": True})
+    if len(B.db.reminders(uid)) >= 30: return bad("Напоминаний уже 30. Удалите лишние.")
+    if act == "check" and x.get("days") in (7, 30, 90): B.db.remind(uid, x["days"]); return js({"ok": True, "text": "Напомню в Telegram."})
+    now = datetime.now(diary.MSK); r = visit.parse(str(x.get("text", ""))[:200], now); due = visit.when(r[0], r[1], now) if r else []
+    if not due: return bad("Не понял дату, или она уже прошла. Напишите так: 15 января в 10:30 кардиолог.")
+    B.db.visit_add(uid, f"{visit.label(r[0], r[1])}: {r[2]}", [d.timestamp() for d in due])
+    return js({"ok": True, "text": "Напомню в Telegram " + " и ".join(diary.day(d.timestamp(), "%d.%m в %H:%M") for d in due) + " по Москве."})
+
+# --- оплата
+@R.post("/doctor/api/pay")
+async def pay_new(req):
+    uid, _ = who(req); ready(uid); busy_check(uid, 10, "pay"); x = await body(req); item, prov = x["item"], x["by"]
+    if item not in pay.ITEMS or not {"yoo": pay.yoo_on, "crypto": pay.crypto_on}.get(prov, lambda: False)(): return bad("Этот способ сейчас недоступен.")
+    try: oid, url = await pay.create(B.db, uid, item, prov, URL + "/app#balance")
+    except Exception as e: log.error("web pay %s: %s", prov, type(e).__name__); return bad("Не удалось создать счёт. Деньги не списаны, попробуйте позже.", 502)
+    return js({"id": oid, "url": url})
+@R.get("/doctor/api/pay/{id}")
+async def pay_state(req):
+    uid, _ = who(req); o = B.db.order(req.match_info["id"])
+    if not o or o["uid"] != uid: raise web.HTTPNotFound()
+    try: r = await pay.check(B.db, o["id"])
+    except Exception as e: log.error("web pay check: %s", type(e).__name__); r = "pending"
+    if r == "paid_now":
+        try: await B.paid_note(TG, o)
+        except Exception as e: log.error("web paid note: %s", type(e).__name__)
+    return js({"state": "paid" if r == "paid_now" else r})
+
+# --- страницы
+FILES = {"app.js": HERE / "web/app.js", "app.css": HERE / "web/app.css", "manifest.json": HERE / "web/manifest.json", "icon-192.png": HERE / "web/icon-192.png", "icon-512.png": HERE / "web/icon-512.png",
+         **{n: SITE / n for n in ("robot.webp", "head.webp", "unbounded-cyrillic.woff2", "unbounded-latin.woff2", "golos-text-cyrillic.woff2", "golos-text-latin.woff2")}}
+@R.get("/doctor")
+@R.get("/doctor/")
+async def root(req): raise web.HTTPFound("/doctor/app")
+@R.get("/doctor/app")
+async def page(req): return web.FileResponse(HERE / "web/app.html", headers={"Cache-Control": "no-cache"})
+@R.get("/doctor/{f}")
+async def static(req):
+    p = FILES.get(req.match_info["f"])
+    if not p: raise web.HTTPNotFound()
+    kind = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/manifest+json", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2"}[p.suffix]
+    return web.FileResponse(p, headers={"Content-Type": kind, "Cache-Control": "public, max-age=2592000" if p.suffix in (".woff2", ".webp", ".png") else "no-cache"})
+
+def app():
+    a = web.Application(middlewares=[guard], client_max_size=15_500_000); a.add_routes(R); return a
+def clean():
+    """Лента живёт столько же, сколько беседа в памяти бота."""
+    for uid in [k for k, f in W.items() if k not in B.S and not f.tasks]: W.pop(uid, None)
+async def start(mod, tg, port):
+    global B, TG
+    B, TG = mod, tg; r = web.AppRunner(app(), access_log=None); await r.setup(); await web.TCPSite(r, "127.0.0.1", port).start(); log.info("web on"); return r

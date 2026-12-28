@@ -36,6 +36,18 @@ def test_start_script_runs_doctor_in_background():
     assert line.rstrip().endswith("&") and s.index(line) < s.index("NEYRONIX_STAGING")
 
 
+def test_site_only_behind_front(tmp_path):
+    base = _env(tmp_path, DOCTOR_BOT_TOKEN="doc", RENDER_EXTERNAL_URL="https://x.onrender.com")
+    assert "WEB_PORT" not in run.build_env(base)[0]
+    env = run.build_env({**base, "DOCTOR_WEB_PORT": "18001"})[0]
+    assert (env["WEB_PORT"], env["SITE_URL"]) == ("18001", "https://x.onrender.com/doctor")
+
+
+def test_front_starts_before_doctor_and_neyronix():
+    s = (ROOT / "ops" / "start_telegram_local.sh").read_text()
+    assert s.index("doctor_front.sh") < s.index("doctor_puls/run.py") < s.index("python -u main.py")
+
+
 def test_settings_from_secret_file(tmp_path):
     (tmp_path / "yookassa.env").write_text("YK_ID=1\nYK_KEY=s\nDOCTOR_BOT_TOKEN=low\n")
     env, _ = run.build_env(_env(tmp_path), str(tmp_path))

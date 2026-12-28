@@ -1,0 +1,12 @@
+# Подключается из start_telegram_local.sh. Любая неудача здесь оставляет Neyronix на его прежнем порту.
+doctor_front() {
+  [ "${DOCTOR_WEB:-1}" = "1" ] || return 0
+  command -v nginx >/dev/null 2>&1 || return 0
+  _front="${PORT:-10000}"
+  sed -e "s/__PORT__/${_front}/; s/__NEYRONIX__/18000/; s/__DOCTOR__/18001/" "${DOCTOR_FRONT_CONF:-/app/ops/doctor_front.conf}" > /tmp/doctor_front.conf || return 0
+  if ! nginx -t -q -c /tmp/doctor_front.conf 2>/dev/null; then echo "DOCTOR_FRONT выключен: настройка не прошла проверку"; return 0; fi
+  export PORT=18000 DOCTOR_WEB_PORT=18001
+  ( while :; do nginx -c /tmp/doctor_front.conf -g 'daemon off;' || true; sleep 1; done ) &
+  echo "DOCTOR_FRONT включён"
+}
+doctor_front || true
