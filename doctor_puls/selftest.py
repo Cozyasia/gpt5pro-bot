@@ -435,10 +435,10 @@ def test_drug_flow_price_and_refund():
         assert f"осталось {3 - i} из 3" in all_text(press("th:drug")); cr = fake(DRUGJ); t = all_text(say("нурофен 200"))
         assert "NUROFEN" in t and "ibuprofen 200 mg" in t and "ยาเม็ด" in t and "data.go.th" in t and "мой анализ" not in str(cr.call_args)
     assert bot.db.user(1)["credits"] == 50 and len(bot.S[1].pending) == 1
-    assert "5 кредитов" in all_text(press("th:drug")); fake(DRUGJ); say("нурофен"); assert bot.db.user(1)["credits"] == 45
-    press("th:drug"); fake(RuntimeError("x")); assert "не списан" in all_text(say("нурофен")) and bot.db.user(1)["credits"] == 45
-    fake('{"found": false}'); assert "не списан" in all_text(say("абвгд")) and bot.db.user(1)["credits"] == 45 and bot.S[1].wait == "drug"
-    fake(DRUGJ.replace("ibuprofen", "metamizole sodium")); assert "совпадений нет" in all_text(say("анальгин")) and bot.db.user(1)["credits"] == 45
+    assert "10 кредитов" in all_text(press("th:drug")); fake(DRUGJ); say("нурофен"); assert bot.db.user(1)["credits"] == 40
+    press("th:drug"); fake(RuntimeError("x")); assert "не списан" in all_text(say("нурофен")) and bot.db.user(1)["credits"] == 40
+    fake('{"found": false}'); assert "не списан" in all_text(say("абвгд")) and bot.db.user(1)["credits"] == 40 and bot.S[1].wait == "drug"
+    fake(DRUGJ.replace("ibuprofen", "metamizole sodium")); assert "совпадений нет" in all_text(say("анальгин")) and bot.db.user(1)["credits"] == 40
     fake("Как дела?"); cr = fake("x"); say("а можно его при язве?"); assert "Аналог лекарства" in str(cr.call_args)
 
 def test_drug_photo_is_not_mixed_with_tests():
@@ -446,3 +446,24 @@ def test_drug_photo_is_not_mixed_with_tests():
     press("ok"); press("th:drug"); b = io.BytesIO(); Image.new("RGB", (300, 200), "white").save(b, "JPEG"); u = upd(1)
     asyncio.run(bot.take_file(u, bot.S[1], b.getvalue(), "image/jpeg", "p.jpg")); assert "Фото принято" in all_text(u) and not bot.S[1].pending and not bot.S[1].files
     cr = fake(DRUGJ); assert "NUROFEN" in all_text(press("th:find")) and "image_url" in str(cr.call_args) and not bot.S[1].drug
+
+def web_resp(products, status=("", ""), instead=(), urls=()):
+    return N(output=[N(type="web_search_call", action=N(url=None, sources=[N(url=x) for x in urls]))], usage=None,
+             output_text=json.dumps({"products": products, "status": {"text": status[0], "url": status[1]}, "instead": list(instead)}))
+def prod(name, sub_, dose, url, form="tablet"): return {"name": name, "substances": [{"name": sub_, "strength": dose}], "form": form, "url": url}
+def test_fresh_web_keeps_only_proven():
+    d = thai.read(DRUGJ); ok = "https://www.mims.com/thailand/drug/info/x"
+    r = thai.fresh(d, web_resp([prod("NEWFEN", "ibuprofen", "200 mg", ok + "?utm_source=openai"), prod("NEWFEN FORTE", "ibuprofen", "400 mg", ok), prod("INVENTED", "ibuprofen", "200 mg", "https://fake.co.th/a"),
+        prod("OTHER", "naproxen", "250 mg", ok), prod("SHOP", "ibuprofen", "200 mg", "https://www.lazada.co.th/p"), prod("JS", "ibuprofen", "200 mg", "javascript:alert(1)")], ("Отпускается без рецепта", "https://nowhere.th/"), urls=[ok, "https://www.lazada.co.th/p"]))
+    assert [p["name"] for p in r["exact"]] == ["NEWFEN"] and [p["name"] for p in r["near"]] == ["NEWFEN FORTE"] and r["status"] is None
+    h = thai.fresh_html(r); assert "href=" in h and "mims.com</a>" in h and "INVENTED" not in h
+    r = thai.fresh(d, web_resp([prod("<b>x", "ibuprofen", "", ok)], urls=[ok])); assert "&lt;b&gt;x" in thai.fresh_html(r) and not r["exact"]
+
+def test_fresh_web_flow_cache_and_failure():
+    press("ok"); ok = "https://www.mims.com/thailand/x"; j = DRUGJ.replace("ibuprofen", "metamizole sodium").replace("200 мг", "500 мг")
+    press("th:drug"); fake(j); rs = bot.ai.responses = N(create=AsyncMock(return_value=web_resp([prod("ANALTH", "metamizole sodium", "500 mg", ok)], urls=[ok])))
+    t = all_text(say("анальгин")); assert "совпадений нет" in t and "ANALTH" in t and bot.db.user(1)["drugs"] == 1          # нашли только в интернете: поиск засчитан
+    sent = str(rs.create.call_args); assert "metamizole" in sent and "анальгин" not in sent
+    press("th:drug"); fake(j); bot.ai.responses = rs; say("анальгин"); assert rs.create.await_count == 1                      # второй раз из кэша
+    press("th:drug"); fake(DRUGJ); bot.ai.responses = N(create=AsyncMock(side_effect=RuntimeError("x"))); u = say("нурофен")
+    assert "NUROFEN" in all_text(u) and "не получилось" in all_text(u) and bot.db.user(1)["drugs"] == 3

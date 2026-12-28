@@ -29,6 +29,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS drafts(uid INTEGER PRIMARY KEY, body BLOB, ts INTEGER);
             CREATE TABLE IF NOT EXISTS consents(id INTEGER PRIMARY KEY, uid INTEGER, doc TEXT, ver INTEGER, sha TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, uid INTEGER, name TEXT, till INTEGER);
+            CREATE TABLE IF NOT EXISTS drug_web(k TEXT PRIMARY KEY, body TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
             if "diary_consent" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
                 c.execute("ALTER TABLE users ADD COLUMN diary_consent INTEGER DEFAULT 0")
@@ -48,6 +49,13 @@ class Store:
             if c.in_transaction: c.execute("ROLLBACK")
             raise
         finally: c.close()
+
+    # --- свежая проверка лекарств: общий кэш по составу, без связи с человеком
+    def drug_web(self, k, body=None, days=14):
+        now = int(time.time())
+        with self.db() as c:
+            if body is not None: c.execute("INSERT OR REPLACE INTO drug_web VALUES(?,?,?)", (k, json.dumps(body, ensure_ascii=False), now)); c.execute("DELETE FROM drug_web WHERE ts<?", (now - days * DAY,)); return body
+            r = c.execute("SELECT body FROM drug_web WHERE k=? AND ts>?", (k, now - days * DAY)).fetchone(); return json.loads(r["body"]) if r else None
 
     # --- кошелёк
     def user(self, uid, bonus=0):

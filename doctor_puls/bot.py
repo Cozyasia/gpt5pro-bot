@@ -89,7 +89,7 @@ SITE = "🌐 Кабинет на сайте"
 THAI = "🇹🇭 Таиланд"
 MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [THAI, ABOUT], *([[SITE]] if web.URL else [])], resize_keyboard=True)
 SMALL = int(env("SMALL_CREDITS", "20"))
-DRUG, DRUG_FREE = int(env("DRUG_CREDITS", "5")), 3      # поиск лекарства в Таиланде
+DRUG, DRUG_FREE = int(env("DRUG_CREDITS", "10")), 3      # поиск лекарства в Таиланде
 # вид -> цена, модель, режим, сообщение об ожидании, имя файла PDF, заголовок PDF
 KINDS = {
     "deep": (PRICE, MODEL, REPORT_MODE, "🔬 Готовлю глубокую расшифровку и проверяю её второй раз. Обычно это 2-4 минуты.", "zaklyuchenie.pdf", "Заключение"),
@@ -614,6 +614,13 @@ async def not_ready(m, t):
     if core.is_crisis(t): await m.reply_text(core.CRISIS)
     elif core.is_danger(t): await m.reply_text(core.URGENT)
 
+async def drug_fresh(d):
+    k = hashlib.sha256((thai.comp_text(d) + "|" + d["form"]).lower().encode()).hexdigest(); r = db.drug_web(k)
+    if r: return r
+    x = await asyncio.wait_for(ai.responses.create(**thai.request(d, MODEL_CHAT)), 150); us = getattr(x, "usage", None)
+    if us: log.info("tokens model=%s web in=%s out=%s calls=%s", MODEL_CHAT, us.input_tokens, us.output_tokens, sum(getattr(o, "type", "") == "web_search_call" for o in x.output))
+    return db.drug_web(k, thai.fresh(d, x))
+
 async def drug(u, s, text=""):
     """ИИ читает упаковку, аналоги подбирает thai.py по списку. Списание только за найденное."""
     m, uid = u.effective_message, u.effective_user.id
@@ -634,13 +641,21 @@ async def drug(u, s, text=""):
         if not d: s.wait = "drug"; await m.reply_text("Не смог определить состав. Напишите название латиницей и дозу или пришлите чёткое фото стороны, где указан состав. Поиск не списан."); return
         body, card, found = await asyncio.to_thread(thai.answer, d)
         await m.reply_text(core.to_html(body), parse_mode="HTML")
-        await m.reply_text(core.to_html(card), parse_mode="HTML", reply_markup=kb([("🔎 Искать ещё", "th:drug")], [("❓ Задать вопрос", "q")]))
-        s.wait = ""; s.history += [{"role": "user", "content": [{"type": "text", "text": "Аналог лекарства в Таиланде: " + d["name"]}]}, {"role": "assistant", "content": body}]
-        ok = found
+        await m.reply_text(core.to_html(card), parse_mode="HTML"); ok = found
+        await m.reply_text("🌐 Список 2020 года, поэтому проверяю свежие варианты в интернете. Обычно 1-2 минуты.")
+        more = kb([("🔎 Искать ещё", "th:drug")], [("❓ Задать вопрос", "q")]); note = ""
+        try: r = await drug_fresh(d)
+        except Exception as e: log.error("drug web: %s", type(e).__name__); r = None
+        if S.get(uid) is not s or not s.consent: return
+        if r:
+            await m.reply_text(thai.fresh_html(r), parse_mode="HTML", reply_markup=more, disable_web_page_preview=True); ok = bool(found or r["exact"] or r["near"])
+            note = "\n\nНайдено в интернете: " + ("; ".join(p["name"] + " (" + p["comp"] + ")" for p in r["exact"] + r["near"]) or "ничего")
+        else: await m.reply_text("🌐 Проверить в интернете не получилось. Ответ выше составлен только по списку 2020 года.", reply_markup=more)
+        s.wait = ""; s.history += [{"role": "user", "content": [{"type": "text", "text": "Аналог лекарства в Таиланде: " + d["name"]}]}, {"role": "assistant", "content": body + note}]
         if ok and not price and uid != OWNER: db.set(uid, "drugs", db.user(uid)["drugs"] + 1)
     except Exception as e:
         log.error("drug: %s", type(e).__name__); s.wait = "drug"
-        await m.reply_text("Не получилось найти: сервис не ответил. Поиск не списан. Пришлите название или фото ещё раз через минуту.")
+        await m.reply_text("Не получилось найти: сервис не ответил." + ("" if ok else " Поиск не списан.") + " Пришлите название или фото ещё раз через минуту.")
     finally:
         s.busy = False
         if hid: db.settle(hid, ok)
