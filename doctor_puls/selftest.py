@@ -386,7 +386,8 @@ def test_site_pages_and_bot_code():
             r = await x.c.get("/doctor/" + p); assert r.status == 200 and t in r.content_type and "default-src 'none'" in r.headers["Content-Security-Policy"], p
         assert (await x.c.get("/doctor/..%2fbot.py")).status == 404 and (await x.c.get("/doctor/web.py")).status == 404
         bot.db.user(1); bot.db.set(1, "terms", bot.legal.VER); u = upd(1); await bot.cmd_site(u, CTX); m = u.effective_message.reply_text.call_args
-        c = m.kwargs["reply_markup"].inline_keyboard[0][0].url.split("#")[1]; assert (await x.post("login", {"code": c}))[0] == 200
+        c = m.kwargs["reply_markup"].inline_keyboard; assert c[0][0].web_app.url.endswith("/doctor/app"); c = c[1][0].url.split("#")[1]; assert (await x.post("login", {"code": c}))[0] == 200
+        u = upd(1); CTX.args = ["web"]; await bot.start(u, CTX); CTX.args = []; assert "Код вводить не нужно" in all_text(u)
     site(f)
 
 
@@ -467,3 +468,23 @@ def test_fresh_web_flow_cache_and_failure():
     press("th:drug"); fake(j); bot.ai.responses = rs; say("анальгин"); assert rs.create.await_count == 1                      # второй раз из кэша
     press("th:drug"); fake(DRUGJ); bot.ai.responses = N(create=AsyncMock(side_effect=RuntimeError("x"))); u = say("нурофен")
     assert "NUROFEN" in all_text(u) and "не получилось" in all_text(u) and bot.db.user(1)["drugs"] == 3
+
+def init_data(uid, token="1:tok", ago=0, **over):
+    import hashlib, hmac, time; from urllib.parse import urlencode
+    p = {"auth_date": str(int(time.time()) - ago), "query_id": "q", "signature": "s", "user": json.dumps({"id": uid, "first_name": "Аня"}, ensure_ascii=False)}
+    p["hash"] = hmac.new(hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest(), "\n".join(f"{k}={p[k]}" for k in sorted(p)).encode(), hashlib.sha256).hexdigest()
+    return urlencode({**p, **over})
+def test_miniapp_login_and_file_ticket():
+    async def f(x):
+        x.web.TG.token = "1:tok"; x.web.tickets.clear()
+        for d in (init_data(1, "2:evil"), init_data(1, ago=7200), init_data(1, user='{"id":3}'), "", "x", init_data(2)): assert (await x.post("tg", {"data": d}))[0] == 400
+        assert (await x.get("me"))[0] == 401 and (await x.post("ticket", {"path": "/doctor/api/diary/pdf"}))[0] == 401
+        assert (await x.post("tg", {"data": init_data(1)}))[0] == 200 and (await x.get("me"))[1]["name"] == "Аня"
+        await x.post("tg", {"data": init_data(1)}); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"})
+        x.web.feed(1).file(b"%PDF-1", "a.pdf", "application/pdf"); k = next(iter(x.web.feed(1).blobs))
+        for p in ("/doctor/api/me", "/doctor/api/blob/../me", "https://evil.ru"): assert (await x.post("ticket", {"path": p}))[0] == 404
+        url = (await x.post("ticket", {"path": "/doctor/api/blob/" + k}))[1]["url"].replace("http://t", "")
+        x.c.session.cookie_jar.clear(); r = await x.c.get(url); assert r.status == 200 and await r.read() == b"%PDF-1" and "dp" not in r.cookies
+        t = url.split("/")[-1]; x.web.tickets[t] = (*x.web.tickets[t][:2], 0); assert (await x.c.get(url)).status == 410
+        await x.post("tg", {"data": init_data(1)}); await x.post("tg", {"data": init_data(3)}); assert (await x.post("button", {"d": "ok"}))[0] == 200 and not (await x.get("me"))[1]["consent"]   # другой аккаунт в том же Telegram
+    site(f)

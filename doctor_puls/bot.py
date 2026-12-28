@@ -3,8 +3,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from openai import AsyncOpenAI
-from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
-                      InputFile, InputProfilePhotoStatic, ReplyKeyboardMarkup, Update)
+from telegram import (BotCommand, CopyTextButton, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
+                      InputFile, InputProfilePhotoStatic, MenuButtonWebApp, ReplyKeyboardMarkup, Update, WebAppInfo)
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, filters)
 from telegram.request import HTTPXRequest
@@ -161,6 +161,9 @@ async def ready(u):
     return s
 
 async def start(u, c):
+    if web.URL and getattr(c, "args", None) == ["web"]:     # пришёл с сайта за входом
+        if await ready(u): await site(u)
+        return
     if await allowed(u): await ask_consent(u)
 
 def take_limit(uid):
@@ -803,8 +806,9 @@ async def site(u):
     """Одноразовый вход на сайт: ссылка для телефона и код для компьютера."""
     if isinstance(u.effective_message, web.Msg): return
     c = web.new_code(u.effective_user.id, getattr(u.effective_user, "first_name", ""))
-    await u.effective_message.reply_text(f"🌐 Кабинет на сайте\n\nТе же медкарта, дневник и кредиты, что и здесь.\n\nС этого телефона нажмите кнопку. На компьютере откройте {web.URL}/app и введите код:\n\n<b>{c[:4]}-{c[4:]}</b>\n\n"
-        "Код действует 10 минут и только один раз. Никому его не пересылайте: по нему открывается ваша медкарта.", parse_mode="HTML", disable_web_page_preview=True, reply_markup=KB([[B("Войти в кабинет", url=f"{web.URL}/app#{c}")]]))
+    await u.effective_message.reply_text("🌐 Кабинет\n\nТе же медкарта, дневник и кредиты, что и здесь. Код вводить не нужно, просто нажмите кнопку.\n\n"
+        f"💻 Для другого устройства: откройте {web.URL}/app и введите код <code>{c[:4]}-{c[4:]}</code>\n\nКод и кнопка «В браузере» действуют 10 минут и один раз. Не пересылайте это сообщение: по нему открывается ваша медкарта.", parse_mode="HTML", disable_web_page_preview=True,
+        reply_markup=KB([[B("🩺 Открыть кабинет", web_app=WebAppInfo(web.URL + "/app"))], [B("🌐 В браузере", url=f"{web.URL}/app#{c}"), B("📋 Копировать код", copy_text=CopyTextButton(f"{c[:4]}-{c[4:]}"))]]))
 async def cmd_site(u, c):
     if await ready(u): await (site(u) if web.URL else u.effective_message.reply_text("Сайт пока не подключён."))
 
@@ -826,6 +830,9 @@ async def setup(app):
         try: app.bot_data["web"] = await web.start(sys.modules[__name__], app.bot, int(env("WEB_PORT")))
         except Exception as e: log.error("web start: %s", type(e).__name__)
     await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("thailand", "Таиланд: лекарства и документы"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    if web.URL:
+        try: await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("Кабинет", WebAppInfo(web.URL + "/app")))
+        except Exception as e: log.warning("menu button: %s", type(e).__name__)
     await profile(app.bot)
 
 ABOUT_SHORT = "🩺 ИИ-доктор 24/7: объяснит анализы и снимки, разберёт симптомы, ведёт медкарту семьи и напомнит о приёме"

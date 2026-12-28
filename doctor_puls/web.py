@@ -1,10 +1,10 @@
 """Кабинет на сайте: второй экран того же доктора. Логика вся в bot.py, здесь вход, лента сообщений и JSON для экранов."""
-import asyncio, hashlib, json, logging, os, re, secrets, time
+import asyncio, hashlib, hmac, json, logging, os, re, secrets, time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace as N
-from urllib.parse import unquote
+from urllib.parse import parse_qsl, unquote
 from aiohttp import web
 import core, diary, legal, pay, visit
 from store import CATS
@@ -18,6 +18,7 @@ ABC = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_TTL, LIFE = 600, 30 * 86400
 codes: dict[str, tuple] = {}
 fails: deque = deque()
+tickets: dict[str, tuple] = {}
 W: dict[int, "Feed"] = {}
 parse_slots = asyncio.Semaphore(2)
 
@@ -93,6 +94,7 @@ def find_code(text):
 def cookie(r, v, age): r.set_cookie("dp", v, max_age=age, path="/doctor", httponly=True, secure=not URL.startswith("http://"), samesite="Strict")
 
 def who(req):
+    if "ticket" in req: return req["ticket"], ""             # скачивание по временной ссылке
     t = req.cookies.get("dp", ""); s = B.db.web_get(h(t)) if len(t) > 30 else None
     if not s or not allowed(s["uid"]): raise web.HTTPUnauthorized()
     return s["uid"], s["name"]
@@ -155,6 +157,42 @@ async def login(req):
         try: await TG.send_message(v[0], "🌐 Выполнен вход в кабинет на сайте. Если это не вы, нажмите кнопку.", reply_markup=B.kb([("🚪 Выйти на всех устройствах", "w:out")]))
         except Exception as e: log.warning("web login note: %s", type(e).__name__)
     return r
+
+def tg_user(data, token, age=3600):
+    """Подпись Telegram: данные пришли из нашего бота и не подделаны. -> (id, имя) или None."""
+    try: p = dict(parse_qsl(str(data)[:8000], keep_blank_values=True, strict_parsing=True))
+    except ValueError: return None
+    sign = p.pop("hash", ""); key = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    good = hmac.new(key, "\n".join(f"{k}={p[k]}" for k in sorted(p)).encode(), hashlib.sha256).hexdigest()
+    try:
+        if not hmac.compare_digest(good.encode(), sign.encode()) or not -60 <= time.time() - int(p["auth_date"]) <= age: return None
+        x = json.loads(p["user"]); return int(x["id"]), str(x.get("first_name", ""))[:40]
+    except (KeyError, ValueError, TypeError): return None
+
+@R.post("/doctor/api/tg")
+async def tg_login(req):
+    """Кабинет открыт внутри Telegram: вход без кода."""
+    v = tg_user((await body(req)).get("data"), TG.token)
+    if not v: return bad("Окно устарело. Закройте его и откройте кабинет из бота ещё раз.")
+    if not allowed(v[0]): return bad("Идёт закрытый тест, кабинет скоро откроется для всех.")
+    t = req.cookies.get("dp", ""); s = B.db.web_get(h(t)) if len(t) > 30 else None
+    if s and s["uid"] == v[0]: return js({"ok": True})
+    t = secrets.token_urlsafe(32); B.db.web_add(h(t), *v, LIFE); r = js({"ok": True}); cookie(r, t, LIFE); return r
+
+SAVE = re.compile(r"/doctor/api/(blob/[\w\-]+|card/pdf|card/\d+/file/\d+|diary/pdf)")
+@R.post("/doctor/api/ticket")
+async def ticket(req):
+    """Окно Telegram само файлы не сохраняет: даём ссылку на 2 минуты для браузера."""
+    uid, _ = who(req); p = str((await body(req)).get("path", "")); now = time.time(); busy_check(uid, 20, "ticket")
+    if not SAVE.fullmatch(p): return bad("Файл не найден.", 404)
+    for k in [k for k, v in tickets.items() if v[2] < now]: tickets.pop(k, None)
+    k = secrets.token_urlsafe(24); tickets[k] = (uid, p, now + 120); return js({"url": f"{URL}/get/{k}"})
+@R.get("/doctor/get/{k}")
+async def ticket_get(req):
+    v = tickets.get(req.match_info["k"])
+    if not v or v[2] < time.time() or not allowed(v[0]): return web.Response(text="Ссылка устарела. Нажмите «Скачать» в кабинете ещё раз.", status=410)
+    r = req.clone(rel_url=v[1]); r["ticket"] = v[0]; m = await req.app.router.resolve(r); r._match_info = m
+    x = await m.handler(r); x.headers["Cache-Control"] = "no-store"; return x
 
 @R.post("/doctor/api/logout")
 async def logout(req):
@@ -359,7 +397,7 @@ async def rem_post(req):
 async def pay_new(req):
     uid, _ = who(req); ready(uid); busy_check(uid, 10, "pay"); x = await body(req); item, prov = x["item"], x["by"]
     if item not in pay.ITEMS or not {"yoo": pay.yoo_on, "crypto": pay.crypto_on}.get(prov, lambda: False)(): return bad("Этот способ сейчас недоступен.")
-    try: oid, url = await pay.create(B.db, uid, item, prov, URL + "/app#balance")
+    try: oid, url = await pay.create(B.db, uid, item, prov, "https://t.me/" + TG.username if x.get("tg") else URL + "/app#balance")
     except Exception as e: log.error("web pay %s: %s", prov, type(e).__name__); return bad("Не удалось создать счёт. Деньги не списаны, попробуйте позже.", 502)
     return js({"id": oid, "url": url})
 @R.get("/doctor/api/pay/{id}")
