@@ -36,6 +36,7 @@ class Store:
             if "terms" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN terms INTEGER DEFAULT 0")
             if "country" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN country TEXT DEFAULT ''")
             if "drugs" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN drugs INTEGER DEFAULT 0")
+            if "stars" not in [r["name"] for r in c.execute("PRAGMA table_info(orders)")]: c.execute("ALTER TABLE orders ADD COLUMN stars INTEGER DEFAULT 0")
             if "body" not in [r["name"] for r in c.execute("PRAGMA table_info(reminders)")]: c.execute("ALTER TABLE reminders ADD COLUMN body BLOB")
 
     @contextmanager
@@ -90,18 +91,28 @@ class Store:
         u = self.user(uid); return u["plan"] if u["until"] > time.time() else ""
 
     # --- заказы
-    def new_order(self, uid, item, rub, provider):
+    def new_order(self, uid, item, rub, provider, stars=0):
         oid = secrets.token_hex(12)
-        with self.db() as c: c.execute("INSERT INTO orders VALUES(?,?,?,?,?,NULL,'new',?,NULL)", (oid, uid, item, rub, provider, int(time.time())))
+        with self.db() as c: c.execute("INSERT INTO orders(id,uid,item,rub,provider,status,created,stars) VALUES(?,?,?,?,?,'new',?,?)", (oid, uid, item, rub, provider, int(time.time()), stars))
         return oid
     def bind(self, oid, ext):
         with self.db() as c: c.execute("UPDATE orders SET ext_id=?,status='pending' WHERE id=? AND status='new'", (str(ext), oid))
     def order(self, oid):
         with self.db() as c: r = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone(); return dict(r) if r else None
     def pending(self):
-        with self.db() as c: return [dict(r) for r in c.execute("SELECT * FROM orders WHERE status='pending' AND created>? ORDER BY created DESC LIMIT 100", (int(time.time()) - 2 * DAY,))]
+        with self.db() as c: return [dict(r) for r in c.execute("SELECT * FROM orders WHERE status='pending' AND provider!='stars' AND created>? ORDER BY created DESC LIMIT 100", (int(time.time()) - 2 * DAY,))]
     def cancel(self, oid):
         with self.db() as c: c.execute("UPDATE orders SET status='canceled' WHERE id=? AND status='pending'", (oid,))
+    def charge(self, oid, charge):
+        """Номер платежа Telegram нужен для возврата."""
+        with self.db() as c: c.execute("UPDATE orders SET ext_id=? WHERE id=? AND provider='stars'", (charge, oid))
+    def refunded(self, oid, items):
+        with self.db() as c:
+            if not c.execute("UPDATE orders SET status='refunded' WHERE id=? AND status='paid' AND provider='stars'", (oid,)).rowcount: return False
+            o = c.execute("SELECT * FROM orders WHERE id=?", (oid,)).fetchone(); it = items[o["item"]]; have = c.execute("SELECT credits FROM users WHERE id=?", (o["uid"],)).fetchone()[0]
+            self._add(c, o["uid"], -min(have, it["credits"]), "refund:" + oid)
+            if it.get("plan"): c.execute("UPDATE users SET until=MAX(?,until-?) WHERE id=? AND plan=?", (int(time.time()), 30 * DAY, o["uid"], it["plan"]))
+        return True
     def paid(self, oid, items):
         """Начислить ровно один раз. True, если начислили сейчас."""
         now = int(time.time())
@@ -117,7 +128,7 @@ class Store:
     def stats(self):
         with self.db() as c:
             g = lambda q: c.execute(q).fetchone()[0] or 0
-            return dict(users=g("SELECT COUNT(*) FROM users"), reports=g("SELECT COUNT(*) FROM ledger WHERE reason='report'"), paid=g("SELECT COUNT(*) FROM orders WHERE status='paid'"), rub=g("SELECT SUM(rub) FROM orders WHERE status='paid'"))
+            return dict(users=g("SELECT COUNT(*) FROM users"), reports=g("SELECT COUNT(*) FROM ledger WHERE reason='report'"), paid=g("SELECT COUNT(*) FROM orders WHERE status='paid'"), rub=g("SELECT SUM(rub) FROM orders WHERE status='paid'"), stars=g("SELECT SUM(stars) FROM orders WHERE status='paid'"))
 
     # --- медкарта
     def enc(self, v): return self.f.encrypt(json.dumps(v, ensure_ascii=False).encode())

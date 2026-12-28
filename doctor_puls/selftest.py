@@ -111,7 +111,7 @@ def test_pay(prov, monkeypatch):
         async def get(s, url, **k):
             return R({"status": "succeeded" if st["paid"] else "pending", "amount": {"value": st["sum"], "currency": "RUB"}, "metadata": {"order": ref["o"]}} if prov == "yoo"
                      else {"result": {"items": [{"invoice_id": 7, "status": "paid" if st["paid"] else "active", "amount": st["sum"], "fiat": "RUB", "payload": ref["o"]}]}})
-    monkeypatch.setattr(pay.httpx, "AsyncClient", H)
+    monkeypatch.setattr(pay.httpx, "AsyncClient", H); monkeypatch.setattr(pay, "TG_ALL", True)
     press("ok"); press(f"pay:{prov}:c100"); o = ref["o"]
     assert "не пришла" in all_text(press("chk:" + o)); assert not texts(press("chk:" + o, 3))
     st.update(paid=True, sum="1.00"); press("chk:" + o); assert bot.db.user(1)["credits"] == 50
@@ -487,4 +487,32 @@ def test_miniapp_login_and_file_ticket():
         x.c.session.cookie_jar.clear(); r = await x.c.get(url); assert r.status == 200 and await r.read() == b"%PDF-1" and "dp" not in r.cookies
         t = url.split("/")[-1]; x.web.tickets[t] = (*x.web.tickets[t][:2], 0); assert (await x.c.get(url)).status == 410
         await x.post("tg", {"data": init_data(1)}); await x.post("tg", {"data": init_data(3)}); assert (await x.post("button", {"d": "ok"}))[0] == 200 and not (await x.get("me"))[1]["consent"]   # другой аккаунт в том же Telegram
+    site(f)
+
+def order_id(call): return call.kwargs["payload"]
+def pay_msg(oid, uid=1, n=90, charge="ch1", cur="XTR"):
+    u = upd(uid); u.effective_message.successful_payment = N(invoice_payload=oid, currency=cur, total_amount=n, telegram_payment_charge_id=charge); asyncio.run(bot.stars_paid(u, CTX)); return u
+def pre(oid, uid=1, n=90):
+    q = N(invoice_payload=oid, currency="XTR", total_amount=n, from_user=N(id=uid), answer=AsyncMock()); asyncio.run(bot.pre_checkout(N(pre_checkout_query=q), CTX)); return q.answer.call_args.kwargs["ok"]
+def test_stars_pay_once_and_refund():
+    CTX.bot.send_invoice, CTX.bot.refund_star_payment = AsyncMock(), AsyncMock(); press("ok")
+    t = all_text(press("bal")); assert "360 ⭐" in t and "₽" not in t; press("buy:c100"); k = CTX.bot.send_invoice.call_args; oid = order_id(k)
+    assert k.kwargs["currency"] == "XTR" and k.kwargs["provider_token"] == "" and k.kwargs["prices"][0].amount == 90
+    assert pre(oid) and not pre(oid, uid=3) and not pre(oid, n=1) and not pre("нет")
+    assert asyncio.run(pay.check(bot.db, oid)) == "pending" and not bot.db.pending() and bot.db.user(1)["credits"] == 50
+    pay_msg(oid); pay_msg(oid); assert bot.db.user(1)["credits"] == 150 and not CTX.bot.refund_star_payment.called and not pre(oid)              # повтор не начисляет
+    assert asyncio.run(pay.check(bot.db, oid)) == "paid"
+    pay_msg(oid, charge="ch2"); pay_msg("нет", charge="ch3"); assert [c.args[1] for c in CTX.bot.refund_star_payment.call_args_list] == ["ch2", "ch3"] and bot.db.user(1)["credits"] == 150
+    CTX.args = [oid]; asyncio.run(bot.refund(upd(1), CTX)); assert CTX.bot.refund_star_payment.await_count == 2                       # не владелец
+    asyncio.run(bot.refund(upd(9), CTX)); asyncio.run(bot.refund(upd(9), CTX)); CTX.args = []
+    assert CTX.bot.refund_star_payment.await_count == 3 and CTX.bot.refund_star_payment.call_args.args == (1, "ch1") and bot.db.user(1)["credits"] == 50
+    assert "звёздами" in all_text(press("pay:yoo:c100")); press("buy:plus"); o = order_id(CTX.bot.send_invoice.call_args); pay_msg(o, n=360, charge="p"); assert bot.db.plan(1) == "plus"
+    CTX.args = [o]; asyncio.run(bot.refund(upd(9), CTX)); CTX.args = []; assert bot.db.plan(1) != "plus"
+
+def test_stars_in_miniapp():
+    async def f(x):
+        await x.enter(); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); x.web.TG.create_invoice_link = AsyncMock(return_value="https://t.me/$abc")
+        r = (await x.post("pay", {"item": "c100", "by": "stars", "tg": True}))[1]; assert r["url"] == "https://t.me/$abc" and bot.db.order(r["id"])["stars"] == 90
+        assert (await x.get("pay/" + r["id"]))[1]["state"] == "pending" and (await x.post("pay", {"item": "c100", "by": "yoo", "tg": True}))[0] == 400
+        assert (await x.get("me"))[1]["items"][0]["stars"] == 90
     site(f)

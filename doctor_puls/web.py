@@ -396,6 +396,10 @@ async def rem_post(req):
 @R.post("/doctor/api/pay")
 async def pay_new(req):
     uid, _ = who(req); ready(uid); busy_check(uid, 10, "pay"); x = await body(req); item, prov = x["item"], x["by"]
+    if prov == "stars" and item in pay.ITEMS:                 # окно внутри Telegram
+        try: oid, f = pay.stars_order(B.db, uid, item); return js({"id": oid, "url": await TG.create_invoice_link(**f)})
+        except Exception as e: log.error("web stars: %s", type(e).__name__); return bad("Не удалось создать счёт. Звёзды не списаны, попробуйте позже.", 502)
+    if x.get("tg") and not pay.TG_ALL: return bad("В Telegram оплата только звёздами.")
     if item not in pay.ITEMS or not {"yoo": pay.yoo_on, "crypto": pay.crypto_on}.get(prov, lambda: False)(): return bad("Этот способ сейчас недоступен.")
     try: oid, url = await pay.create(B.db, uid, item, prov, "https://t.me/" + TG.username if x.get("tg") else URL + "/app#balance")
     except Exception as e: log.error("web pay %s: %s", prov, type(e).__name__); return bad("Не удалось создать счёт. Деньги не списаны, попробуйте позже.", 502)

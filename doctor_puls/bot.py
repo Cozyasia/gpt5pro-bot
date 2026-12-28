@@ -6,7 +6,7 @@ from openai import AsyncOpenAI
 from telegram import (BotCommand, CopyTextButton, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
                       InputFile, InputProfilePhotoStatic, MenuButtonWebApp, ReplyKeyboardMarkup, Update, WebAppInfo)
 from telegram.constants import ChatAction
-from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, filters)
+from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, PreCheckoutQueryHandler, filters)
 from telegram.request import HTTPXRequest
 import core, diary, legal, pay, thai, visit, web
 from store import CATS, NoCredits, Store
@@ -545,16 +545,49 @@ async def shop(u, lead=""):
     till = f"\nПодписка: {p.title()}" + (f" до {time.strftime('%d.%m.%Y', time.localtime(a['until']))}" if uid != OWNER else "") if p else ""
     names = {"plus": "Плюс", "pro": "Про"}
     if p: till = till.replace(p.title(), names[p])
-    await u.effective_message.reply_text((lead + "\n\n" if lead else "") + f"💎 Баланс: {a['credits']} кредитов{till}\nГлубокая расшифровка: {PRICE}, остальное: {SMALL}\n\n"
-        f"⭐ Плюс, {I['plus']['rub']} ₽ на 30 дней: {I['plus']['credits']} кредитов, медкарта, динамика показателей\n"
-        f"👑 Про, {I['pro']['rub']} ₽ на 30 дней: {I['pro']['credits']} кредитов, медкарта для всей семьи\n\nКредиты не сгорают. Автосписаний нет.",
-        reply_markup=kb([(f"⭐ Плюс · {I['plus']['rub']} ₽", "buy:plus"), (f"👑 Про · {I['pro']['rub']} ₽", "buy:pro")], *[[(f"🪙 {I[k]['title']} · {I[k]['rub']} ₽", f"buy:{k}")] for k in ("c100", "c300", "c1000")]))
+    head = (lead + "\n\n" if lead else "") + f"💎 Баланс: {a['credits']} кредитов{till}\nГлубокая расшифровка: {PRICE}, остальное: {SMALL}"
+    if isinstance(u.effective_message, web.Msg): await u.effective_message.reply_text(head, reply_markup=kb([("💎 Пополнить", "bal")])); return     # на сайте цены на своём экране
+    cost = lambda k: f"{I[k]['stars']} ⭐" + (f" или {I[k]['rub']} ₽" if pay.TG_ALL else "")
+    await u.effective_message.reply_text(head + f"\n\n💙 Плюс, {cost('plus')} на 30 дней: {I['plus']['credits']} кредитов, медкарта, динамика показателей\n"
+        f"👑 Про, {cost('pro')} на 30 дней: {I['pro']['credits']} кредитов, медкарта для всей семьи\n\nКредиты не сгорают. Автосписаний нет.\n⭐ это звёзды Telegram. Если их не хватает, Telegram предложит докупить при оплате.",
+        reply_markup=kb([(f"💙 Плюс · {I['plus']['stars']} ⭐", "buy:plus"), (f"👑 Про · {I['pro']['stars']} ⭐", "buy:pro")], *[[(f"🪙 {I[k]['title']} · {I[k]['stars']} ⭐", f"buy:{k}")] for k in ("c100", "c300", "c1000")]))
+
+async def stars_invoice(m, uid, item, bot):
+    oid, f = pay.stars_order(db, uid, item)
+    try: await bot.send_invoice(uid, **f)
+    except Exception as e: log.error("stars invoice: %s", type(e).__name__); await m.reply_text("Не удалось создать счёт. Звёзды не списаны, попробуйте позже.")
+async def pre_checkout(u, c):
+    q = u.pre_checkout_query; o = db.order(q.invoice_payload); err = pay.stars_bad(o, q.from_user.id, q.currency, q.total_amount)
+    if not err and o["status"] in ("paid", "refunded"): err = "Этот счёт уже оплачен. Создайте новый в боте."
+    await q.answer(ok=not err, error_message=err or None)
+async def stars_paid(u, c):
+    """Звёзды списаны: сначала начисляем, потом отвечаем. Чужой или неизвестный платёж возвращаем."""
+    p, uid = u.effective_message.successful_payment, u.effective_user.id; o = db.order(p.invoice_payload)
+    if pay.stars_bad(o, uid, p.currency, p.total_amount) or not db.paid(o["id"], pay.ITEMS):
+        if o and o["ext_id"] == p.telegram_payment_charge_id: return                     # повтор того же сообщения
+        log.error("stars mismatch"); await c.bot.refund_star_payment(uid, p.telegram_payment_charge_id); await u.effective_message.reply_text("Этот платёж не подошёл к счёту. Звёзды вернул."); return
+    db.charge(o["id"], p.telegram_payment_charge_id); await paid_note(c.bot, o)
+async def refund(u, c):
+    """Владелец: /refund номер_счёта. Telegram возвращает только всю сумму."""
+    if not OWNER or u.effective_user.id != OWNER: return
+    m = u.effective_message; o = db.order(c.args[0]) if c.args else None
+    if not o or o["provider"] != "stars" or o["status"] != "paid": await m.reply_text("Формат: /refund номер_счёта. Счёт должен быть оплачен звёздами."); return
+    try: await c.bot.refund_star_payment(o["uid"], o["ext_id"])
+    except Exception as e: log.error("refund: %s", type(e).__name__); await m.reply_text("Telegram не принял возврат. Ничего не изменилось."); return
+    db.refunded(o["id"], pay.ITEMS); await m.reply_text(f"Вернул {o['stars']} ⭐. Остаток кредитов по этому счёту снят.")
+    try: await c.bot.send_message(o["uid"], f"↩️ Возврат по счёту {o['id']}: {o['stars']} ⭐ вернулись на ваш баланс Telegram.")
+    except Exception as e: log.warning("refund note: %s", type(e).__name__)
+async def cmd_terms(u, c): await u.effective_message.reply_text(TERMS, reply_markup=terms_kb(sess(u.effective_user.id)))
 
 async def pay_button(u, c, d):
     m, uid = u.effective_message, u.effective_user.id; key, _, arg = d.partition(":")
     if key == "bal": await shop(u)
+    elif key in ("buy", "pay") and isinstance(m, web.Msg): await shop(u)
+    elif key == "buy" and arg in pay.ITEMS and not pay.TG_ALL: await stars_invoice(m, uid, arg, c.bot)
+    elif key == "pay" and arg.startswith("stars:") and arg[6:] in pay.ITEMS: await stars_invoice(m, uid, arg[6:], c.bot)
+    elif key == "pay" and not pay.TG_ALL: await shop(u, "Теперь здесь оплата звёздами Telegram.")
     elif key == "buy" and arg in pay.ITEMS:
-        rows = ([[("💳 Карта или СБП (ЮKassa)", f"pay:yoo:{arg}")]] if pay.yoo_on() else []) + ([[("₿ Криптовалюта (CryptoBot)", f"pay:crypto:{arg}")]] if pay.crypto_on() else [])
+        rows = [[("⭐ Звёзды Telegram", f"pay:stars:{arg}")]] + ([[("💳 Карта или СБП (ЮKassa)", f"pay:yoo:{arg}")]] if pay.yoo_on() else []) + ([[("₿ Криптовалюта (CryptoBot)", f"pay:crypto:{arg}")]] if pay.crypto_on() else [])
         await m.reply_text(f"{pay.ITEMS[arg]['title']}: {pay.ITEMS[arg]['rub']} ₽\nКак оплатить?" if rows else "Оплата скоро появится.", reply_markup=kb(*rows, [("⬅️ Назад", "bal")]))
     elif key == "pay":
         prov, _, item = arg.partition(":")
@@ -573,7 +606,7 @@ async def pay_button(u, c, d):
 
 async def paid_note(bot, o):
     it = pay.ITEMS[o["item"]]
-    await bot.send_message(o["uid"], f"✅ Оплата прошла: {it['title']}.\nНачислено {it['credits']} кредитов, баланс: {db.user(o['uid'])['credits']}." + ("\n📁 Медкарта доступна." if it.get("plan") else ""))
+    await bot.send_message(o["uid"], f"✅ Оплата прошла: {it['title']}.\nНачислено {it['credits']} кредитов, баланс: {db.user(o['uid'])['credits']}." + ("\n📁 Медкарта доступна." if it.get("plan") else "") + f"\nНомер счёта: {o['id']}")
     if it.get("plan") and db.f: await resume_card(bot, o["uid"])
 
 async def resume_card(bot, uid):
@@ -899,8 +932,8 @@ class LocalBot(ExtBot):
 def build(token):
     req = HTTPXRequest(connection_pool_size=64, connect_timeout=15, read_timeout=40, write_timeout=40, media_write_timeout=90, pool_timeout=15)
     a = Application.builder().bot(LocalBot(token, request=req, get_updates_request=HTTPXRequest(connection_pool_size=1))).concurrent_updates(True).post_init(setup).post_stop(stop).build()
-    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("thailand", cmd_thai), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
-    a.add_handler(CallbackQueryHandler(on_button))
+    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("thailand", cmd_thai), ("paysupport", support), ("terms", cmd_terms), ("refund", refund), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
+    a.add_handler(CallbackQueryHandler(on_button)); a.add_handler(PreCheckoutQueryHandler(pre_checkout)); a.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, stars_paid))
     a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
     a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     a.add_handler(MessageHandler(filters.VOICE | filters.AUDIO, on_voice)); a.add_handler(MessageHandler(filters.VIDEO | filters.VIDEO_NOTE, other))
