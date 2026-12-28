@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Доктор Пульс</title>
+<meta name="claude:search" content="Сайт ИИ-помощника «Доктор Пульс» в Telegram: объясняет анализы, снимки и назначения простыми словами. Посетитель нажимает строки примера анализа и читает разбор, смотрит функции, цены, ответы на вопросы и документы. Бирюзовая страница с роботом в белом халате и шапочке. Лендинг, посадочная страница бота.">
+<meta name="description" content="ИИ-доктор в Telegram: объяснит анализы и снимки простыми словами, подготовит вопросы врачу, ведёт медкарту семьи. Первая расшифровка бесплатно.">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="icon.png">
+<style>
+@font-face{font-family:Unbounded;src:url(unbounded-cyrillic.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Unbounded;src:url(unbounded-latin.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Golos Text";src:url(golos-text-cyrillic.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Golos Text";src:url(golos-text-latin.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#062a30);--ink:light-dark(#0b2a30,#e9f7f7);--soft:light-dark(#47636a,#a9c9cc);--teal:light-dark(#0b7a85,#08525b);--mint:light-dark(#dff3f1,#0a3a42);--line:light-dark(#c3dcdc,#1f5a62);--blue:light-dark(#1d3fae,#a9c0ff);--red:light-dark(#c92f45,#ff8c98)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Unbounded,"Golos Text",sans-serif;font-weight:600;line-height:1.12;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:clamp(25px,3.6vw,42px)}h3{font-size:21px;line-height:1.25;margin:0 0 6px;font-weight:600}p{margin:0}a{color:inherit}
+.band{padding:clamp(48px,7vw,96px) max(5vw,16px)}.in{max-width:1180px;margin:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 26px;border-radius:10px;background:#fff;color:#0b2a30;font-weight:600;text-decoration:none}.btn:hover{background:#dff3f1}
+:focus-visible{outline:3px solid #ff8c98;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style></head><body>
+
+<style>
+.hero{background:var(--teal);color:#fff;padding:0 max(5vw,16px);overflow:clip}
+nav{display:flex;align-items:center;gap:26px;padding:16px 0}nav img{width:44px;height:44px;border-radius:50%}
+nav b{margin-right:auto;font-size:19px}nav a:not(.btn){text-decoration:none;padding:10px 0}nav a:not(.btn):hover{text-decoration:underline}nav .btn{flex:none;white-space:nowrap;min-height:44px;padding:8px 16px}
+.top{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:24px;align-items:end}
+.top>div{align-self:center;padding:32px 0 116px}h1{font-size:clamp(30px,4.5vw,54px)}
+.top p{font-size:clamp(17px,1.5vw,20px);margin:22px 0 28px;max-width:34em}.top small{display:block;margin-top:14px;font-size:15px}
+.top>img{width:100%;height:auto;max-width:620px;display:block;justify-self:end}
+@media(max-width:900px){nav{gap:12px}nav b{white-space:nowrap}nav a:not(.btn){display:none}}
+@media(max-width:700px){.top{grid-template-columns:minmax(0,1fr);gap:0}.top>div{padding:18px 0 8px}.top>img{max-width:400px;justify-self:center;margin-bottom:-20px}}
+</style>
+<header class="hero"><div class="in">
+<nav><img src="icon.png" alt="" width="44" height="44"><b>Доктор Пульс</b><a href="#can">Что умеет</a><a href="#price">Цены</a><a href="#faq">Вопросы</a><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Открыть бота</a></nav>
+<div class="top"><div><h1>Объяснит анализы понятными словами</h1>
+<p>ИИ-доктор в Telegram. Пришлите фото или PDF, и он расскажет, что значит каждая цифра, назовёт возможные причины и подскажет, что спросить у врача.</p>
+<a class="btn" href="https://t.me/doctor_puls_bot?start=site">Расшифровать бесплатно</a><small>Дарим 50 кредитов: этого хватит на глубокую расшифровку.</small></div>
+<img src="robot.webp" width="900" height="880" alt="Робот-доктор в белом халате и шапочке держит сердце и карточку с анализами"></div>
+</div></header>
+
+<style>
+.demo{padding-top:0}.sheet{position:relative;margin-top:-84px;background:#fff;color:#0b2a30;color-scheme:light;border:1px solid #c3dcdc;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.sheet header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;padding:20px 24px;border-bottom:2px solid #0b2a30}.sheet header span{color:#47636a;font-size:15px}
+#rows button{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr);gap:4px 14px;align-items:center;width:100%;min-height:66px;padding:10px 24px;border:0;border-bottom:1px solid #d9e8e8;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#rows button:hover{background:#f0f9f8}#rows button[aria-pressed=true]{background:#dff3f1}#rows b{font-weight:600}#rows .out{color:#c92f45}#rows small{font-size:14px;color:#47636a}
+.bar{height:8px;background:#d9e8e8;position:relative}.bar i{position:absolute;inset:0 25%;background:#0b7a85}.bar u{position:absolute;top:-5px;width:6px;height:18px;margin-left:-3px;background:#0b2a30}.out .bar u{background:#c92f45}
+#say{padding:26px 28px;background:#0b2a30;color:#fff;display:flex;flex-direction:column;gap:12px}#say h3{font-size:23px;margin:0}#say q{quotes:none;border-top:1px solid #47636a;padding-top:12px;margin-top:auto}#say q b{display:block;font-size:15px;color:#8fe9e4}
+.note{margin-top:14px;font-size:15px;color:var(--soft)}
+@media(max-width:800px){.sheet{margin-top:-10px;grid-template-columns:minmax(0,1fr)}.sheet header,#rows button{padding-inline:16px}#say{padding:22px 18px}}
+@media(max-width:440px){#rows button{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}#rows .rng{grid-column:1/-1}}
+</style>
+<section class="band demo"><div class="in"><div class="sheet"><header><b>Анализ крови, пример</b><span>Нажмите на строку, и доктор объяснит</span></header><div id="rows"></div><div id="say" aria-live="polite"></div></div>
+<p class="note">Данные в примере придуманы. Нормы в разных лабораториях отличаются, поэтому бот смотрит на нормы вашего бланка.</p></div></section>
+
+<style>
+.can{background:var(--mint)}.list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 64px;margin-top:36px}.list div{padding:24px 0;border-top:2px solid var(--teal)}.list p{color:var(--soft);max-width:36em}
+@media(max-width:700px){.list{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band can" id="can"><div class="in"><h2>С чем можно прийти</h2><div class="list">
+<div><h3>Анализы и выписки</h3><p>Разбирает показатели по одному и вместе, сравнивает с нормами вашего бланка и отмечает важное.</p></div>
+<div><h3>Рентген, КТ, МРТ и УЗИ</h3><p>Увеличивает снимок по частям и рассказывает, что видит и в чём не уверен.</p></div>
+<div><h3>Что-то болит</h3><p>Расспрашивает о симптомах, называет возможные причины, оценивает срочность и подсказывает, к какому врачу идти.</p></div>
+<div><h3>Врач выписал лекарства</h3><p>Объясняет, для чего каждое из них и как они сочетаются. Подсказывает, что уточнить у врача.</p></div>
+<div><h3>Скоро приём</h3><p>Собирает жалобы, факты и главные вопросы на одном листе. Его можно распечатать.</p></div>
+<div><h3>Неудобно печатать</h3><p>Скажите голосом. Бот поймёт и ответит.</p></div>
+</div></div></section>
+
+<style>
+.how ol{list-style:none;counter-reset:s;margin:36px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px}.how li{counter-increment:s}.how li::before{content:counter(s);display:block;font:600 52px/1 Unbounded,sans-serif;color:var(--teal);margin-bottom:14px}:root[data-theme=dark] .how li::before{color:#5fd9d6}.how li p{color:var(--soft)}
+@media(max-width:700px){.how ol{grid-template-columns:minmax(0,1fr)}.how li{display:grid;grid-template-columns:56px minmax(0,1fr)}.how li::before{font-size:38px}}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .how li::before{color:#5fd9d6}}
+</style>
+<section class="band how"><div class="in"><h2>Как это работает</h2><ol>
+<li><div><h3>Пришлите документ</h3><p>Фото, PDF или просто опишите, что беспокоит. Номер паспорта и полиса закройте: они не нужны.</p></div></li>
+<li><div><h3>Ответьте на вопросы</h3><p>Возраст, жалобы, лекарства. Так разбор получится про вас, а не вообще.</p></div></li>
+<li><div><h3>Получите разбор</h3><p>Быстрый обычно до минуты. Глубокий за 2–4 минуты: его выводы сверяет второй ИИ. Результат можно сохранить в PDF.</p></div></li>
+</ol></div></section>
+
+<style>
+.fam{background:var(--teal);color:#fff}.fam .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:48px;align-items:center}.fam dl{margin:28px 0 0}.fam dt{font-weight:600;font-size:20px}.fam dd{margin:2px 0 18px}
+.fam figure{margin:0;background:#fff;color:#0b2a30;padding:22px 20px 14px}.fam figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px}.fam figcaption span{font-size:15px;color:#47636a}#pulse{width:100%;height:270px;display:block;margin-top:10px}#pulse text{font:14px "Golos Text",sans-serif;fill:#47636a}
+@media(max-width:800px){.fam .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band fam"><div class="in"><div><h2>Здоровье семьи в одном чате</h2><dl>
+<dt>Медкарта на каждого близкого</dt><dd>Хранит результаты и показывает, что изменилось с прошлого раза. По подписке.</dd>
+<dt>Дневник</dt><dd>Давление, сахар, температура и боль на графике. Бесплатно.</dd>
+<dt>Напоминания о визитах</dt><dd>Накануне и за два часа до приёма. Бесплатно.</dd></dl></div>
+<figure><figcaption><b>Давление за неделю</b><span>Пример записей, мм рт. ст.</span></figcaption><svg id="pulse" role="img" aria-label="Пример графика: верхнее давление за неделю снизилось со 148 до 128, нижнее с 94 до 82"></svg></figure></div></section>
+
+<style>
+.cost{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 64px;margin-top:36px}.cost h3{margin-bottom:10px}.cost ul{list-style:none;margin:0;padding:0}.cost li{display:flex;justify-content:space-between;align-items:baseline;gap:20px;padding:15px 0;border-top:1px solid var(--line)}.cost li b{flex:none;white-space:nowrap;font-size:20px;color:var(--blue)}.cost small{display:block;font-size:15px;color:var(--soft)}
+.price .note{max-width:60em}@media(max-width:800px){.cost{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band price" id="price"><div class="in"><h2>Первая расшифровка бесплатно</h2><div class="cost">
+<div><h3>Сколько стоит разбор</h3><ul><li><span>Беседа, дневник, напоминания</span><b>0 ₽</b></li><li><span>Быстрая расшифровка</span><b>20 кредитов</b></li><li><span>Лист для врача или разбор назначений</span><b>20 кредитов</b></li><li><span>Глубокая расшифровка<small>С двойной проверкой</small></span><b>50 кредитов</b></li></ul></div>
+<div><h3>Как пополнить</h3><ul>{{ITEMS}}</ul></div></div>
+<p class="note">Оплата в боте через ЮKassa или CryptoBot. Подписка сама не продлевается, повторных списаний нет. Если разбор не пришёл из-за сбоя, кредиты возвращаются.</p></div></section>
+
+<style>
+.lim{background:var(--mint)}.lim .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px 56px}.lim p+p{margin-top:14px}.lim strong{color:var(--red)}@media(max-width:800px){.lim .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band lim"><div class="in"><h2>Чего бот не делает</h2><div>
+<p>На вопросы отвечает ИИ, живого врача в чате нет. Бот не осматривает, не ставит диагноз, не назначает лечение и не выписывает рецепты. Его выводы это предположения для разговора с врачом.</p>
+<p>ИИ ошибается. Сверяйте цифры разбора с бланком и не начинайте и не прекращайте лечение без врача.</p>
+<p><strong>Плохо прямо сейчас? Звоните 103 или 112.</strong> Не ждите ответа бота.</p></div></div></section>
+
+<style>
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:18px 36px 18px 0;font-weight:600;font-size:19px;list-style:none;position:relative}summary::-webkit-details-marker{display:none}summary::after{content:"+";position:absolute;right:6px;top:12px;font-size:28px;line-height:1.3;color:var(--blue)}details[open]>summary::after{content:"–"}details>div{padding:0 0 22px;max-width:46em}.doc{white-space:pre-line;font-size:16px;overflow-wrap:anywhere}.faq h2{margin-bottom:30px}.faq h2:not(:first-child){margin-top:64px}
+</style>
+<section class="band faq"><div class="in"><h2 id="faq">Частые вопросы</h2>
+<details open><summary>Можно ли верить разбору?</summary><div>Как подсказке, а не как диагнозу. Глубокую расшифровку проверяет второй ИИ, но ошибки всё равно возможны. Окончательный вывод делает врач, который видит вас и всю историю болезни.</div></details>
+<details><summary>Куда попадают мои данные?</summary><div>Документы обрабатывает ИИ на зарубежных серверах, база бота тоже за рубежом. Медкарта и дневник хранятся в зашифрованном виде. Кому и что передаётся, написано в Политике ниже.</div></details>
+<details><summary>Как всё удалить?</summary><div>В боте откройте «Условия и данные» и нажмите «Отозвать согласие и удалить всё». Сообщения в самом чате удалите в Telegram.</div></details>
+<details><summary>Можно прислать анализы мамы или ребёнка?</summary><div>Да, если близкий согласен или вы его законный представитель. Самим пользоваться ботом можно с 18 лет.</div></details>
+<details><summary>Какое нужно фото?</summary><div>Ровное, резкое, без бликов, чтобы читались все цифры. PDF из лаборатории лучше фотографии.</div></details>
+<details><summary>Можно вернуть деньги?</summary><div>Да, за вычетом уже выполненных разборов и других фактических расходов. Отправьте в боте команду /paysupport или напишите на почту внизу страницы.</div></details>
+<h2 id="docs">Документы</h2>
+<details><summary>Пользовательское соглашение</summary><div class="doc">{{OFFER}}</div></details>
+<details><summary>Политика обработки данных</summary><div class="doc">{{PRIV}}</div></details>
+</div></section>
+
+<style>
+.end{background:var(--teal);color:#fff}.end .in{display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between}.end h2{max-width:15em}
+footer{background:#0b2a30;color:#fff;padding:32px max(5vw,16px) 40px;font-size:15px}footer .in{display:grid;gap:14px}footer strong{font-size:18px;font-weight:600}
+</style>
+<section class="band end"><div class="in"><h2>Анализы уже на руках? Отправьте их доктору</h2><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Открыть в Telegram</a></div></section>
+<footer><div class="in"><strong>Имеются противопоказания, необходима консультация специалиста. 18+</strong><span>Бот не медицинская организация и не медицинское изделие.</span><span>{{WHO}}<br>Почта: <a href="mailto:{{MAIL}}">{{MAIL}}</a></span><span><a href="#docs">Соглашение и политика данных</a></span></div></footer>
+
+<script>{
+const D=[
+['Гемоглобин','124 г/л','120–140',42,'В норме','Он переносит кислород. Значение внутри нормы бланка, анемии по этому показателю не видно.','Смотреть вместе с ферритином.'],
+['Ферритин','9 нг/мл','10–120',17,'Ниже нормы','Это запас железа. Он почти закончился, хотя гемоглобин ещё держится. У взрослых железо чаще всего уходит с потерей крови, например при обильных месячных или незаметном кровотечении в желудке и кишечнике.','Откуда может быть потеря железа и нужно ли обследование? Железо без врача не начинайте: оно может скрыть причину.'],
+['Лейкоциты','6,1 ×10⁹/л','4,0–9,0',46,'В норме','Это клетки иммунной защиты. По их числу признаков острой инфекции не видно, но полностью исключить её один показатель не может.','Если есть температура или боль, расскажите о них.'],
+['СОЭ','24 мм/ч','2–20',82,'Чуть выше нормы','Показатель неспецифичный: растёт при воспалении, анемии, беременности и с возрастом. Сам по себе болезнь не называет.','Нужно ли пересдать анализ и добавить С-реактивный белок?'],
+['Глюкоза натощак','5,2 ммоль/л','4,1–5,9',56,'В норме','Это сахар крови. Значение подходит для анализа натощак. После еды оно было бы выше.','Сколько часов вы не ели перед анализом?']];
+const R=document.getElementById('rows'),S=document.getElementById('say');
+R.innerHTML=D.map((d,i)=>`<button type="button" id="r${i}" class="${d[4]==='В норме'?'':'out'}"><b>${d[0]}</b><span class="${d[4]==='В норме'?'':'out'}"><b>${d[1]}</b></span><span class="rng"><span class="bar" style="display:block"><i></i><u style="left:${d[3]}%"></u></span><small>норма ${d[2]}</small></span></button>`).join('');
+const show=i=>{const d=D[i];[...R.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i));S.innerHTML=`<h3>${d[0]}: ${d[4].toLowerCase()}</h3><p>${d[5]}</p><q><b>Обсудить с врачом</b>${d[6]}</q>`};
+[...R.children].forEach((b,i)=>b.addEventListener('click',()=>{show(i);if(innerWidth<=800)S.scrollIntoView({block:'nearest'})}));show(1);
+const v=document.getElementById('pulse'),A=[148,144,146,139,135,131,128],B=[94,92,93,89,87,84,82],W=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const draw=()=>{const w=v.clientWidth,h=270,x=i=>34+i*(w-62)/6,y=n=>h-34-(n-70)*(h-60)/85,l=(a,c)=>`<polyline fill="none" stroke="${c}" stroke-width="4" stroke-linejoin="round" points="${a.map((n,i)=>x(i)+','+y(n)).join(' ')}"/>`+a.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="5" fill="${c}"/>`+(i%6?'':`<text x="${x(i)}" y="${y(n)-13}" text-anchor="middle" style="fill:${c};font-weight:600;font-size:16px">${n}</text>`)).join('');
+v.innerHTML=l(A,'#c92f45')+l(B,'#1d3fae')+W.map((t,i)=>`<text x="${x(i)}" y="${h-8}" text-anchor="middle">${t}</text>`).join('')+`<text x="${x(3)}" y="${y(A[3])-16}" text-anchor="middle">верхнее</text><text x="${x(3)}" y="${y(B[3])-16}" text-anchor="middle">нижнее</text>`};
+const ro=new ResizeObserver(draw);ro.observe(v);draw();
+}</script></body></html>

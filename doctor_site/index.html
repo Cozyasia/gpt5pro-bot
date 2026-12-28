@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Доктор Пульс</title>
+<meta name="claude:search" content="Сайт ИИ-помощника «Доктор Пульс» в Telegram: объясняет анализы, снимки и назначения простыми словами. Посетитель нажимает строки примера анализа и читает разбор, смотрит функции, цены, ответы на вопросы и документы. Бирюзовая страница с роботом в белом халате и шапочке. Лендинг, посадочная страница бота.">
+<meta name="description" content="ИИ-доктор в Telegram: объяснит анализы и снимки простыми словами, подготовит вопросы врачу, ведёт медкарту семьи. Первая расшифровка бесплатно.">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="icon.png">
+<style>
+@font-face{font-family:Unbounded;src:url(unbounded-cyrillic.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Unbounded;src:url(unbounded-latin.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Golos Text";src:url(golos-text-cyrillic.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Golos Text";src:url(golos-text-latin.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#062a30);--ink:light-dark(#0b2a30,#e9f7f7);--soft:light-dark(#47636a,#a9c9cc);--teal:light-dark(#0b7a85,#08525b);--mint:light-dark(#dff3f1,#0a3a42);--line:light-dark(#c3dcdc,#1f5a62);--blue:light-dark(#1d3fae,#a9c0ff);--red:light-dark(#c92f45,#ff8c98)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Unbounded,"Golos Text",sans-serif;font-weight:600;line-height:1.12;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:clamp(25px,3.6vw,42px)}h3{font-size:21px;line-height:1.25;margin:0 0 6px;font-weight:600}p{margin:0}a{color:inherit}
+.band{padding:clamp(48px,7vw,96px) max(5vw,16px)}.in{max-width:1180px;margin:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 26px;border-radius:10px;background:#fff;color:#0b2a30;font-weight:600;text-decoration:none}.btn:hover{background:#dff3f1}
+:focus-visible{outline:3px solid #ff8c98;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style></head><body>
+
+<style>
+.hero{background:var(--teal);color:#fff;padding:0 max(5vw,16px);overflow:clip}
+nav{display:flex;align-items:center;gap:26px;padding:16px 0}nav img{width:44px;height:44px;border-radius:50%}
+nav b{margin-right:auto;font-size:19px}nav a:not(.btn){text-decoration:none;padding:10px 0}nav a:not(.btn):hover{text-decoration:underline}nav .btn{flex:none;white-space:nowrap;min-height:44px;padding:8px 16px}
+.top{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:24px;align-items:end}
+.top>div{align-self:center;padding:32px 0 116px}h1{font-size:clamp(30px,4.5vw,54px)}
+.top p{font-size:clamp(17px,1.5vw,20px);margin:22px 0 28px;max-width:34em}.top small{display:block;margin-top:14px;font-size:15px}
+.top>img{width:100%;height:auto;max-width:620px;display:block;justify-self:end}
+@media(max-width:900px){nav{gap:12px}nav b{white-space:nowrap}nav a:not(.btn){display:none}}
+@media(max-width:700px){.top{grid-template-columns:minmax(0,1fr);gap:0}.top>div{padding:18px 0 8px}.top>img{max-width:400px;justify-self:center;margin-bottom:-20px}}
+</style>
+<header class="hero"><div class="in">
+<nav><img src="icon.png" alt="" width="44" height="44"><b>Доктор Пульс</b><a href="#can">Что умеет</a><a href="#price">Цены</a><a href="#faq">Вопросы</a><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Открыть бота</a></nav>
+<div class="top"><div><h1>Объяснит анализы понятными словами</h1>
+<p>ИИ-доктор в Telegram. Пришлите фото или PDF, и он расскажет, что значит каждая цифра, назовёт возможные причины и подскажет, что спросить у врача.</p>
+<a class="btn" href="https://t.me/doctor_puls_bot?start=site">Расшифровать бесплатно</a><small>Дарим 50 кредитов: этого хватит на глубокую расшифровку.</small></div>
+<img src="robot.webp" width="900" height="880" alt="Робот-доктор в белом халате и шапочке держит сердце и карточку с анализами"></div>
+</div></header>
+
+<style>
+.demo{padding-top:0}.sheet{position:relative;margin-top:-84px;background:#fff;color:#0b2a30;color-scheme:light;border:1px solid #c3dcdc;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.sheet header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;padding:20px 24px;border-bottom:2px solid #0b2a30}.sheet header span{color:#47636a;font-size:15px}
+#rows button{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr);gap:4px 14px;align-items:center;width:100%;min-height:66px;padding:10px 24px;border:0;border-bottom:1px solid #d9e8e8;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#rows button:hover{background:#f0f9f8}#rows button[aria-pressed=true]{background:#dff3f1}#rows b{font-weight:600}#rows .out{color:#c92f45}#rows small{font-size:14px;color:#47636a}
+.bar{height:8px;background:#d9e8e8;position:relative}.bar i{position:absolute;inset:0 25%;background:#0b7a85}.bar u{position:absolute;top:-5px;width:6px;height:18px;margin-left:-3px;background:#0b2a30}.out .bar u{background:#c92f45}
+#say{padding:26px 28px;background:#0b2a30;color:#fff;display:flex;flex-direction:column;gap:12px}#say h3{font-size:23px;margin:0}#say q{quotes:none;border-top:1px solid #47636a;padding-top:12px;margin-top:auto}#say q b{display:block;font-size:15px;color:#8fe9e4}
+.note{margin-top:14px;font-size:15px;color:var(--soft)}
+@media(max-width:800px){.sheet{margin-top:-10px;grid-template-columns:minmax(0,1fr)}.sheet header,#rows button{padding-inline:16px}#say{padding:22px 18px}}
+@media(max-width:440px){#rows button{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}#rows .rng{grid-column:1/-1}}
+</style>
+<section class="band demo"><div class="in"><div class="sheet"><header><b>Анализ крови, пример</b><span>Нажмите на строку, и доктор объяснит</span></header><div id="rows"></div><div id="say" aria-live="polite"></div></div>
+<p class="note">Данные в примере придуманы. Нормы в разных лабораториях отличаются, поэтому бот смотрит на нормы вашего бланка.</p></div></section>
+
+<style>
+.can{background:var(--mint)}.list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 64px;margin-top:36px}.list div{padding:24px 0;border-top:2px solid var(--teal)}.list p{color:var(--soft);max-width:36em}
+@media(max-width:700px){.list{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band can" id="can"><div class="in"><h2>С чем можно прийти</h2><div class="list">
+<div><h3>Анализы и выписки</h3><p>Разбирает показатели по одному и вместе, сравнивает с нормами вашего бланка и отмечает важное.</p></div>
+<div><h3>Рентген, КТ, МРТ и УЗИ</h3><p>Увеличивает снимок по частям и рассказывает, что видит и в чём не уверен.</p></div>
+<div><h3>Что-то болит</h3><p>Расспрашивает о симптомах, называет возможные причины, оценивает срочность и подсказывает, к какому врачу идти.</p></div>
+<div><h3>Врач выписал лекарства</h3><p>Объясняет, для чего каждое из них и как они сочетаются. Подсказывает, что уточнить у врача.</p></div>
+<div><h3>Скоро приём</h3><p>Собирает жалобы, факты и главные вопросы на одном листе. Его можно распечатать.</p></div>
+<div><h3>Неудобно печатать</h3><p>Скажите голосом. Бот поймёт и ответит.</p></div>
+</div></div></section>
+
+<style>
+.how ol{list-style:none;counter-reset:s;margin:36px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px}.how li{counter-increment:s}.how li::before{content:counter(s);display:block;font:600 52px/1 Unbounded,sans-serif;color:var(--teal);margin-bottom:14px}:root[data-theme=dark] .how li::before{color:#5fd9d6}.how li p{color:var(--soft)}
+@media(max-width:700px){.how ol{grid-template-columns:minmax(0,1fr)}.how li{display:grid;grid-template-columns:56px minmax(0,1fr)}.how li::before{font-size:38px}}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .how li::before{color:#5fd9d6}}
+</style>
+<section class="band how"><div class="in"><h2>Как это работает</h2><ol>
+<li><div><h3>Пришлите документ</h3><p>Фото, PDF или просто опишите, что беспокоит. Номер паспорта и полиса закройте: они не нужны.</p></div></li>
+<li><div><h3>Ответьте на вопросы</h3><p>Возраст, жалобы, лекарства. Так разбор получится про вас, а не вообще.</p></div></li>
+<li><div><h3>Получите разбор</h3><p>Быстрый обычно до минуты. Глубокий за 2–4 минуты: его выводы сверяет второй ИИ. Результат можно сохранить в PDF.</p></div></li>
+</ol></div></section>
+
+<style>
+.fam{background:var(--teal);color:#fff}.fam .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:48px;align-items:center}.fam dl{margin:28px 0 0}.fam dt{font-weight:600;font-size:20px}.fam dd{margin:2px 0 18px}
+.fam figure{margin:0;background:#fff;color:#0b2a30;padding:22px 20px 14px}.fam figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px}.fam figcaption span{font-size:15px;color:#47636a}#pulse{width:100%;height:270px;display:block;margin-top:10px}#pulse text{font:14px "Golos Text",sans-serif;fill:#47636a}
+@media(max-width:800px){.fam .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band fam"><div class="in"><div><h2>Здоровье семьи в одном чате</h2><dl>
+<dt>Медкарта на каждого близкого</dt><dd>Хранит результаты и показывает, что изменилось с прошлого раза. По подписке.</dd>
+<dt>Дневник</dt><dd>Давление, сахар, температура и боль на графике. Бесплатно.</dd>
+<dt>Напоминания о визитах</dt><dd>Накануне и за два часа до приёма. Бесплатно.</dd></dl></div>
+<figure><figcaption><b>Давление за неделю</b><span>Пример записей, мм рт. ст.</span></figcaption><svg id="pulse" role="img" aria-label="Пример графика: верхнее давление за неделю снизилось со 148 до 128, нижнее с 94 до 82"></svg></figure></div></section>
+
+<style>
+.cost{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 64px;margin-top:36px}.cost h3{margin-bottom:10px}.cost ul{list-style:none;margin:0;padding:0}.cost li{display:flex;justify-content:space-between;align-items:baseline;gap:20px;padding:15px 0;border-top:1px solid var(--line)}.cost li b{flex:none;white-space:nowrap;font-size:20px;color:var(--blue)}.cost small{display:block;font-size:15px;color:var(--soft)}
+.price .note{max-width:60em}@media(max-width:800px){.cost{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band price" id="price"><div class="in"><h2>Первая расшифровка бесплатно</h2><div class="cost">
+<div><h3>Сколько стоит разбор</h3><ul><li><span>Беседа, дневник, напоминания</span><b>0 ₽</b></li><li><span>Быстрая расшифровка</span><b>20 кредитов</b></li><li><span>Лист для врача или разбор назначений</span><b>20 кредитов</b></li><li><span>Глубокая расшифровка<small>С двойной проверкой</small></span><b>50 кредитов</b></li></ul></div>
+<div><h3>Как пополнить</h3><ul><li><span>100 кредитов</span><b>99 ₽</b></li><li><span>300 кредитов</span><b>279 ₽</b></li><li><span>1000 кредитов</span><b>890 ₽</b></li><li><span>Плюс на 30 дней<small>500 кредитов и медкарта на одного человека</small></span><b>390 ₽</b></li><li><span>Про на 30 дней<small>1000 кредитов и медкарты на всю семью</small></span><b>790 ₽</b></li></ul></div></div>
+<p class="note">Оплата в боте через ЮKassa или CryptoBot. Подписка сама не продлевается, повторных списаний нет. Если разбор не пришёл из-за сбоя, кредиты возвращаются.</p></div></section>
+
+<style>
+.lim{background:var(--mint)}.lim .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px 56px}.lim p+p{margin-top:14px}.lim strong{color:var(--red)}@media(max-width:800px){.lim .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band lim"><div class="in"><h2>Чего бот не делает</h2><div>
+<p>На вопросы отвечает ИИ, живого врача в чате нет. Бот не осматривает, не ставит диагноз, не назначает лечение и не выписывает рецепты. Его выводы это предположения для разговора с врачом.</p>
+<p>ИИ ошибается. Сверяйте цифры разбора с бланком и не начинайте и не прекращайте лечение без врача.</p>
+<p><strong>Плохо прямо сейчас? Звоните 103 или 112.</strong> Не ждите ответа бота.</p></div></div></section>
+
+<style>
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:18px 36px 18px 0;font-weight:600;font-size:19px;list-style:none;position:relative}summary::-webkit-details-marker{display:none}summary::after{content:"+";position:absolute;right:6px;top:12px;font-size:28px;line-height:1.3;color:var(--blue)}details[open]>summary::after{content:"–"}details>div{padding:0 0 22px;max-width:46em}.doc{white-space:pre-line;font-size:16px;overflow-wrap:anywhere}.faq h2{margin-bottom:30px}.faq h2:not(:first-child){margin-top:64px}
+</style>
+<section class="band faq"><div class="in"><h2 id="faq">Частые вопросы</h2>
+<details open><summary>Можно ли верить разбору?</summary><div>Как подсказке, а не как диагнозу. Глубокую расшифровку проверяет второй ИИ, но ошибки всё равно возможны. Окончательный вывод делает врач, который видит вас и всю историю болезни.</div></details>
+<details><summary>Куда попадают мои данные?</summary><div>Документы обрабатывает ИИ на зарубежных серверах, база бота тоже за рубежом. Медкарта и дневник хранятся в зашифрованном виде. Кому и что передаётся, написано в Политике ниже.</div></details>
+<details><summary>Как всё удалить?</summary><div>В боте откройте «Условия и данные» и нажмите «Отозвать согласие и удалить всё». Сообщения в самом чате удалите в Telegram.</div></details>
+<details><summary>Можно прислать анализы мамы или ребёнка?</summary><div>Да, если близкий согласен или вы его законный представитель. Самим пользоваться ботом можно с 18 лет.</div></details>
+<details><summary>Какое нужно фото?</summary><div>Ровное, резкое, без бликов, чтобы читались все цифры. PDF из лаборатории лучше фотографии.</div></details>
+<details><summary>Можно вернуть деньги?</summary><div>Да, за вычетом уже выполненных разборов и других фактических расходов. Отправьте в боте команду /paysupport или напишите на почту внизу страницы.</div></details>
+<h2 id="docs">Документы</h2>
+<details><summary>Пользовательское соглашение</summary><div class="doc">Редакция от 28.12.2026
+
+<b>1. О чём соглашение</b>
+1.1. Это публичная оферта (ст. 435 и 437 <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">ГК РФ</a>). Нажимая «Начать», вы принимаете её полностью (ст. 438). Не согласны хотя бы с одним пунктом: не пользуйтесь ботом.
+1.2. Исполнитель даёт доступ к программе «Доктор Пульс»: она с помощью искусственного интеллекта (ИИ) готовит справочные разборы текста, голоса, фото и PDF, ведёт дневник, медкарту и напоминания.
+1.3. Пользоваться ботом можно с 18 лет. Нажимая «Начать», вы подтверждаете свой возраст и дееспособность.
+
+<b>2. Чем бот не является</b>
+2.1. «Доктор» в названии и общении это имя и образ программы. На вопросы отвечает ИИ, живого врача в чате нет.
+2.2. Исполнитель не медицинская организация. Бот не оказывает медицинскую помощь и медицинские услуги в значении ст. 2 <a href="https://www.consultant.ru/document/cons_doc_LAW_121895/">323-ФЗ</a>, не проводит телемедицинские консультации (ст. 36.2), не ставит диагноз, не назначает лечение, не выписывает рецепты, справки и больничные.
+2.3. Бот не зарегистрирован как медицинское изделие (ст. 38 <a href="https://www.consultant.ru/document/cons_doc_LAW_121895/">323-ФЗ</a>) и не предназначен для принятия клинических решений.
+2.4. «Приём», «заключение», «диагностика», «медкарта» и похожие слова в боте описывают функции программы. Это не медицинские документы.
+2.5. Выводы бота, в том числе возможные причины и названия лекарств, это предположения и справка для разговора с врачом. Диагноз ставит и лечение назначает лечащий врач (ст. 70 <a href="https://www.consultant.ru/document/cons_doc_LAW_121895/">323-ФЗ</a>).
+
+<b>3. Экстренные случаи</b>
+3.1. Бот не служба спасения. За вашим состоянием никто не следит, ответ может задержаться или не прийти.
+3.2. При угрозе жизни сразу звоните 103 или 112. Не ждите ответа бота. Отсутствие предупреждения от бота не значит, что опасности нет.
+
+<b>4. Ограничения ИИ</b>
+4.1. ИИ ошибается: может неверно прочитать цифру, пропустить находку на снимке, перепутать сторону, выдать неточный или устаревший факт. Вторая проверка снижает риск, но не убирает его.
+4.2. Фото снимка хуже оригинала. Разбор не заменяет описание врача-рентгенолога.
+4.3. Бот знает только то, что вы прислали, и не может вас осмотреть.
+4.4. Графики, отметки дневника и напоминания вспомогательные. Напоминание может не прийти из-за сбоя, связи или настроек Telegram. Важные даты держите и в другом месте.
+
+<b>5. За что отвечаете вы</b>
+5.1. Вы сами решаете, как использовать ответы, и сами отвечаете за эти решения.
+5.2. Вы обязуетесь:
+• сверять цифры разбора с оригиналом документа;
+• не начинать, не менять и не прекращать лечение, не принимать рецептурные препараты без врача;
+• не откладывать визит к врачу и вызов скорой из-за ответа бота;
+• сообщать точные сведения: возраст, беременность, аллергии, болезни, принимаемые лекарства;
+• проверять противопоказания в инструкции и у врача или фармацевта;
+• беречь доступ к своему Telegram: действия из вашего аккаунта считаются вашими.
+5.3. Присылая документы другого человека, вы подтверждаете, что получили его согласие или являетесь его законным представителем (родителем, опекуном). За отсутствие такого права отвечаете вы. Если из-за этого Исполнитель понесёт убытки, он вправе требовать их возмещения по закону.
+5.4. Запрещено: выдавать ответы бота за заключение врача, использовать их для лечения других людей, для работы клиники, страховых и кадровых решений, перепродавать доступ, взламывать или перегружать бота, присылать незаконные материалы.
+
+<b>6. Ответственность Исполнителя</b>
+6.1. В пределах, которые допускает закон, Исполнитель не отвечает:
+• за решения, принятые на основе ответов бота, и за их последствия;
+• за последствия нарушения разделов 2–5, неполных или неверных данных от пользователя;
+• за действия врачей, клиник, лабораторий и аптек;
+• за сбои Telegram, платёжных систем, хостинга, поставщика ИИ и связи, если они возникли не по его вине;
+• за обстоятельства непреодолимой силы (ст. 401 <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">ГК РФ</a>).
+6.2. Бот предоставляется как есть. Исполнитель не обещает, что разбор совпадёт с заключением врача или подойдёт для вашей цели.
+6.3. Соглашение не отменяет ответственность, которую по закону исключить нельзя (ст. 16 <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Закона о защите прав потребителей</a>, ст. 400 и 401 <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">ГК РФ</a>), и не ограничивает ваши права потребителя.
+
+<b>7. Оплата</b>
+7.1. Беседа, дневник и напоминания о визитах бесплатны. Разборы оплачиваются кредитами, их цена показана в боте до запуска.
+7.2. Цены: 100 кредитов 99 ₽, 300 кредитов 279 ₽, 1000 кредитов 890 ₽. Подписка на 30 дней: Плюс 390 ₽ (500 кредитов), Про 790 ₽ (1000 кредитов). Новые цены не меняют уже оплаченное.
+7.3. Подписка не продлевается сама. Повторных списаний нет, данные карты бот не получает и не хранит.
+7.4. Разбор считается оказанным, когда он доставлен в чат. Если он не доставлен из-за сбоя, кредиты возвращаются на баланс.
+7.5. Кредиты действуют только внутри бота. Подаренные кредиты в деньги не переводятся.
+
+<b>8. Возврат денег</b>
+8.1. Вы можете отказаться от услуги в любое время (ст. 32 <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Закона о защите прав потребителей</a>). Возвращается оплата за вычетом фактически понесённых расходов, в том числе на уже выполненные разборы.
+8.2. Напишите: aldunenkov@mail.ru. Укажите номер счёта из бота и дату оплаты. Законное требование выполняется в течение 10 дней. Деньги возвращаются тем же способом, если он доступен.
+8.3. Если разбор выполнен с недостатками, у вас есть права по ст. 29 <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Закона о защите прав потребителей</a>. То, что ваш врач пришёл к другому выводу, само по себе недостатком программы не считается.
+
+<b>9. Права на материалы</b>
+9.1. Ваши документы остаются вашими. Исполнитель использует их только для работы бота.
+9.2. Разборы можно сохранять, печатать и показывать врачу. На них Исполнитель прав не заявляет. Публиковать их как заключение врача нельзя.
+9.3. Программа, оформление и название бота принадлежат Исполнителю.
+
+<b>10. Изменения и блокировка</b>
+10.1. О существенных изменениях бот сообщит и попросит принять новую редакцию. На уже оплаченные услуги действуют условия на день оплаты.
+10.2. При нарушении п. 5.4 доступ может быть приостановлен. Неиспользованная оплата возвращается по разделу 8.
+10.3. Исполнитель может закрыть бота, заранее предупредив и вернув неиспользованную оплату.
+
+<b>11. Споры</b>
+11.1. Применяется право России. Сначала просим написать нам: aldunenkov@mail.ru. Обычно это быстрее суда. Обращение к нам не обязательно и не лишает вас права сразу пойти в суд.
+11.2. Суд потребитель выбирает по ст. 17 <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Закона о защите прав потребителей</a>.
+11.3. Если один пункт признают недействительным, остальные продолжают действовать.
+
+<b>Исполнитель и оператор данных</b>
+Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)
+Связь: aldunenkov@mail.ru</div></details>
+<details><summary>Политика обработки данных</summary><div class="doc">Редакция от 28.12.2026. Составлена по ст. 18.1 <a href="https://www.consultant.ru/document/cons_doc_LAW_61801/">152-ФЗ</a>.
+
+<b>1. Какие данные</b>
+• Telegram ID, имя и ник, которые передаёт Telegram.
+• Всё, что вы пришлёте: сообщения, голосовые, фото, PDF. В них могут быть ФИО, возраст, анализы, диагнозы, снимки, лекарства. Сведения о здоровье закон относит к специальной категории (ст. 10 <a href="https://www.consultant.ru/document/cons_doc_LAW_61801/">152-ФЗ</a>).
+• Медкарта, дневник и напоминания, если вы их завели.
+• Счета: номер, сумма, дата, статус. Данные карты остаются у платёжной системы.
+• Технические журналы: время, тип операции, объём и ошибки, без текста сообщений.
+• Отметка о принятии документов: редакция и время.
+
+<b>2. Зачем и на каком основании</b>
+• Подготовить разбор, вести медкарту, дневник и напоминания: ваше согласие.
+• Принять оплату и вернуть деньги: исполнение соглашения и требования закона.
+• Защитить бота и ответить на претензии: законный интерес оператора, без сведений о здоровье.
+Рекламу по вашим сведениям о здоровье бот не подбирает, данные не продаёт.
+
+<b>3. Кому передаются</b>
+• OpenAI (США): тексты, голос и изображения для ответа ИИ.
+• Render (компания из США, сервер в Сингапуре): хостинг, на котором работает бот и лежит его база.
+• Telegram: доставка сообщений.
+• ЮKassa и CryptoBot: данные счёта, без сведений о здоровье.
+• Государственным органам: только по законному требованию.
+США и Сингапур могут не входить в перечень стран с адекватной защитой персональных данных (ст. 12 <a href="https://www.consultant.ru/document/cons_doc_LAW_61801/">152-ФЗ</a>). Если это вам не подходит, не пользуйтесь ботом.
+
+<b>4. Сколько хранятся</b>
+• Переписка в памяти бота: до 3 ч без активности или до команды /delete.
+• Разбор, отложенный до оплаты: 2 дня.
+• Медкарта, дневник и напоминания: пока вы их не удалите или не отзовёте согласие. Прошедшие напоминания удаляются сами.
+• Сведения об оплате и отметки о согласии: в течение сроков, нужных по закону и для защиты в споре.
+• Копии у OpenAI, Telegram и в резервных копиях хостинга удаляются по правилам этих сервисов.
+• Сообщения в самом чате Telegram удаляете вы.
+
+<b>5. Как защищены</b>
+Медкарта, дневник и тексты напоминаний хранятся в зашифрованном виде. Доступ к серверу ограничен. Полной защиты от взлома не даёт ни один сервис, поэтому закрывайте на фото номер полиса, паспорта и адрес: для разбора они не нужны.
+
+<b>6. Ваши права</b> (ст. 14 и 9 <a href="https://www.consultant.ru/document/cons_doc_LAW_61801/">152-ФЗ</a>)
+Узнать, какие данные есть, исправить их, выгрузить медкарту в PDF, отозвать согласие, пожаловаться в Роскомнадзор или суд.
+• Удалить всё сразу: «📄 Условия и данные» → «🗑 Отозвать согласие и удалить всё».
+• Другие запросы: aldunenkov@mail.ru. Ответ в течение 10 рабочих дней.
+
+<b>7. Другие люди и дети</b>
+Документы близкого присылайте только с его согласия или как законный представитель. Самостоятельно пользоваться ботом до 18 лет нельзя.
+
+<b>Исполнитель и оператор данных</b>
+Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)
+Связь: aldunenkov@mail.ru</div></details>
+</div></section>
+
+<style>
+.end{background:var(--teal);color:#fff}.end .in{display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between}.end h2{max-width:15em}
+footer{background:#0b2a30;color:#fff;padding:32px max(5vw,16px) 40px;font-size:15px}footer .in{display:grid;gap:14px}footer strong{font-size:18px;font-weight:600}
+</style>
+<section class="band end"><div class="in"><h2>Анализы уже на руках? Отправьте их доктору</h2><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Открыть в Telegram</a></div></section>
+<footer><div class="in"><strong>Имеются противопоказания, необходима консультация специалиста. 18+</strong><span>Бот не медицинская организация и не медицинское изделие.</span><span>Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)<br>Почта: <a href="mailto:aldunenkov@mail.ru">aldunenkov@mail.ru</a></span><span><a href="#docs">Соглашение и политика данных</a></span></div></footer>
+
+<script>{
+const D=[
+['Гемоглобин','124 г/л','120–140',42,'В норме','Он переносит кислород. Значение внутри нормы бланка, анемии по этому показателю не видно.','Смотреть вместе с ферритином.'],
+['Ферритин','9 нг/мл','10–120',17,'Ниже нормы','Это запас железа. Он почти закончился, хотя гемоглобин ещё держится. У взрослых железо чаще всего уходит с потерей крови, например при обильных месячных или незаметном кровотечении в желудке и кишечнике.','Откуда может быть потеря железа и нужно ли обследование? Железо без врача не начинайте: оно может скрыть причину.'],
+['Лейкоциты','6,1 ×10⁹/л','4,0–9,0',46,'В норме','Это клетки иммунной защиты. По их числу признаков острой инфекции не видно, но полностью исключить её один показатель не может.','Если есть температура или боль, расскажите о них.'],
+['СОЭ','24 мм/ч','2–20',82,'Чуть выше нормы','Показатель неспецифичный: растёт при воспалении, анемии, беременности и с возрастом. Сам по себе болезнь не называет.','Нужно ли пересдать анализ и добавить С-реактивный белок?'],
+['Глюкоза натощак','5,2 ммоль/л','4,1–5,9',56,'В норме','Это сахар крови. Значение подходит для анализа натощак. После еды оно было бы выше.','Сколько часов вы не ели перед анализом?']];
+const R=document.getElementById('rows'),S=document.getElementById('say');
+R.innerHTML=D.map((d,i)=>`<button type="button" id="r${i}" class="${d[4]==='В норме'?'':'out'}"><b>${d[0]}</b><span class="${d[4]==='В норме'?'':'out'}"><b>${d[1]}</b></span><span class="rng"><span class="bar" style="display:block"><i></i><u style="left:${d[3]}%"></u></span><small>норма ${d[2]}</small></span></button>`).join('');
+const show=i=>{const d=D[i];[...R.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i));S.innerHTML=`<h3>${d[0]}: ${d[4].toLowerCase()}</h3><p>${d[5]}</p><q><b>Обсудить с врачом</b>${d[6]}</q>`};
+[...R.children].forEach((b,i)=>b.addEventListener('click',()=>{show(i);if(innerWidth<=800)S.scrollIntoView({block:'nearest'})}));show(1);
+const v=document.getElementById('pulse'),A=[148,144,146,139,135,131,128],B=[94,92,93,89,87,84,82],W=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+const draw=()=>{const w=v.clientWidth,h=270,x=i=>34+i*(w-62)/6,y=n=>h-34-(n-70)*(h-60)/85,l=(a,c)=>`<polyline fill="none" stroke="${c}" stroke-width="4" stroke-linejoin="round" points="${a.map((n,i)=>x(i)+','+y(n)).join(' ')}"/>`+a.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="5" fill="${c}"/>`+(i%6?'':`<text x="${x(i)}" y="${y(n)-13}" text-anchor="middle" style="fill:${c};font-weight:600;font-size:16px">${n}</text>`)).join('');
+v.innerHTML=l(A,'#c92f45')+l(B,'#1d3fae')+W.map((t,i)=>`<text x="${x(i)}" y="${h-8}" text-anchor="middle">${t}</text>`).join('')+`<text x="${x(3)}" y="${y(A[3])-16}" text-anchor="middle">верхнее</text><text x="${x(3)}" y="${y(B[3])-16}" text-anchor="middle">нижнее</text>`};
+const ro=new ResizeObserver(draw);ro.observe(v);draw();
+}</script></body></html>
