@@ -36,6 +36,8 @@ class Store:
             if "terms" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN terms INTEGER DEFAULT 0")
             if "country" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN country TEXT DEFAULT ''")
             if "drugs" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute("ALTER TABLE users ADD COLUMN drugs INTEGER DEFAULT 0")
+            for col, kind in (("lang", "TEXT DEFAULT ''"), ("tz", "INTEGER")):
+                if col not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]: c.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
             if "stars" not in [r["name"] for r in c.execute("PRAGMA table_info(orders)")]: c.execute("ALTER TABLE orders ADD COLUMN stars INTEGER DEFAULT 0")
             if "body" not in [r["name"] for r in c.execute("PRAGMA table_info(reminders)")]: c.execute("ALTER TABLE reminders ADD COLUMN body BLOB")
 
@@ -64,6 +66,9 @@ class Store:
             if c.execute("INSERT OR IGNORE INTO users(id,credits,created) VALUES(?,?,?)", (uid, bonus, int(time.time()))).rowcount and bonus:
                 self._log(c, uid, bonus, "bonus")
             return dict(c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+    def prefs(self, uid):
+        """Язык, страна, пояс. Только чтение: человека не создаёт, иначе пропал бы подарок новичку."""
+        with self.db() as c: r = c.execute("SELECT lang,tz,country FROM users WHERE id=?", (uid,)).fetchone(); return dict(r) if r else {}
     def _log(self, c, uid, d, why): c.execute("INSERT INTO ledger(uid,delta,reason,ts) VALUES(?,?,?,?)", (uid, d, why, int(time.time())))
     def _add(self, c, uid, n, why):
         c.execute("INSERT OR IGNORE INTO users(id,created) VALUES(?,?)", (uid, int(time.time())))
@@ -134,7 +139,7 @@ class Store:
     def enc(self, v): return self.f.encrypt(json.dumps(v, ensure_ascii=False).encode())
     def dec(self, b): return json.loads(self.f.decrypt(b))
     def set(self, uid, field, v):
-        assert field in ("card_consent", "autosave", "profile", "diary_consent", "terms", "country", "drugs")
+        assert field in ("card_consent", "autosave", "profile", "diary_consent", "terms", "country", "drugs", "lang", "tz")
         with self.db() as c: c.execute(f"UPDATE users SET {field}=? WHERE id=?", (v, uid))
     def open_card(self, uid):
         self.set(uid, "card_consent", int(time.time()))

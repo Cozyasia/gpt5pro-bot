@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace as N
 from urllib.parse import parse_qsl, unquote
 from aiohttp import web
-import core, diary, legal, pay, visit
+import core, diary, i18n, legal, pay, visit
 from store import CATS
 
 log = logging.getLogger("doctor")
@@ -38,8 +38,8 @@ class Feed:
         while self.blobs and (len(self.blobs) >= 20 or sum(len(b[0]) for b in self.blobs.values()) + len(body) > 25_000_000): self.blobs.pop(next(iter(self.blobs)))
         k = secrets.token_urlsafe(12); self.blobs[k] = (body, name, mime)
         self.add(who="bot", kind="photo" if mime.startswith("image/") else "file", blob=k, name=name, text=text, kb=self.keys(kb))
-    def keys(self, m):
-        out = []
+    def keys(self, m, uid=None):
+        out = []; m = B.trkb(m, B.lang(uid)) if uid else m
         for row in getattr(m, "inline_keyboard", None) or ():
             r = []
             for b in row:
@@ -53,18 +53,20 @@ def drop(uid):
     f = W.pop(uid, None)
     for t in list(f.tasks) if f else (): t.cancel()
 
+def fit(uid, text):
+    p = B.db.prefs(uid); return i18n.tr(text, "en", p["country"] or "") if p.get("lang") == "en" else core.sos_th(text) if p.get("country") == "th" else text
 class Msg:
     """Сообщение Telegram глазами bot.py: ответы попадают в ленту сайта."""
     photo = caption = document = voice = audio = None
     def __init__(self, uid, text=""): self.uid = self.chat_id = uid; self.text = text
     async def reply_text(self, text, parse_mode=None, reply_markup=None, **k):
         for a in (", можно голосом", " или скажите голосом", " или надиктуйте"): text = text.replace(a, "")   # голоса на сайте пока нет
-        if B.abroad(self.uid): text = core.sos_th(text)
-        f = feed(self.uid); f.add(who="bot", kind="text", text=text, html=parse_mode == "HTML", kb=f.keys(reply_markup)); return N(photo=[])
+        text = fit(self.uid, text)
+        f = feed(self.uid); f.add(who="bot", kind="text", text=text, html=parse_mode == "HTML", kb=f.keys(reply_markup, self.uid)); return N(photo=[])
     async def reply_document(self, doc, caption="", reply_markup=None, **k):
-        name = doc.filename or "file"; feed(self.uid).file(doc.input_file_content, name, "application/pdf" if name.lower().endswith(".pdf") else "application/octet-stream", caption or "", reply_markup)
+        name = doc.filename or "file"; feed(self.uid).file(doc.input_file_content, name, "application/pdf" if name.lower().endswith(".pdf") else "application/octet-stream", fit(self.uid, caption or ""), B.trkb(reply_markup, B.lang(self.uid)))
     async def reply_photo(self, photo, caption="", reply_markup=None, **k):
-        if caption != B.HELLO: feed(self.uid).file(photo, "grafik.png", "image/png", caption or "", reply_markup)
+        if caption != B.HELLO: feed(self.uid).file(photo, "grafik.png", "image/png", fit(self.uid, caption or ""), reply_markup)
         return N(photo=[])
 
 class Bot:
@@ -97,15 +99,20 @@ def who(req):
     if "ticket" in req: return req["ticket"], ""             # скачивание по временной ссылке
     t = req.cookies.get("dp", ""); s = B.db.web_get(h(t)) if len(t) > 30 else None
     if not s or not allowed(s["uid"]): raise web.HTTPUnauthorized()
-    return s["uid"], s["name"]
+    i18n.enter(B.db.prefs(s["uid"])); return s["uid"], s["name"]
 
 R = web.RouteTableDef()
-def js(x, **k): return web.json_response(x, dumps=lambda v: json.dumps(v, ensure_ascii=False), **k)
+def loc(x):
+    """Русские подписи в ответах на английский: только тексты бота, ключи не трогаем."""
+    return i18n.tr(x) if isinstance(x, str) else [loc(v) for v in x] if isinstance(x, list) else {k: loc(v) for k, v in x.items()} if isinstance(x, dict) else x
+def js(x, **k):
+    if i18n.en(): x = loc(x)
+    return web.json_response(x, dumps=lambda v: json.dumps(v, ensure_ascii=False), **k)
 def bad(t, code=400): return js({"error": t}, status=code)
 
 @web.middleware
 async def guard(req, handler):
-    api = req.path.startswith("/doctor/api/")
+    api = req.path.startswith("/doctor/api/"); i18n.enter({"lang": req.headers["X-Lang"] if req.headers.get("X-Lang") in i18n.LANGS else page_lang(req)})
     try:
         if req.method == "POST":                          # чужой сайт не сможет отправить запрос от имени человека
             o = req.headers.get("Origin", "")
@@ -202,8 +209,8 @@ async def logout(req):
 async def me(req):
     uid, name = who(req); s = B.sess(uid); B.agreed(uid, s); a = B.db.user(uid, B.BONUS); p = B.plan(uid)
     ps = B.db.profiles(uid) if B.db.f else []
-    return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": time.strftime("%d.%m.%Y", time.localtime(a["until"])) if p and uid != B.OWNER else "",
-        "consent": s.consent, "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ASK.split("\n\n", 1)[1], "thai": a["country"] == "th", "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
+    return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": diary.day(a["until"], "%d.%m.%Y") if p and uid != B.OWNER else "",
+        "consent": s.consent, "lang": a["lang"] or ("ru" if s.consent else ""), "tz": a["tz"], "zone": i18n.zone_label(), "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ask().split("\n\n", 1)[1], "thai": a["country"] == "th", "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
         "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
         "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL})
 
@@ -275,7 +282,11 @@ def give(data, name, mime):
 
 @R.post("/doctor/api/country")
 async def country(req):
-    uid, _ = who(req); x = await body(req); B.db.set(uid, "country", "th" if x.get("thai") else ""); return js({"ok": True})
+    uid, _ = who(req); x = await body(req); B.db.user(uid, B.BONUS)
+    if "thai" in x: B.db.set(uid, "country", "th" if x["thai"] else "")
+    if isinstance(x.get("tz"), int) and abs(x["tz"]) <= 840: B.db.set(uid, "tz", x["tz"])
+    if x.get("lang") in i18n.LANGS: B.db.set(uid, "lang", x["lang"])
+    return js({"ok": True})
 
 @R.post("/doctor/api/wipe")
 async def wipe(req):
@@ -285,7 +296,7 @@ async def forget(req):
     uid, _ = who(req); drop(uid); u, _ = update(uid); await B.legal_button(u, B.sess(uid), "dely"); drop(uid); B.db.web_out(uid); r = js({"ok": True}); cookie(r, "", 0); return r
 
 # --- медкарта
-def short(d): v = d["meta"]; return {"id": d["id"], "cat": d["cat"], "title": v.get("title") or "Запись", "date": v.get("date") or time.strftime("%d.%m.%Y", time.localtime(d["ts"])), "summary": v.get("summary", ""), "n": len(v.get("measurements", []))}
+def short(d): v = d["meta"]; return {"id": d["id"], "cat": d["cat"], "title": v.get("title") or "Запись", "date": v.get("date") or diary.day(d["ts"], "%d.%m.%Y"), "summary": v.get("summary", ""), "n": len(v.get("measurements", []))}
 def series(docs):
     g = {}
     for d in sorted(docs, key=core.when):
@@ -387,10 +398,10 @@ async def rem_post(req):
     if act == "del": B.db.remind_del(uid, str(x["g"])); return js({"ok": True})
     if len(B.db.reminders(uid)) >= 30: return bad("Напоминаний уже 30. Удалите лишние.")
     if act == "check" and x.get("days") in (7, 30, 90): B.db.remind(uid, x["days"]); return js({"ok": True, "text": "Напомню в Telegram."})
-    now = datetime.now(diary.MSK); r = visit.parse(str(x.get("text", ""))[:200], now); due = visit.when(r[0], r[1], now) if r else []
+    now = datetime.now(i18n.tz()); r = visit.parse(str(x.get("text", ""))[:200], now); due = visit.when(r[0], r[1], now) if r else []
     if not due: return bad("Не понял дату, или она уже прошла. Напишите так: 15 января в 10:30 кардиолог.")
     B.db.visit_add(uid, f"{visit.label(r[0], r[1])}: {r[2]}", [d.timestamp() for d in due])
-    return js({"ok": True, "text": "Напомню в Telegram " + " и ".join(diary.day(d.timestamp(), "%d.%m в %H:%M") for d in due) + " по Москве."})
+    return js({"ok": True, "text": "Напомню в Telegram " + " и ".join(diary.day(d.timestamp(), "%d.%m в %H:%M") for d in due) + ". Время: " + i18n.zone_label()})
 
 # --- оплата
 @R.post("/doctor/api/pay")
@@ -416,13 +427,33 @@ async def pay_state(req):
     return js({"state": "paid" if r == "paid_now" else r})
 
 # --- страницы
-FILES = {"app.js": HERE / "web/app.js", "app.css": HERE / "web/app.css", "manifest.json": HERE / "web/manifest.json", "icon-192.png": HERE / "web/icon-192.png", "icon-512.png": HERE / "web/icon-512.png",
+FILES = {"app.css": HERE / "web/app.css", "manifest.json": HERE / "web/manifest.json", "icon-192.png": HERE / "web/icon-192.png", "icon-512.png": HERE / "web/icon-512.png",
          **{n: SITE / n for n in ("robot.webp", "head.webp", "unbounded-cyrillic.woff2", "unbounded-latin.woff2", "golos-text-cyrillic.woff2", "golos-text-latin.woff2")}}
 @R.get("/doctor")
 @R.get("/doctor/")
 async def root(req): raise web.HTTPFound("/doctor/app")
 @R.get("/doctor/app")
-async def page(req): return web.FileResponse(HERE / "web/app.html", headers={"Cache-Control": "no-cache"})
+async def page(req):
+    L = page_lang(req); r = web.Response(text=APP[L]["app.html"], content_type="text/html", headers={"Cache-Control": "no-cache, private"})
+    if req.query.get("l") in i18n.LANGS: r.set_cookie("dl", L, max_age=LIFE, path="/doctor", secure=not URL.startswith("http://"), samesite="Lax")
+    return r
+@R.get("/doctor/app.js")
+async def script(req): return web.Response(text=APP[page_lang(req)]["app.js"], content_type="text/javascript", charset="utf-8", headers={"Cache-Control": "no-cache, private", "Vary": "Cookie, Accept-Language"})
+def page_lang(req):
+    """Язык страницы: выбор в адресе, язык вошедшего человека, прошлый выбор, язык браузера."""
+    t = req.cookies.get("dp", ""); s = B.db.web_get(h(t)) if len(t) > 30 else None; own = B.db.prefs(s["uid"]).get("lang") if s else ""
+    a = req.headers.get("Accept-Language", "").lower()
+    return next((x for x in (own, req.query.get("l"), req.cookies.get("dl")) if x in i18n.LANGS), "ru" if not a or re.search(r"\b(ru|uk|be|kk)\b", a) else "en")
+def translate_app():
+    """Английский кабинет собирается из русского: переводятся только тексты в кавычках."""
+    import re as r_
+    js_, page_ = (HERE / "web/app.js").read_text("utf-8"), (HERE / "web/app.html").read_text("utf-8"); cy = r_.compile("[А-Яа-яЁё]")
+    one = lambda m: "'" + i18n.tr(m[1], "en", "").replace("'", "\\'") + "'" if cy.search(m[1]) else m[0]
+    out = r_.sub(r"/\*.*?\*/", "", js_, flags=r_.S); out = r_.sub(r"'((?:[^'\\\n]|\\.)*)'", one, out)
+    out = r_.sub(r"`((?:[^`\\]|\\.)*)`", lambda m: "`" + i18n.tr(m[1], "en", "") + "`" if cy.search(m[1]) else m[0], out)
+    out = out.replace("['card','Medical record']", "['card','Records']").replace("const LNG='ru'", "const LNG='en'").replace("String(x).replace('.',',')", "String(x)").replace(".toFixed(2).replace('.',',')", ".toFixed(2)")
+    return {"ru": {"app.js": js_, "app.html": page_}, "en": {"app.js": out, "app.html": i18n.tr(page_, "en", "").replace('lang="ru"', 'lang="en"')}}
+APP = translate_app()
 @R.get("/doctor/{f}")
 async def static(req):
     p = FILES.get(req.match_info["f"])

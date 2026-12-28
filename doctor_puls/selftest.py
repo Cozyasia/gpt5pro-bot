@@ -50,7 +50,7 @@ CTX.bot.username = "x_bot"; CTX.bot.send_message = AsyncMock()
 
 @pytest.fixture(autouse=True)
 def fresh(tmp_path):
-    bot.S.clear(); bot.used.clear(); bot.hello_id = ""; bot.OPEN, bot.ALLOWED, bot.OWNER = False, {1, 3}, 9
+    bot.ASK_LANG = False; bot.i18n.enter({}); bot.S.clear(); bot.used.clear(); bot.hello_id = ""; bot.OPEN, bot.ALLOWED, bot.OWNER = False, {1, 3}, 9
     bot.db = Store(tmp_path / "d.db", "key"); CTX.bot.send_message.reset_mock()
 
 def test_closed_and_consent():
@@ -294,7 +294,7 @@ def test_profile():
     b.get_my_description = AsyncMock(return_value=N(description="")); b.set_my_description = AsyncMock()
     b.set_my_profile_photo = AsyncMock()
     asyncio.run(bot.profile(b)); asyncio.run(bot.profile(b)); assert b.set_my_profile_photo.await_count == 1
-    assert b.set_my_description.called and b.set_my_profile_photo.called and not b.set_my_short_description.called
+    assert b.set_my_description.called and b.set_my_profile_photo.called and all(c.kwargs.get("language_code") == "en" for c in b.set_my_short_description.call_args_list)
     assert len(bot.ABOUT_SHORT) <= 120 and len(bot.ABOUT_LONG) <= 512
     assert len(bot.ABOUT_LONG.encode('utf-16-le')) // 2 <= 512 and len(bot.HELLO) <= 1024
     for w in ("медкарт", "напомин", "дневник", "голосов", "анализ", "симптом", "снимк", "лекарств", "вопросы", "срочност"):  # каждая возможность названа ровно в одном из двух сообщений
@@ -524,3 +524,80 @@ def test_stars_in_miniapp(monkeypatch):
         assert (await x.get("pay/" + r["id"]))[1]["state"] == "pending" and (await x.post("pay", {"item": "c100", "by": "yoo", "tg": True}))[0] == 400
         assert (await x.get("me"))[1]["items"][0]["stars"] == 90
     site(f)
+
+# --- английский
+import re, i18n, visit
+from datetime import datetime, timezone
+CYR = re.compile("[А-Яа-яЁё]+")
+class EnBot:
+    """Прогоняет ответы через настоящий слой перевода и собирает, что увидит человек."""
+    def __init__(s, uid=1): s.uid, s.out = uid, []
+    def fit(s, text, k): k = dict(k); r = bot.LocalBot._fit(None, s.uid, text, k); m = k.get("reply_markup"); rows = getattr(m, "inline_keyboard", None) or getattr(m, "keyboard", None) or (); s.out += [r or ""] + [b.text for row in rows for b in row]
+    def upd(s, text=None):
+        u = upd(s.uid, text); m = u.effective_message
+        async def rt(t, **k): s.fit(t, k); return N(photo=[])
+        async def rp(p=None, **k): s.fit(k.get("caption"), k); return N(photo=[])
+        m.reply_text, m.reply_photo, m.reply_document = rt, rp, rp; return u
+    def press(s, d): u = s.upd(); u.callback_query.data = d; asyncio.run(bot.on_button(u, CTX)); return s.take()
+    def say(s, t): asyncio.run(bot.on_text(s.upd(t), CTX)); return s.take()
+    def take(s): r, s.out = "\n".join(s.out), []; x = CYR.findall(r.replace("Русский", "").replace("Язык / ", "")); assert not x, (x, r[:1500]); return r
+def test_english_has_no_russian_left(monkeypatch):
+    for k in ("YOO_SHOP_ID", "YOO_SECRET_KEY", "CRYPTO_PAY_API_TOKEN"): monkeypatch.setenv(k, "x")
+    async def note(uid, t, **k): e.fit(t, k)
+    bot.ASK_LANG = True; e = EnBot(); CTX.bot.send_invoice = AsyncMock(); monkeypatch.setattr(CTX.bot, "send_message", note)
+    u = e.upd(); u.callback_query = None; asyncio.run(bot.start(u, CTX)); e.out = [x for x in e.out if "Выберите" not in x]; assert "English" in "".join(e.out); e.out = []
+    assert "free" in e.press("lang:en").lower() and bot.db.user(1)["credits"] == 50
+    for d in ("terms", "l:offer", "l:priv", "l:cons"): e.press(d)
+    assert "USA" in e.press("ok") and "bothering" in e.press("okd")
+    assert "What is bothering you" in e.say("🩺 Start a visit")
+    for t in [i18n.tr(x, "en") for x in (bot.UPLOAD, bot.CARD, bot.BAL, bot.PDF, bot.ABOUT, bot.PREP, bot.RX, bot.DIARY, bot.REM, bot.THAI)]: assert t != "x" and e.say(t)
+    cr = fake("[[ГОТОВО]] How old are you?"); t = e.say("I have chest pain"); assert "911" in t and "LANGUAGE" in cr.call_args.kwargs["messages"][0]["content"]
+    fake("[[РАЗБОР]]\n**Summary** iron deficiency [[РЕЦЕПТ]]"); t = e.press("sure"); assert "valid prescription" in t and "Second check" in t; e.press("pdf")
+    o = bot.db.new_order(1, "pro", 790, "yoo"); bot.db.bind(o, "z"); bot.db.paid(o, pay.ITEMS); asyncio.run(bot.paid_note(CTX.bot, bot.db.order(o))); e.take()
+    fake(json.dumps({"title": "Blood test", "date": "", "category": "labs", "summary": "Low iron", "attention": ["Ferritin"], "measurements": [{"name": "Ferritin", "value": "9", "unit": "ng/mL", "ref": "10-120"}], "meds": ["Iron"]}))
+    for d in ("save", "mk:me", "copen", "card", "csum", "ctrend", "cmeds", "cl", "cfind", "cexp", "cprof", "cpadd", "cauto", "cdel", "cd:1", "cr:1", "co:1", "cx:1", "copen", "cprof"): e.press(d)
+    for d in ("d:open", "d:menu", "d:bp"): e.press(d)
+    assert "very high" in e.say("190/125 80"); e.press("d:sugar"); assert "5.6 mmol/L" in e.say("100 mg/dL fasting"); e.press("d:temp"); assert "38 °C" in e.say("100.4"); e.press("d:pain"); e.say("9 back"); e.press("d:sugar"); assert "Low blood sugar" in e.say("54 mg/dl")
+    for d in ("d:menu", "d:chart", "d:pdf", "d:pop", "d:clear", "d:cleary", "rem"): e.press(d)
+    assert "time zone" in e.press("r:visit"); assert "UTC+7" in e.press("z:420"); t = e.say("tomorrow at 3 pm cardiologist"); assert "15:00" in t and "cardiologist" in t and "UTC+7" in t
+    for d in ("rem", "r:check", "rd:7", "bal", "buy:plus", "pay:stars:plus", "th:menu", "th:on", "th:sos", "th:doc", "th:off", "goprep", "q", "new"): e.press(d)
+    e.press("th:on"); fake("ok?"); assert "1669" in e.say("I can't breathe") and "911" not in e.say("severe chest pain"); e.press("new")
+    ok = "https://www.mims.com/x"; e.press("th:drug"); cr = fake(DRUGJ.replace("Нурофен 200 мг", "Nurofen").replace("Боль и жар", "Pain").replace("Не принимайте при язве.", "Not with an ulcer."))
+    bot.ai.responses = N(create=AsyncMock(return_value=web_resp([prod("NEWFEN", "ibuprofen", "200 mg", ok), prod("N2", "ibuprofen", "400 mg", ok)], ("Sold in pharmacies.", ok), urls=[ok])))
+    t = e.say("nurofen"); assert "Same ingredient, strength and form" in t and "NEWFEN" in t and "English" in str(cr.call_args) and "English" in bot.ai.responses.create.call_args.kwargs["instructions"]
+    for form in thai.FORMS: i18n.LANG.set("en"); assert not CYR.search(i18n.tr(thai.FORMS[form][0])), form
+    e.press("th:drug"); fake(DRUGJ.replace("ibuprofen", "metamizole sodium").replace("Нурофен 200 мг", "Analgin").replace("Боль и жар", "").replace("Не принимайте при язве.", "").replace('"form": "tablet"', '"form": "eye_drops"')); assert "No match" in e.say("analgin"); e.press("th:drug")
+    fake(DRUGJ.replace("Нурофен 200 мг", "N").replace("Боль и жар", "").replace("Не принимайте при язве.", "").replace('"form": "tablet"', '"form": "eye_drops"')); assert "Available only in another form" in e.say("n eye drops")
+    e.press("l:del"); e.press("l:dely"); bot.ASK_LANG = False
+
+def test_english_dates():
+    i18n.LANG.set("en"); now = datetime(2026, 12, 28, 12, 0, tzinfo=i18n.tz())
+    for t, want in (("January 15 at 10:30 cardiologist", "01-15 10:30"), ("15 Jan 3pm dentist", "01-15 15:00"), ("tomorrow at 9 am blood test", "12-29 09:00"), ("next Friday 12:15 pm dr Smith", "01-01 12:15"), ("Jan 3 at noon", "01-03 12:00"), ("March 2, 2027 8 am eye doctor", "03-02 08:00")):
+        r = visit.parse(t, now); assert r and r[1] and r[0].strftime("%m-%d %H:%M") == want, (t, r)
+    assert visit.parse("tomorrow at 9 am blood test", now)[2] == "blood test" and visit.parse("cardiologist", now) is None and visit.label(datetime(2027, 1, 15, 10, 30), True) == "January 15, Fri, 10:30"
+    i18n.LANG.set("ru"); assert visit.parse("завтра в 9 сдать кровь", now)[2] == "сдать кровь"
+
+def test_english_danger():
+    for t in ("chest pain for 20 minutes", "my chest hurts", "I can't breathe", "short of breath", "my left arm is numb", "she fainted", "vomiting blood", "swollen tongue", "face drooping", "took an overdose"): assert core.is_danger(t), t
+    for t in ("knee pain", "no chest pain", "low ferritin", "chest x-ray results", "I had no fainting"): assert not core.is_danger(t), t
+    assert core.is_crisis("I want to die") and core.is_urgent("Call 911 now") and core.is_urgent("Call your local emergency number")
+
+def test_english_site():
+    import web
+    assert not CYR.search(re.sub(r"\\u04..", "", web.APP["en"]["app.js"])) and not CYR.search(web.APP["en"]["app.html"]), CYR.findall(web.APP["en"]["app.js"])[:20]
+    async def f(x):
+        for h, want in (({"Accept-Language": "en-US"}, "'en'"), ({"Accept-Language": "ru-RU,en;q=0.5"}, "'ru'"), ({"Accept-Language": "th"}, "'en'")): assert "const LNG=" + want in await (await x.c.get("/doctor/app.js", headers=h)).text()
+        await x.enter(); bot.db.user(1, 50); assert (await x.post("country", {"lang": "en", "tz": 420}))[0] == 200 and "const LNG='en'" in await (await x.c.get("/doctor/app.js")).text()
+        await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); m = (await x.get("me"))[1]; assert m["zone"] == "UTC+7" and m["credits"] == 50 and not CYR.search(json.dumps(m, ensure_ascii=False).replace("Аня", ""))
+        o = bot.db.new_order(1, "pro", 790, "yoo"); bot.db.bind(o, "e"); bot.db.paid(o, pay.ITEMS); await x.post("card", {"act": "open"}); await x.post("diary", {"act": "open"}); await x.post("diary", {"act": "add", "k": "bp", "text": "190/125"}); assert "January 15" in str((await x.post("remind", {"act": "visit", "text": "January 15 at 10:30 cardiologist"}), await x.get("remind")))
+        for k in ("prep", "rx", "thai", "drug"): await x.post("ask", {"kind": k})
+        for p in ("card", "diary", "remind", "feed", "legal/offer", "legal/priv", "legal/cons"): r = json.dumps((await x.get(p))[1], ensure_ascii=False); assert not CYR.search(r), (p, CYR.findall(r)[:9])
+        r = await x.post("pay", {"item": "no", "by": "x"}); assert not CYR.search(str(r)), r
+    site(f)
+
+def test_new_person_keeps_gift_and_language():
+    async def f(x):
+        x.web.TG.token = "1:tok"; await x.post("tg", {"data": init_data(1)}); assert (await x.get("me"))[1]["lang"] == ""
+        await x.post("country", {"lang": "en"}); m = (await x.get("me"))[1]; assert m["lang"] == "en" and m["credits"] == 50
+    site(f)
+    asyncio.run(bot.LocalBot._fit(None, 3, "x", {}) and asyncio.sleep(0)); assert bot.db.prefs(3) == {} and bot.db.user(3, 50)["credits"] == 50      # отправка сообщения не создаёт человека без подарка

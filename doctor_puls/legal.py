@@ -1,6 +1,6 @@
 """Документы бота: соглашение, политика, согласие. При смене текста по существу увеличьте VER: бот спросит согласие заново."""
 import hashlib, os, re
-import core, pay
+import core, i18n, legal_en, pay
 
 env = os.environ.get
 VER, DATE = 2026122804, "28.12.2026"
@@ -91,7 +91,7 @@ PRIVACY = f"""**🔒 Политика обработки данных**
 Редакция от {DATE}. Составлена по ст. 18.1 {PD}.
 
 **1. Какие данные**
-• Telegram ID, имя и ник, которые передаёт Telegram.
+• Telegram ID, имя и ник, которые передаёт Telegram, выбранный язык, отметка о стране и часовой пояс.
 • Всё, что вы пришлёте: сообщения, голосовые, фото, PDF. В них могут быть ФИО, возраст, анализы, диагнозы, снимки, лекарства. Сведения о здоровье закон относит к специальной категории (ст. 10 {PD}).
 • Медкарта, дневник и напоминания, если вы их завели.
 • Счета: номер, сумма, дата, статус. Данные карты остаются у платёжной системы.
@@ -157,10 +157,13 @@ CONSENT = f"""**✍️ Согласие на обработку персонал
 
 {OWNER}"""
 
-ASK = ("🔒 Последний шаг\n\n"
+_ASK = ("🔒 Последний шаг\n\n"
        "Чтобы разобрать жалобы и анализы, мне нужно ваше согласие на обработку данных, в том числе о здоровье. Их обрабатывает ИИ на зарубежных серверах.\n\n"
        "Удалить всё можно в любой момент.")
 DOCS = {"offer": OFFER, "priv": PRIVACY, "cons": CONSENT}
+DOCS_EN = legal_en.build(DATE, MAIL, WHO, INN, ADDR, int(env("SESSION_HOURS", "3")), _L)
+def docs(): return DOCS_EN if i18n.en() else DOCS
+def ask(): return legal_en.ASK if i18n.en() else _ASK
 
-def sha(k): return hashlib.sha256(DOCS[k].encode()).hexdigest()[:16]
-def pages(k): return [re.sub(r"\[([^\]]+)\]\((https://[^)\s]+)\)", r'<a href="\2">\1</a>', core.to_html(p)) for p in core.chunks(DOCS[k])]
+def sha(k): return hashlib.sha256(docs()[k].encode()).hexdigest()[:16]
+def pages(k): return [re.sub(r"\[([^\]]+)\]\((https://[^)\s]+)\)", r'<a href="\2">\1</a>', core.to_html(p)) for p in core.chunks(docs()[k])]

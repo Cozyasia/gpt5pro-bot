@@ -1,5 +1,6 @@
 """Аналоги лекарств в Таиланде. ИИ только читает упаковку, совпадения ищет код по государственному списку TMT."""
 import json, re, sqlite3
+import i18n
 from collections import Counter
 from pathlib import Path
 
@@ -231,7 +232,7 @@ def norm(u):
     p = urlsplit(str(u)); q = "&".join(x for x in p.query.split("&") if x and not x.startswith("utm_")); return host(u) + p.path.rstrip("/").lower() + ("?" + q if q else "")
 
 def request(d, model):
-    return dict(model=model, instructions=WEB, input=f"Active ingredient(s): {comp_text(d)}\nOther names: {', '.join(n for i in d['items'] for n in i['names'][1:]) or 'none'}\nForm: {FORMS[d['form']][1] if d['form'] else 'any'}",
+    return dict(model=model, instructions=WEB.replace("Russian", "English") if i18n.en() else WEB, input=f"Active ingredient(s): {comp_text(d)}\nOther names: {', '.join(n for i in d['items'] for n in i['names'][1:]) or 'none'}\nForm: {FORMS[d['form']][1] if d['form'] else 'any'}",
                 tools=[{"type": "web_search", "search_context_size": "low", "user_location": {"type": "approximate", "country": "TH"}}], include=["web_search_call.action.sources"],
                 max_tool_calls=4, max_output_tokens=7000, reasoning={"effort": "low"}, text={"format": SCHEMA}, store=False)
 

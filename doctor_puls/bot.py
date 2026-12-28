@@ -4,11 +4,11 @@ from datetime import datetime
 from pathlib import Path
 from openai import AsyncOpenAI
 from telegram import (BotCommand, CopyTextButton, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
-                      InputFile, InputProfilePhotoStatic, MenuButtonWebApp, ReplyKeyboardMarkup, Update, WebAppInfo)
+                      InputFile, InputProfilePhotoStatic, KeyboardButton, MenuButtonWebApp, ReplyKeyboardMarkup, Update, WebAppInfo)
 from telegram.constants import ChatAction
 from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, PreCheckoutQueryHandler, filters)
 from telegram.request import HTTPXRequest
-import core, diary, legal, pay, thai, visit, web
+import core, diary, i18n, legal, pay, thai, visit, web
 from store import CATS, NoCredits, Store
 
 env = os.environ.get
@@ -135,18 +135,35 @@ def sess(uid):
 def agreed(uid, s):
     """Согласие с условиями помним в базе: не спрашиваем заново после паузы или перезапуска."""
     if not s.consent and db.user(uid, BONUS)["terms"] == legal.VER: s.consent = True
-def abroad(uid): return db.user(uid)["country"] == "th"
+def abroad(uid): return db.prefs(uid).get("country") == "th"
+def lang(uid): return db.prefs(uid).get("lang") or "ru"
 def plan(uid): return "pro" if uid == OWNER else db.plan(uid)
 
 async def allowed(u: Update):
     uid = u.effective_user.id
     if u.effective_chat.type != "private": return False
+    i18n.enter(db.prefs(uid))
     if OPEN or uid == OWNER or uid in ALLOWED: return True
     await u.effective_message.reply_text(f"Идёт закрытый тест. Ваш ID: {uid}. Передайте его владельцу бота.")
     return False
 
+ASK_LANG = True
+async def lang_menu(m): await m.reply_text("🌐 Выберите язык\nChoose your language", reply_markup=kb([(v, "lang:" + k) for k, v in i18n.LANGS.items()]))
+async def set_lang(u, code):
+    uid, m = u.effective_user.id, u.effective_message
+    db.user(uid, BONUS); db.set(uid, "lang", code); i18n.enter(db.prefs(uid)); bot = u.get_bot() if hasattr(u, "get_bot") else None
+    if web.URL and bot and not isinstance(m, web.Msg):
+        try: await bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonWebApp(i18n.tr("Кабинет"), WebAppInfo(web.URL + "/app")))
+        except Exception as e: log.warning("menu button: %s", type(e).__name__)
+    s = sess(uid); agreed(uid, s)
+    if s.consent: await m.reply_text("✅ Язык: русский" if code == "ru" else "✅ Language: English", reply_markup=MENU)
+    else: await ask_consent(u)
+async def cmd_lang(u, c):
+    if await allowed(u): await lang_menu(u.effective_message)
+
 async def ask_consent(u):
     global hello_id
+    if ASK_LANG and not db.prefs(u.effective_user.id).get("lang"): await lang_menu(u.effective_message); return
     m, k = u.effective_message, kb([("🩺 Начать", "ok")], [("📄 Условия и данные", "terms")])
     try:                                     # повторно шлём уже загруженную в Telegram картинку: быстрее и надёжнее
         sent = await m.reply_photo(hello_id or (HERE / "assets/welcome.png").read_bytes(), caption=HELLO, reply_markup=k)
@@ -251,9 +268,9 @@ async def think(u, c, s, text, kind=""):
             said = " ".join(p["text"] for h in s.history[-12:] if h["role"] == "user" for p in h["content"] if p["type"] == "text")
             crops = await zoom(s, files, said + " " + " ".join(p["text"] for p in files if p["type"] == "text"))
         msg = {"role": "user", "content": files + crops + ([{"type": "text", "text": extra}] if extra else []) + [{"type": "text", "text": text}]}
-        raw = await ask_ai(model, [{"role": "system", "content": PROMPT + mode + here}] + s.history[-30:] + [msg], 12000 if kind in ("deep", "thai") else 7000 if kind else 5000)
+        raw = await ask_ai(model, [{"role": "system", "content": PROMPT + mode + here + i18n.ai()}] + s.history[-30:] + [msg], 12000 if kind in ("deep", "thai") else 7000 if kind else 5000)
         if kind == "deep":
-            try: raw = core.apply_check(raw, await ask_ai(MODEL_CHECK, [{"role": "system", "content": core.CHECK + here}] + s.history[-30:] + [msg, {"role": "assistant", "content": raw}, {"role": "user", "content": "Проверьте это заключение по данным выше. Верните JSON."}], 6000, response_format={"type": "json_object"}))
+            try: raw = core.apply_check(raw, await ask_ai(MODEL_CHECK, [{"role": "system", "content": core.CHECK + here + i18n.ai_json()}] + s.history[-30:] + [msg, {"role": "assistant", "content": raw}, {"role": "user", "content": "Проверьте это заключение по данным выше. Верните JSON."}], 6000, response_format={"type": "json_object"}))
             except Exception as e: log.error("check: %s", type(e).__name__); raw += "\n\n**🔬 Вторая проверка** не выполнилась: сервис не ответил. Сверьте цифры с бланком сами."
         if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
         s.history += [msg, {"role": "assistant", "content": raw}]
@@ -341,18 +358,22 @@ async def thai_button(u, s, d="th:menu"):
     if d == "th:sos":
         await m.reply_text("🆘 Экстренная помощь в Таиланде\n\n1669 скорая, бесплатно по всей стране\n1155 туристическая полиция, говорят по-английски\n191 полиция\n\nЧастный госпиталь можно вызвать напрямую, но обычно это платно. "
                            "Скажите по-английски: «Medical emergency», адрес и что случилось. Сразу после этого позвоните в страховую по номеру из полиса."); return
-    if d in ("th:on", "th:off"): db.set(uid, "country", "th" if d == "th:on" else ""); await m.reply_text("Учёл: в опасных случаях буду называть тайские номера помощи." if d == "th:on" else "Учёл: буду называть 103 и 112.")
+    if d in ("th:on", "th:off"): db.set(uid, "country", "th" if d == "th:on" else ""); i18n.enter(db.prefs(uid)); await m.reply_text("Учёл: в опасных случаях буду называть тайские номера помощи." if d == "th:on" else "Учёл: буду называть 103 и 112.")
     s.wait = ""; on = abroad(uid)
     await m.reply_text("🇹🇭 Таиланд\n\n💊 Найду, чем заменить ваше лекарство в тайской аптеке, и дам карточку для аптекаря на тайском\n📄 Переведу на русский и объясню тайские анализы, выписки, описания снимков и назначения\n🆘 Подскажу, куда звонить в экстренном случае\n\n" + ("📍 Вы отметили, что сейчас в Таиланде" if on else "📍 Если вы сейчас в Таиланде, отметьте это: номера помощи там другие"),
         reply_markup=kb([("💊 Чем заменить лекарство", "th:drug")], [(f"📄 Перевести документ · {SMALL} кр.", "th:doc")], [("🆘 Экстренные номера", "th:sos")], [("📍 Я уже не в Таиланде", "th:off") if on else ("📍 Я сейчас в Таиланде", "th:on")]))
 
 # --- напоминания
-VISIT_ASK = "📅 Когда и к кому приём? Напишите или скажите голосом. Например:\n\n15 января в 10:30 кардиолог\nзавтра в 9 сдать кровь\n\nВремя московское."
+VISIT_ASK = "📅 Когда и к кому приём? Напишите или скажите голосом. Например:\n\n15 января в 10:30 кардиолог\nзавтра в 9 сдать кровь"
+def visit_ask(): return VISIT_ASK + "\n\nВремя: " + i18n.zone_label()
+ZONES = [[(-480, "Los Angeles"), (-300, "New York")], [(-180, "São Paulo"), (0, "London")], [(60, "Berlin"), (120, "Cairo")], [(180, "Moscow"), (240, "Dubai")], [(330, "Delhi"), (420, "Bangkok")], [(480, "Singapore"), (600, "Sydney")]]
+async def tz_menu(m): await m.reply_text("🕒 Выберите часовой пояс" if not i18n.en() else "🕒 Choose your time zone (standard time)", reply_markup=kb(*[[(f"{n}, {i18n.zone_label(z).split(', ')[-1]}", f"z:{z}") for z, n in r] for r in ZONES]))
 async def remind_button(u, s, d):
     m, uid = u.effective_message, u.effective_user.id
     if d == "r:visit":
         if not db.f: await m.reply_text("Напоминания пока не подключены."); return
-        s.wait = "visit"; await m.reply_text(VISIT_ASK); return
+        if i18n.en() and db.prefs(uid).get("tz") is None and not abroad(uid): await tz_menu(m); return
+        s.wait = "visit"; await m.reply_text(visit_ask(), reply_markup=kb([("🕒 " + i18n.zone_label(), "z:menu")])); return
     if d == "r:check": await m.reply_text("Когда спросить о самочувствии?", reply_markup=kb([("Через неделю", "rd:7"), ("Через месяц", "rd:30")], [("Через 3 месяца", "rd:90")])); return
     if d.startswith("r:x:"): await m.reply_text("Удалил." if db.remind_del(uid, d[4:]) else "Этого напоминания уже нет.")
     s.wait = ""; rs = db.reminders(uid) if db.f else []
@@ -361,12 +382,12 @@ async def remind_button(u, s, d):
         [("📅 Приём у врача", "r:visit"), ("💙 Самочувствие", "r:check")], *[[("🗑 " + name(r)[:40], "r:x:" + r["g"])] for r in rs[:15]]))
 
 async def visit_write(u, s, t):
-    m, uid = u.effective_message, u.effective_user.id; now = datetime.now(diary.MSK); r = visit.parse(t, now)
+    m, uid = u.effective_message, u.effective_user.id; now = datetime.now(i18n.tz()); r = visit.parse(t, now)
     dues = visit.when(r[0], r[1], now) if r else []
-    if not dues: await m.reply_text("Не понял дату, или она уже прошла. " + VISIT_ASK); return
+    if not dues: await m.reply_text("Не понял дату, или она уже прошла. " + visit_ask()); return
     s.wait = ""; w, known, who = r; text = f"{visit.label(w, known)}: {who}"
     g = db.visit_add(uid, text, [x.timestamp() for x in dues])
-    await m.reply_text(f"✅ Записал: {text}\n\nНапомню: " + " и ".join(diary.day(x.timestamp(), "%d.%m в %H:%M") for x in dues) + " по Москве.",
+    await m.reply_text(f"✅ Записал: {text}\n\nНапомню: " + " и ".join(diary.day(x.timestamp(), "%d.%m в %H:%M") for x in dues) + "\nВремя: " + i18n.zone_label(),
                        reply_markup=kb([("📝 Подготовить вопросы врачу", "goprep")], [("⏰ Все напоминания", "rem"), ("🗑 Удалить", "r:x:" + g)]))
 
 # --- дневник
@@ -422,7 +443,7 @@ async def show_card(u):
         [("📤 PDF для врача", "cexp"), ("👥 Профили", "cprof")], [(f"🔁 Автосохранение: {'вкл' if a['autosave'] else 'выкл'}", "cauto"), ("🗑 Удалить карту", "cdel")]))
 
 async def show_docs(u, docs, title):
-    rows = [[(f"{d['meta'].get('date') or time.strftime('%d.%m.%Y', time.localtime(d['ts']))} · {(d['meta'].get('title') or 'Запись')[:38]}", f"cd:{d['id']}")] for d in docs[:20]]
+    rows = [[(f"{d['meta'].get('date') or diary.day(d['ts'], '%d.%m.%Y')} · {(d['meta'].get('title') or 'Запись')[:38]}", f"cd:{d['id']}")] for d in docs[:20]]
     await u.effective_message.reply_text(title if docs else title + "\n\nПока пусто.", reply_markup=kb(*rows, BACK))
 
 async def save(u, s):
@@ -439,7 +460,7 @@ async def save(u, s):
 async def file_doc(send, uid, d):
     text = d["report"]
     try:
-        raw = await ask_ai(MODEL_EXTRACT, [{"role": "system", "content": core.EXTRACT}, {"role": "user", "content": text}], 5000, response_format={"type": "json_object"})
+        raw = await ask_ai(MODEL_EXTRACT, [{"role": "system", "content": core.EXTRACT + i18n.ai_json()}, {"role": "user", "content": text}], 5000, response_format={"type": "json_object"})
         meta = core.clean_meta(json.loads(raw))
     except Exception as e:
         log.error("extract error: %s", type(e).__name__); meta = core.clean_meta({"title": "Приём", "category": "visit", "summary": text[:400]})
@@ -542,13 +563,14 @@ async def card_button(u, c, s, d):
 # --- оплата
 async def shop(u, lead=""):
     uid = u.effective_user.id; a = db.user(uid, BONUS); p = plan(uid); I = pay.ITEMS
-    till = f"\nПодписка: {p.title()}" + (f" до {time.strftime('%d.%m.%Y', time.localtime(a['until']))}" if uid != OWNER else "") if p else ""
+    till = f"\nПодписка: {p.title()}" + (f" до {diary.day(a['until'], '%d.%m.%Y')}" if uid != OWNER else "") if p else ""
     names = {"plus": "Плюс", "pro": "Про"}
     if p: till = till.replace(p.title(), names[p])
+    stars = i18n.en() or not pay.TG_ALL
     head = (lead + "\n\n" if lead else "") + f"💎 Баланс: {a['credits']} кредитов{till}\nГлубокая расшифровка: {PRICE}, остальное: {SMALL}"
     if isinstance(u.effective_message, web.Msg): await u.effective_message.reply_text(head, reply_markup=kb([("💎 Пополнить", "bal")])); return     # на сайте цены на своём экране
-    cost = lambda k: (f"{I[k]['rub']} ₽ или " if pay.TG_ALL else "") + f"{I[k]['stars']} ⭐"
-    tag = lambda k: f"{I[k]['rub']} ₽" if pay.TG_ALL else f"{I[k]['stars']} ⭐"
+    cost = lambda k: (f"{I[k]['rub']} ₽ или " if not stars else "") + f"{I[k]['stars']} ⭐"
+    tag = lambda k: f"{I[k]['rub']} ₽" if not stars else f"{I[k]['stars']} ⭐"
     await u.effective_message.reply_text(head + f"\n\n💙 Плюс, {cost('plus')} на 30 дней: {I['plus']['credits']} кредитов, медкарта, динамика показателей\n"
         f"👑 Про, {cost('pro')} на 30 дней: {I['pro']['credits']} кредитов, медкарта для всей семьи\n\nКредиты не сгорают. Автосписаний нет.\n⭐ это звёзды Telegram. Если их не хватает, Telegram предложит докупить при оплате.",
         reply_markup=kb([(f"💙 Плюс · {tag('plus')}", "buy:plus"), (f"👑 Про · {tag('pro')}", "buy:pro")], *[[(f"🪙 {I[k]['title']} · {tag(k)}", f"buy:{k}")] for k in ("c100", "c300", "c1000")]))
@@ -652,7 +674,7 @@ async def not_ready(m, t):
     elif core.is_danger(t): await m.reply_text(core.URGENT)
 
 async def drug_fresh(d):
-    k = hashlib.sha256((thai.comp_text(d) + "|" + d["form"]).lower().encode()).hexdigest(); r = db.drug_web(k)
+    k = hashlib.sha256((thai.comp_text(d) + "|" + d["form"] + ("|en" if i18n.en() else "")).lower().encode()).hexdigest(); r = db.drug_web(k)
     if r: return r
     x = await asyncio.wait_for(ai.responses.create(**thai.request(d, MODEL_CHAT)), 150); us = getattr(x, "usage", None)
     if us: log.info("tokens model=%s web in=%s out=%s calls=%s", MODEL_CHAT, us.input_tokens, us.output_tokens, sum(getattr(o, "type", "") == "web_search_call" for o in x.output))
@@ -673,7 +695,7 @@ async def drug(u, s, text=""):
     s.busy = True; data, s.drug = s.drug + ([{"type": "text", "text": text[:500]}] if text else []), []
     try:
         await m.reply_text("🔎 Читаю состав и ищу в тайском списке, обычно до минуты.")
-        d = thai.read(await ask_ai(MODEL_CHAT, [{"role": "system", "content": thai.ASK}, {"role": "user", "content": data}], 5000, response_format={"type": "json_object"}))
+        d = thai.read(await ask_ai(MODEL_CHAT, [{"role": "system", "content": thai.ASK + i18n.ai_json()}, {"role": "user", "content": data}], 5000, response_format={"type": "json_object"}))
         if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
         if not d: s.wait = "drug"; await m.reply_text("Не смог определить состав. Напишите название латиницей и дозу или пришлите чёткое фото стороны, где указан состав. Поиск не списан."); return
         body, card, found = await asyncio.to_thread(thai.answer, d)
@@ -712,7 +734,7 @@ async def on_voice(u, c):
     if ext not in ("ogg", "mp3", "m4a", "wav", "webm", "flac", "mp4"): await m.reply_text("Этот формат не понимаю. Запишите голосовое в Telegram."); return
     try:
         f = io.BytesIO(bytes(await (await v.get_file()).download_as_bytearray())); f.name = "voice." + ext
-        hint = {"extra_body": {"languages": ["ru"]}} if MODEL_STT == "gpt-transcribe" else {"language": "ru"}
+        L = i18n.LANG.get(); hint = {"extra_body": {"languages": [L]}} if MODEL_STT == "gpt-transcribe" else {"language": L}
         t = ((await ai.audio.transcriptions.create(model=MODEL_STT, file=f, **hint)).text or "").strip()
     except Exception as e:
         log.error("voice: %s", type(e).__name__); await m.reply_text("Не смог распознать голосовое. Напишите текстом. Если вам плохо, звоните 103 или 112."); return
@@ -721,6 +743,7 @@ async def on_voice(u, c):
     await handle(u, c, s, t)
 
 async def handle(u, c, s, t):
+    t = i18n.back(t)
     m, uid = u.effective_message, u.effective_user.id
     if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM, SITE, THAI): s.wait = ""
     if t == START: await new_visit(u, s)
@@ -728,7 +751,7 @@ async def handle(u, c, s, t):
     elif t == PDF: await send_pdf(u, s)
     elif t == CARD: await show_card(u)
     elif t == BAL: await shop(u)
-    elif t == ABOUT: await m.reply_text(ABOUT_T, reply_markup=kb([("📄 Условия и данные", "terms")]))
+    elif t == ABOUT: await m.reply_text(ABOUT_T, reply_markup=kb([("📄 Условия и данные", "terms")], [("🌐 Язык / Language", "lang")]))
     elif t == PREP: await ask_for(u, s, "prep")
     elif t == RX: await ask_for(u, s, "rx")
     elif t == DIARY: await diary_button(u, s, "d:menu")
@@ -799,12 +822,14 @@ async def on_button(u, c):
     if not await allowed(u): return
     uid = u.effective_user.id; s = sess(uid); d = q.data
     agreed(uid, s)
+    if d == "lang": await lang_menu(q.message); return
+    if d[:5] == "lang:" and d[5:] in i18n.LANGS: await set_lang(u, d[5:]); return
     if d == "terms": await q.message.reply_text(TERMS, reply_markup=terms_kb(s)); return
     if d.startswith("l:"): await legal_button(u, s, d[2:]); return
     if d == "ok":                            # соглашение и согласие на данные принимаются отдельно (ч. 1 ст. 9 152-ФЗ)
         if s.consent: await new_visit(u, s); return
         db.user(uid, BONUS); db.accept(uid, "offer", legal.VER, legal.sha("offer"))
-        await q.message.reply_text(legal.ASK, reply_markup=kb([("✅ Согласен, начать", "okd")], [("✍️ Полный текст", "l:cons"), ("🔒 Политика", "l:priv")])); return
+        await q.message.reply_text(legal.ask(), reply_markup=kb([("✅ Согласен, начать", "okd")], [("✍️ Полный текст", "l:cons"), ("🔒 Политика", "l:priv")])); return
     if d == "okd":
         if not s.consent: db.user(uid, BONUS); db.accept(uid, "cons", legal.VER, legal.sha("cons")); db.set(uid, "terms", legal.VER); s.consent = True
         await new_visit(u, s); return
@@ -812,6 +837,10 @@ async def on_button(u, c):
     if d.split(":")[0] in ("bal", "buy", "pay", "chk"): await pay_button(u, c, d); return
     if not s.consent: await ask_consent(u); return
     if d == "new": await new_visit(u, s)
+    elif d == "z:menu": await tz_menu(q.message)
+    elif d.startswith("z:"):
+        z = int(d[2:]) if d[2:].lstrip("-").isdigit() else 180
+        if abs(z) <= 840: db.set(uid, "tz", z); i18n.enter(db.prefs(uid)); await remind_button(u, s, "r:visit")
     elif d == "pdf": await send_pdf(u, s)
     elif d == "q": await q.message.reply_text("Спрашивайте, что осталось непонятным. Это бесплатно.")
     elif d == "now": await report(u, c, s, "deep")
@@ -863,7 +892,9 @@ async def setup(app):
     if env("WEB_PORT") and web.URL:          # сбой сайта не должен останавливать бота
         try: app.bot_data["web"] = await web.start(sys.modules[__name__], app.bot, int(env("WEB_PORT")))
         except Exception as e: log.error("web start: %s", type(e).__name__)
-    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("thailand", "Таиланд: лекарства и документы"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    cmds = [("start", "Начать"), ("balance", "Баланс и подписка"), ("card", "Медкарта"), ("diary", "Дневник"), ("remind", "Напоминания"), ("thailand", "Таиланд: лекарства и документы"), *([("site", "Кабинет на сайте")] if web.URL else []), ("language", "Язык / Language"), ("delete", "Удалить переписку"), ("paysupport", "Вопрос по оплате")]
+    await app.bot.set_my_commands([BotCommand(*x) for x in cmds])
+    await app.bot.set_my_commands([BotCommand(x, i18n.tr(y, "en").replace("Язык / ", "")) for x, y in cmds], language_code="en")
     if web.URL:
         try: await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("Кабинет", WebAppInfo(web.URL + "/app")))
         except Exception as e: log.warning("menu button: %s", type(e).__name__)
@@ -885,6 +916,22 @@ ABOUT_LONG = """👋🤖 Привет! Я ИИ-доктор Пульс 💙
 
 🚀 Жмите «Старт», и начнём 👇"""
 
+SHORT_EN = "🩺 AI doctor 24/7: explains tests and scans, goes through symptoms, keeps family health records and reminds you of visits"
+LONG_EN = """👋🤖 Hi! I am AI doctor Pulse 💙
+
+✨ How I can help:
+
+🩺 Ask about your symptoms and name possible causes 🔍
+⏱ Tell how urgent it is and which doctor to see 🧭
+🧪 Explain tests and discharge summaries in plain words 📋
+🩻 Look at X-rays, ultrasound, CT and MRI up close 🔎
+💊 Explain your medicines and how they combine
+🇹🇭 Translate Thai medical papers, find medicines in Thailand
+
+📸 Just send a photo or PDF
+
+🚀 Tap “Start” and let's begin 👇"""
+
 async def profile(bot):
     """Имя, описание и аватар ставятся сами. Сбой здесь не мешает работе бота."""
     async def step(f):
@@ -901,7 +948,13 @@ async def profile(bot):
         pic = (HERE / "assets/avatar.jpg").read_bytes(); mark = Path(db.path).parent / ".avatar"; h = hashlib.sha256(pic).hexdigest()
         if mark.exists() and mark.read_text() == h: return
         await bot.set_my_profile_photo(InputProfilePhotoStatic(pic)); mark.write_text(h)
-    for f in (name, short, long, photo): await step(f)
+    async def name_en():
+        if (await bot.get_my_name(language_code="en")).name != "Doctor Pulse": await bot.set_my_name("Doctor Pulse", language_code="en")
+    async def short_en():
+        if (await bot.get_my_short_description(language_code="en")).short_description != SHORT_EN: await bot.set_my_short_description(SHORT_EN, language_code="en")
+    async def long_en():
+        if (await bot.get_my_description(language_code="en")).description != LONG_EN: await bot.set_my_description(LONG_EN, language_code="en")
+    for f in (name, short, long, name_en, short_en, long_en, photo): await step(f)
 
 async def stop(app):
     for t in app.bot_data["tasks"]: t.cancel()
@@ -923,17 +976,40 @@ async def cmd_remind(u, c):
     s = await ready(u)
     if s: await remind_button(u, s, "rem")
 
+def trkb(m, L):
+    """Подписи кнопок на языке человека, данные кнопок не меняются."""
+    if L != "en" or m is None: return m
+    if isinstance(m, KB):
+        d = m.to_dict()
+        for row in d["inline_keyboard"]:
+            for b in row: b["text"] = i18n.tr(b["text"], L)
+        return KB.de_json(d, None)
+    if isinstance(m, ReplyKeyboardMarkup): return ReplyKeyboardMarkup([[KeyboardButton(i18n.tr(b.text, L)) for b in r] for r in m.keyboard], resize_keyboard=True)
+    return m
 class LocalBot(ExtBot):
-    """Готовые тексты с номером скорой подстраиваются под страну человека в одном месте."""
-    async def send_message(self, chat_id, text, *a, **k):
-        try: text = core.sos_th(text) if isinstance(chat_id, int) and abroad(chat_id) else text
-        except Exception as e: log.error("country: %s", type(e).__name__)
-        return await super().send_message(chat_id, text, *a, **k)
+    """Язык и номер скорой подстраиваются под человека в одном месте: логика отвечает по-русски."""
+    def _fit(self, uid, text, k):
+        try: p = db.prefs(uid) if isinstance(uid, int) else {}
+        except Exception as e: log.error("prefs: %s", type(e).__name__); p = {}
+        L, th = p.get("lang") or "ru", p.get("country") or ""
+        if k.get("reply_markup") is not None: k["reply_markup"] = trkb(k["reply_markup"], L)
+        return i18n.tr(text, L, th) if L == "en" else core.sos_th(text) if th == "th" and text else text
+    async def send_message(self, chat_id, text, *a, **k): text = self._fit(chat_id, text, k); return await super().send_message(chat_id, text, *a, **k)
+    async def send_photo(self, chat_id, photo, *a, **k): k["caption"] = self._fit(chat_id, k.get("caption"), k); return await super().send_photo(chat_id, photo, *a, **k)
+    async def send_document(self, chat_id, document, *a, **k): k["caption"] = self._fit(chat_id, k.get("caption"), k); return await super().send_document(chat_id, document, *a, **k)
+    async def send_invoice(self, chat_id, *a, **k): self._goods(k, db.prefs(chat_id).get("lang")); return await super().send_invoice(chat_id, *a, **k)
+    async def create_invoice_link(self, *a, **k): self._goods(k, i18n.LANG.get()); return await super().create_invoice_link(*a, **k)
+    async def answer_pre_checkout_query(self, *a, **k): k["error_message"] = i18n.tr(k.get("error_message")); return await super().answer_pre_checkout_query(*a, **k)
+    @staticmethod
+    def _goods(k, L):
+        from telegram import LabeledPrice
+        k["title"], k["description"], k["prices"] = i18n.tr(k["title"], L), i18n.tr(k["description"], L), [LabeledPrice(i18n.tr(x.label, L), x.amount) for x in k["prices"]]
+i18n.menu([START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM, SITE, THAI])
 
 def build(token):
     req = HTTPXRequest(connection_pool_size=64, connect_timeout=15, read_timeout=40, write_timeout=40, media_write_timeout=90, pool_timeout=15)
     a = Application.builder().bot(LocalBot(token, request=req, get_updates_request=HTTPXRequest(connection_pool_size=1))).concurrent_updates(True).post_init(setup).post_stop(stop).build()
-    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("thailand", cmd_thai), ("paysupport", support), ("terms", cmd_terms), ("refund", refund), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
+    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("thailand", cmd_thai), ("language", cmd_lang), ("paysupport", support), ("terms", cmd_terms), ("refund", refund), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
     a.add_handler(CallbackQueryHandler(on_button)); a.add_handler(PreCheckoutQueryHandler(pre_checkout)); a.add_handler(MessageHandler(filters.SUCCESSFUL_PAYMENT, stars_paid))
     a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
     a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))

@@ -2,6 +2,7 @@
 import base64, html, io, json, re, time
 from dataclasses import dataclass, field
 from pathlib import Path
+import diary, i18n
 
 NOTE = ("⚕️ Это предположение ИИ-доктора. Для окончательной и достоверной "
         "информации проконсультируйтесь с врачом.")
@@ -20,12 +21,16 @@ _DANGER = [
     r"(онемел|отнял|не слуша)\w*[^.!?\n]{0,20}(рук|ног)", r"потерял\w* сознани|судорог",
     r"рвот\w*[^.!?\n]{0,15}кров|ч[её]рн\w* стул", r"(от[её]к|опух)\w*[^.!?\n]{0,15}(горл|губ|язык|лиц)",
     r"передозиров|отравил",
+    r"chest (is )?(pain|hurt|tight|pressure|ache|crush)|(pain|pressure|tightness|squeezing|ache|crushing|hurts?)[^.!?\n]{0,25}\bchest", r"(can'?t|cannot|hard to|trouble|difficulty|struggl\w+)\s+(to )?breath|short(ness)? of breath|suffocat|chok(e|ing)",
+    r"face[^.!?\n]{0,15}droop|droop\w*[^.!?\n]{0,15}face|slurred speech|can'?t speak|stroke symptoms", r"(numb|weak|can'?t move|paraly)\w*[^.!?\n]{0,25}\b(arm|leg|side|hand)\b|\b(arm|leg|hand)\b[^.!?\n]{0,15}(numb|paraly)",
+    r"passed out|faint(ed|ing)|lost consciousness|unconscious|seizure|convulsion", r"(vomit|throw\w* up|cough)\w*[^.!?\n]{0,15}blood|black (tarry )?stool|blood in (my )?stool", r"(swollen|swelling|swelled)[^.!?\n]{0,20}(throat|tongue|lips?|face)|(throat|tongue|lips?|face)[^.!?\n]{0,15}swell|anaphyla",
+    r"overdos|poison(ed|ing)|worst headache",
 ]
-_CRISIS = r"не хочу (больше )?жить|покончить с собой|суицид|самоуби|убить себя|навредить себе"
+_CRISIS = r"не хочу (больше )?жить|покончить с собой|суицид|самоуби|убить себя|навредить себе|kill myself|suicid|end my life|don'?t want to (live|be alive)|want to die|hurt(ing)? myself|self.?harm"
 
 def _hit(p, t):
     for m in re.finditer(p, t):
-        if not re.search(r"\b(нет|без|не было|никак\w+)\s+(\w+\s+)?$", t[:m.start()]):
+        if not re.search(r"\b(нет|без|не было|никак\w+|no|not|without|never|don'?t have|deny|denies)\s+(any\s+)?(\w+\s+)?$", t[:m.start()]):
             return True
     return False
 
@@ -76,7 +81,7 @@ def same_person(a, b):
     a, b = w(a), w(b)
     return bool(a and b) and a[0] == b[0] and all(x[0] == y[0] and (min(len(x), len(y)) == 1 or x == y) for x, y in zip(a[1:], b[1:]))
 
-def is_urgent(text): return bool(re.search(r"\b(103|112|1669)\b", text[:250]))
+def is_urgent(text): return bool(re.search(r"(?i)\b(103|112|1669|911|999)\b|emergency (number|services)|call an ambulance", text[:400]))
 def sos_th(text):
     """Готовые тексты для Таиланда: меняем только номер после «звоните», цифры анализов не трогаем."""
     return re.sub(r"(?i)((?:по)?звон\w+\s+|срочная помощь: )(?:103 или 112|103|112)\b", r"\g<1>1669", text)
@@ -118,13 +123,13 @@ def pdf_parts(data, max_pages=12):
 
 def report_pdf(text, bot_name, title="Заключение"):
     from fpdf import FPDF
-    here = Path(__file__).parent / "assets"
+    here = Path(__file__).parent / "assets"; text, title, bot_name = i18n.tr(text), i18n.tr(title), i18n.tr(bot_name)
     pdf = FPDF(); pdf.set_margins(18, 16); pdf.set_auto_page_break(True, 18); pdf.add_page()
     pdf.add_font("D", "", str(here / "DejaVuSans.ttf")); pdf.add_font("D", "B", str(here / "DejaVuSans-Bold.ttf"))
     pdf.set_font("D", "B", 16); pdf.set_text_color(12, 92, 99)
     pdf.multi_cell(0, 9, f"{title}: {bot_name}", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("D", "", 9); pdf.set_text_color(110)
-    pdf.multi_cell(0, 6, time.strftime("%d.%m.%Y") + "  |  Подготовлено ИИ, не является медицинским документом", new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 6, diary.day(time.time(), "%d.%m.%Y") + "  |  " + i18n.tr("Подготовлено ИИ, не является медицинским документом"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3); pdf.set_text_color(25)
     clean = re.sub(r"[\U0001F000-\U0001FAFF\u2695\uFE0F]\s?", "", text)
     for line in clean.split("\n"):
@@ -139,7 +144,7 @@ def report_pdf(text, bot_name, title="Заключение"):
 def card_pdf(name, docs, bot_name):
     out = [f"Профиль: {name}", ""]
     for d in docs:
-        m = d["meta"]; out += [f"**{m.get('date') or time.strftime('%d.%m.%Y', time.localtime(d['ts']))}: {m.get('title') or 'Запись'}**", m.get("summary") or "", ""]
+        m = d["meta"]; out += [f"**{m.get('date') or diary.day(d['ts'], '%d.%m.%Y')}: {m.get('title') or 'Запись'}**", m.get("summary") or "", ""]
         out += [f"• {x['name']}: {x['value']} {x['unit']}" + (f" (норма {x['ref']})" if x["ref"] else "") for x in m.get("measurements", [])] + [""]
     return report_pdf("\n".join(out) + "\n" + NOTE, bot_name, "Медицинская карта")
 
