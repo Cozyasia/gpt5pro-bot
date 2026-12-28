@@ -58,6 +58,7 @@ class Msg:
     def __init__(self, uid, text=""): self.uid = self.chat_id = uid; self.text = text
     async def reply_text(self, text, parse_mode=None, reply_markup=None, **k):
         for a in (", можно голосом", " или скажите голосом", " или надиктуйте"): text = text.replace(a, "")   # голоса на сайте пока нет
+        if B.abroad(self.uid): text = core.sos_th(text)
         f = feed(self.uid); f.add(who="bot", kind="text", text=text, html=parse_mode == "HTML", kb=f.keys(reply_markup)); return N(photo=[])
     async def reply_document(self, doc, caption="", reply_markup=None, **k):
         name = doc.filename or "file"; feed(self.uid).file(doc.input_file_content, name, "application/pdf" if name.lower().endswith(".pdf") else "application/octet-stream", caption or "", reply_markup)
@@ -137,7 +138,7 @@ def run(uid, coro):
     f = feed(uid)
     async def go():
         try: await coro
-        except Exception as e: log.error("web task: %s", type(e).__name__); f.add(who="bot", kind="text", text="Не получилось. Попробуйте ещё раз. Если вам плохо, звоните 103 или 112.", kb=[])
+        except Exception as e: log.error("web task: %s", type(e).__name__); await Msg(uid).reply_text("Не получилось. Попробуйте ещё раз. Если вам плохо, звоните 103 или 112.")
     t = asyncio.create_task(go()); f.tasks.add(t); t.add_done_callback(f.tasks.discard)
 
 @R.post("/doctor/api/peek")
@@ -164,7 +165,7 @@ async def me(req):
     uid, name = who(req); s = B.sess(uid); B.agreed(uid, s); a = B.db.user(uid, B.BONUS); p = B.plan(uid)
     ps = B.db.profiles(uid) if B.db.f else []
     return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": time.strftime("%d.%m.%Y", time.localtime(a["until"])) if p and uid != B.OWNER else "",
-        "consent": s.consent, "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ASK.split("\n\n", 1)[1], "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
+        "consent": s.consent, "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ASK.split("\n\n", 1)[1], "thai": a["country"] == "th", "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
         "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
         "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL})
 
@@ -188,7 +189,7 @@ async def say(req):
     f = busy_check(uid, 30, "say"); s = ready(uid)
     f.add(who="me", kind="text", text=t); u, c = update(uid, t); run(uid, B.handle(u, c, s, t)); return js({"ok": True})
 
-FIXED = {"new", "quick", "now", "prep", "rx", "goprep", "ok", "okd"}
+FIXED = {"new", "quick", "now", "prep", "rx", "thai", "goprep", "ok", "okd"}
 @R.post("/doctor/api/button")
 async def button(req):
     uid, _ = who(req); x = await body(req); d = str(x.get("d", ""))[:64]; f = busy_check(uid)
@@ -208,7 +209,7 @@ async def button(req):
 async def ask(req):
     """Плитки на первом экране: назначения и подготовка к визиту."""
     uid, _ = who(req); k = (await body(req))["kind"]; busy_check(uid); s = ready(uid)
-    if k not in ("prep", "rx"): return bad("Нет такого раздела.")
+    if k not in ("prep", "rx", "thai"): return bad("Нет такого раздела.")
     u, _ = update(uid); await B.ask_for(u, s, k); return js({"ok": True})
 
 def sniff(b):
@@ -233,6 +234,10 @@ async def blob(req):
 def give(data, name, mime):
     ok = mime in ("application/pdf", "image/png", "image/jpeg", "image/webp"); from urllib.parse import quote
     return web.Response(body=data, content_type=mime if ok else "application/octet-stream", headers={"Content-Disposition": f"{'inline' if ok and mime != 'application/pdf' else 'attachment'}; filename*=UTF-8''{quote(name)}"})
+
+@R.post("/doctor/api/country")
+async def country(req):
+    uid, _ = who(req); x = await body(req); B.db.set(uid, "country", "th" if x.get("thai") else ""); return js({"ok": True})
 
 @R.post("/doctor/api/wipe")
 async def wipe(req):
@@ -321,7 +326,7 @@ async def diary_post(req):
         if k not in diary.KINDS: return bad("Нет такого показателя.")
         r = diary.parse(k, str(x.get("text", ""))[:200])
         if not r: return bad("Не понял цифры, ничего не записал. " + diary.ASK[k])
-        B.db.diary_add(uid, k, *r); return js({"ok": True, "saved": diary.show(k, r[0]), "warn": diary.alarm(k, r[0])})
+        B.db.diary_add(uid, k, *r); return js({"ok": True, "saved": diary.show(k, r[0]), "warn": core.sos_th(diary.alarm(k, r[0])) if B.abroad(uid) else diary.alarm(k, r[0])})
     if act == "pop": B.db.diary_pop(uid)
     elif act == "clear": B.db.diary_clear(uid)
     else: return bad("Не понял запрос.")

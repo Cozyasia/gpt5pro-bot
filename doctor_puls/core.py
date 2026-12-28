@@ -75,7 +75,10 @@ def same_person(a, b):
     a, b = w(a), w(b)
     return bool(a and b) and a[0] == b[0] and all(x[0] == y[0] and (min(len(x), len(y)) == 1 or x == y) for x, y in zip(a[1:], b[1:]))
 
-def is_urgent(text): return bool(re.search(r"\b(103|112)\b", text[:250]))
+def is_urgent(text): return bool(re.search(r"\b(103|112|1669)\b", text[:250]))
+def sos_th(text):
+    """Готовые тексты для Таиланда: меняем только номер после «звоните», цифры анализов не трогаем."""
+    return re.sub(r"(?i)((?:по)?звон\w+\s+|срочная помощь: )(?:103 или 112|103|112)\b", r"\g<1>1669", text)
 
 def chunks(text, size=3500):
     out, cur = [], ""

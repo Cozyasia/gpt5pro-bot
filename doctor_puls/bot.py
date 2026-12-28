@@ -6,7 +6,8 @@ from openai import AsyncOpenAI
 from telegram import (BotCommand, InlineKeyboardButton as B, InlineKeyboardMarkup as KB,
                       InputFile, InputProfilePhotoStatic, ReplyKeyboardMarkup, Update)
 from telegram.constants import ChatAction
-from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters)
+from telegram.ext import (Application, CallbackQueryHandler, CommandHandler, ExtBot, MessageHandler, filters)
+from telegram.request import HTTPXRequest
 import core, diary, legal, pay, visit, web
 from store import CATS, NoCredits, Store
 
@@ -26,7 +27,7 @@ PRICE, BONUS = int(env("REPORT_CREDITS", "50")), int(env("WELCOME_CREDITS", "50"
 TTL = int(env("SESSION_HOURS", "3")) * 3600
 SUPPORT = env("SUPPORT_USERNAME", "")
 HERE = Path(__file__).parent
-PROMPT = (HERE / "prompt.txt").read_text("utf-8").replace("{bot_name}", NAME)
+PROMPT = (HERE / "prompt.txt").read_text("utf-8").replace("{bot_name}", NAME) + "\n\nДокумент на другом языке: читай его в оригинале, отвечай по-русски, названия показателей переводи. Год в тайских документах часто буддийский, он на 543 больше: 2569 это 2026. Пиши обычный год."
 CHAT_MODE = "\n\nСЕЙЧАС: режим беседы. Заключение бот пока не просит. Если человек просит заключение или разбор документов, ответь одной фразой и поставь [[ГОТОВО]]. Опасный признак: отвечай сразу и полностью. Если прислали снимок, не отказывайся: скажи, что это за снимок и сторона, спроси одно самое важное, если этого не хватает (где болит, была ли травма), предложи подробный разбор с увеличением и поставь [[ГОТОВО]]."
 REPORT_MODE = "\n\nСЕЙЧАС: бот просит заключение. Дай его по имеющимся данным."
 QUICK_MODE = """
@@ -60,6 +61,17 @@ RX_MODE = """
 **Что спросить у врача** 2-5 вопросов.
 Дозы переписывай только из назначения, свои не предлагай и замену не подбирай. Неразборчивое название или дозу не угадывай, попроси уточнить. Не советуй отменять или менять лечение: предложи связаться с врачом. Если аллергии или другие лекарства неизвестны, скажи, что без них проверка неполная."""
 
+THAI_MODE = """
+
+СЕЙЧАС: перевод и объяснение медицинского документа из Таиланда. План заключения выше не используй, вопросов не задавай. Начни со строки [[РАЗБОР]] и дай:
+**Что за документ** вид, клиника, дата обычным годом.
+**Перевод** полный и точный, без пропусков и своих добавлений. Показатели строками: название по-русски (латинское сокращение): значение, единица, норма из бланка. Диагнозы, описания снимков, назначения и рекомендации переводи целиком. Лекарства пиши латиницей как в документе, рядом действующее вещество, если уверен. Дозы и схему приёма переписывай дословно.
+**Простыми словами** что это значит, в 2-5 предложениях.
+**На что обратить внимание** отклонения от нормы и о чём они могут говорить.
+**Что дальше** насколько срочно, к какому врачу, 2-3 вопроса ему.
+Неразборчивое слово, цифру или название не угадывай: пиши [неразборчиво]. Если прочитать удалось не всё, скажи это первой строкой. Тайские буквы в ответ не вставляй. Своих препаратов и доз не предлагай. Если это сам снимок без текста, опиши в двух фразах, что видно, и предложи глубокую расшифровку. Опасный результат или признак ставь первой строкой."""
+IN_THAILAND = "\n\nЧеловек сейчас в Таиланде. Скорая помощь там 1669, туристическая полиция 1155. Номера 103 и 112 не называй, вместо них давай 1669."
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)   # иначе токен попадёт в логи
 logging.getLogger("fontTools").setLevel(logging.WARNING)
@@ -74,7 +86,8 @@ db: Store = None
 START, UPLOAD, CARD, BAL, PDF, ABOUT = ("🩺 Начать приём", "📄 Загрузить анализы", "📁 Медкарта", "💎 Баланс", "📋 Заключение в PDF", "ℹ️ Как это работает")
 PREP, RX, DIARY, REM = "📝 Подготовиться к врачу", "💊 Что назначил врач", "📓 Дневник", "⏰ Напоминания"
 SITE = "🌐 Кабинет на сайте"
-MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [ABOUT, SITE] if web.URL else [ABOUT]], resize_keyboard=True)
+THAI = "🇹🇭 Таиланд"
+MENU = ReplyKeyboardMarkup([[START, UPLOAD], [PREP, RX], [CARD, DIARY], [REM, BAL], [THAI, ABOUT], *([[SITE]] if web.URL else [])], resize_keyboard=True)
 SMALL = int(env("SMALL_CREDITS", "20"))
 # вид -> цена, модель, режим, сообщение об ожидании, имя файла PDF, заголовок PDF
 KINDS = {
@@ -82,8 +95,9 @@ KINDS = {
     "quick": (SMALL, MODEL_CHAT, QUICK_MODE, "⚡ Читаю, обычно до минуты.", "rasshifrovka.pdf", "Быстрая расшифровка"),
     "prep": (SMALL, MODEL_CHAT, PREP_MODE, "📝 Составляю лист для врача, обычно до минуты.", "k_vrachu.pdf", "Лист для врача"),
     "rx": (SMALL, MODEL_CHAT, RX_MODE, "💊 Разбираю назначения, обычно до минуты.", "naznacheniya.pdf", "Разбор назначений"),
+    "thai": (SMALL, MODEL_CHAT, THAI_MODE, "🇹🇭 Перевожу и разбираю, обычно 1-2 минуты.", "perevod.pdf", "Перевод и разбор документа"),
 }
-TASK = {"deep": "Дайте заключение по всем данным, которые уже есть.", "quick": "Быстро расшифруйте присланное.", "prep": "Составьте лист для визита к врачу.", "rx": "Объясните назначения врача."}
+TASK = {"deep": "Дайте заключение по всем данным, которые уже есть.", "quick": "Быстро расшифруйте присланное.", "prep": "Составьте лист для визита к врачу.", "rx": "Объясните назначения врача.", "thai": "Переведите документ на русский и объясните."}
 # До «Старт» (ABOUT_LONG): что доктор делает. Здесь: сервис и удобства. Каждая возможность названа один раз, вместе это полный список
 HELLO = ("💙 Всё для здоровья семьи в одном чате\n\n"
          "👨‍👩‍👧 Медкарта на каждого близкого\nХраню результаты и показываю, что изменилось с прошлого раза (по подписке)\n\n"
@@ -107,7 +121,7 @@ TERMS = ("📄 Условия и данные\n\nКоротко о главно�
 def terms_kb(s): return kb([("📜 Соглашение", "l:offer")], [("🔒 Политика данных", "l:priv"), ("✍️ Согласие", "l:cons")], *([[("🗑 Отозвать согласие и удалить всё", "l:del")]] if s.consent else [[("🩺 Начать", "ok")]]))
 ABOUT_T = ("1️⃣ Нажмите «Начать приём» и опишите, что беспокоит. Вопросы и ответы бесплатны.\n2️⃣ Пришлите анализы: фото или PDF.\n"
            f"3️⃣ Выберите разбор:\n⚡ быстрый, {SMALL} кредитов: показатели простыми словами\n🔬 глубокий, {PRICE} кредитов: возможные причины, что делать, увеличение снимков и вторая проверка\n"
-           f"📝 Подготовиться к врачу, {SMALL} кредитов: лист с фактами и вопросами в PDF\n💊 Что назначил врач, {SMALL} кредитов: для чего лекарства и как сочетаются\n"
+           f"📝 Подготовиться к врачу, {SMALL} кредитов: лист с фактами и вопросами в PDF\n💊 Что назначил врач, {SMALL} кредитов: для чего лекарства и как сочетаются\n🇹🇭 Документ на тайском, {SMALL} кредитов: перевод и объяснение\n"
            "📓 Дневник бесплатно: давление, сахар, температура, боль и графики\n⏰ Напоминания о визитах бесплатно\n🎙 Можно говорить голосом\n📁 Медкарта: Плюс на одного человека, Про на всю семью. Запоминаю анализы и сравниваю новые с прошлыми\n\nПри сбое кредиты возвращаются.\n\n" + core.NOTE)
 CARD_T = ("📁 Медкарта\n\nЗдесь хранятся оригиналы, разборы, показатели и назначения. Данные зашифрованы и лежат на сервере бота, он может быть за рубежом. "
           "При новом заключении прошлые показатели передаются ИИ для сравнения. Удалить карту можно в любой момент.\n\nСоздать её?")
@@ -120,6 +134,7 @@ def sess(uid):
 def agreed(uid, s):
     """Согласие с условиями помним в базе: не спрашиваем заново после паузы или перезапуска."""
     if not s.consent and db.user(uid, BONUS)["terms"] == legal.VER: s.consent = True
+def abroad(uid): return db.user(uid)["country"] == "th"
 def plan(uid): return "pro" if uid == OWNER else db.plan(uid)
 
 async def allowed(u: Update):
@@ -225,23 +240,24 @@ async def think(u, c, s, text, kind=""):
     files, s.pending = s.pending, []
     t = asyncio.create_task(typing(c.bot, m.chat_id)); done = is_report = False
     try:
-        crops, extra = [], known(uid) if kind and kind != "quick" else ""
+        crops, extra = [], known(uid) if kind and kind not in ("quick", "thai") else ""
         if kind: await m.reply_text(wait)
+        here = IN_THAILAND if abroad(uid) else ""
         if kind == "deep":
             said = " ".join(p["text"] for h in s.history[-12:] if h["role"] == "user" for p in h["content"] if p["type"] == "text")
             crops = await zoom(s, files, said + " " + " ".join(p["text"] for p in files if p["type"] == "text"))
         msg = {"role": "user", "content": files + crops + ([{"type": "text", "text": extra}] if extra else []) + [{"type": "text", "text": text}]}
-        raw = await ask_ai(model, [{"role": "system", "content": PROMPT + mode}] + s.history[-30:] + [msg], 12000 if kind == "deep" else 7000 if kind else 5000)
+        raw = await ask_ai(model, [{"role": "system", "content": PROMPT + mode + here}] + s.history[-30:] + [msg], 12000 if kind in ("deep", "thai") else 7000 if kind else 5000)
         if kind == "deep":
-            try: raw = core.apply_check(raw, await ask_ai(MODEL_CHECK, [{"role": "system", "content": core.CHECK}] + s.history[-30:] + [msg, {"role": "assistant", "content": raw}, {"role": "user", "content": "Проверьте это заключение по данным выше. Верните JSON."}], 6000, response_format={"type": "json_object"}))
+            try: raw = core.apply_check(raw, await ask_ai(MODEL_CHECK, [{"role": "system", "content": core.CHECK + here}] + s.history[-30:] + [msg, {"role": "assistant", "content": raw}, {"role": "user", "content": "Проверьте это заключение по данным выше. Верните JSON."}], 6000, response_format={"type": "json_object"}))
             except Exception as e: log.error("check: %s", type(e).__name__); raw += "\n\n**🔬 Вторая проверка** не выполнилась: сервис не ответил. Сверьте цифры с бланком сами."
         if S.get(uid) is not s or not s.consent: return     # данные удалили, пока шёл ответ
         s.history += [msg, {"role": "assistant", "content": raw}]
         s.patient = core.patient(raw) or s.patient
-        body, is_report = core.parse_answer(raw, kind not in ("rx", "prep")); is_report = is_report or bool(kind)
+        body, is_report = core.parse_answer(raw, kind not in ("rx", "prep", "thai")); is_report = is_report or bool(kind)
         if is_report: s.report, s.saved, s.kind = body, False, kind or "deep"
         s.new = not is_report
-        if kind in ("prep", "rx"): s.wait = ""
+        if kind in ("prep", "rx", "thai"): s.wait = ""
         k = after_report(kind) if is_report else choose() if "[[ГОТОВО]]" in raw or len(s.history) >= 6 else None
         parts = core.chunks(body)
         for i, p in enumerate(parts): await m.reply_text(core.to_html(p), parse_mode="HTML", reply_markup=k if i == len(parts) - 1 else None)
@@ -258,14 +274,14 @@ async def think(u, c, s, text, kind=""):
     if done and is_report and kind != "prep" and db.f and not core.is_urgent(s.report):    # в опасной ситуации карту не предлагаем
         a = db.user(uid)
         if kind in ("", "deep") and a["autosave"] and plan(uid): await save(u, s)
-        elif kind in ("deep", "quick", "rx") and s.offered != (s.patient or "-") and (s.patient or not a["card_consent"]): s.offered = s.patient or "-"; await offer(u, s)
+        elif kind in ("deep", "quick", "rx", "thai") and s.offered != (s.patient or "-") and (s.patient or not a["card_consent"]): s.offered = s.patient or "-"; await offer(u, s)
 
 def choose(quick=True):
     return kb(*([[(f"⚡ Быстрая расшифровка · {SMALL} кр.", "quick")]] if quick else []), [(f"🔬 Глубокая расшифровка · {PRICE} кр.", "now")])
 
 def after_report(kind):
     last = [("❓ Задать вопрос", "q"), ("🔄 Новый приём", "new")]
-    if kind == "quick": return kb([(f"🔬 Глубокая расшифровка · {PRICE} кр.", "now")], [("📁 В медкарту", "save"), ("📋 PDF", "pdf")], last)
+    if kind in ("quick", "thai"): return kb([(f"🔬 Глубокая расшифровка · {PRICE} кр.", "now")], [("📁 В медкарту", "save"), ("📋 PDF", "pdf")], last)
     if kind == "prep": return kb([("⏰ Напомнить", "rem"), ("❓ Задать вопрос", "q")])
     if kind == "rx": return kb([("📁 В медкарту", "save"), ("📋 PDF", "pdf")], last)
     return kb([("📁 В медкарту", "save"), ("📋 PDF", "pdf")], [("📝 Подготовиться к врачу", "goprep"), ("⏰ Напомнить", "rem")], last)
@@ -273,7 +289,8 @@ def after_report(kind):
 async def report(u, c, s, kind, sure=False):
     m = u.effective_message
     if kind in ("quick", "deep") and not s.pending and not s.history: await m.reply_text("Сначала опишите, что беспокоит, или пришлите анализы."); return
-    if kind == "rx" and s.wait != "rx" and s.kind != "rx" and not s.pending: await ask_for(u, s, "rx"); return
+    if kind in ("rx", "thai") and s.wait != kind and s.kind != kind and not s.pending: await ask_for(u, s, kind); return
+    if kind == "thai" and not s.pending: await m.reply_text("Сначала пришлите фото или PDF документа."); return
     if s.report and s.kind == kind and not s.new and not s.pending: await m.reply_text("Это уже готово, результат выше. Добавьте новые данные или спросите, что непонятно."); return
     if kind == "deep" and not s.asked and not sure and not told(s):
         s.asked, s.wait = True, "about"; await m.reply_text(ABOUT_ME, reply_markup=kb([(f"Без ответа · {PRICE} кр.", "sure")])); return
@@ -288,8 +305,9 @@ def told(s):
     return any((len(x) > 8 or core.is_danger(x)) and x not in TASK.values() and not x.startswith(("Документ пациента:", "(Показаны", "Снимок вырезан", "Увеличено")) for x in said)
 
 ASK = {"prep": "📝 К какому врачу идёте и что хотите выяснить? Напишите или скажите голосом. Добавьте жалобы, лекарства и аллергии, если ещё не рассказывали. Можно прислать анализы.",
-       "rx": "💊 Пришлите фото назначения или рецепта либо перечислите лекарства. Добавьте, что ещё принимаете и на что есть аллергия: так я проверю сочетания."}
-def go(kind): return kb([({"prep": "📝 Составить лист", "rx": "💊 Разобрать назначения"}[kind] + f" · {SMALL} кр.", kind)])
+       "rx": "💊 Пришлите фото назначения или рецепта либо перечислите лекарства. Добавьте, что ещё принимаете и на что есть аллергия: так я проверю сочетания.",
+       "thai": "🇹🇭 Пришлите фото или PDF: анализ, выписку, описание снимка, назначение. Можно на тайском или английском, до 15 страниц за раз. Снимайте ровно и без бликов, номер паспорта закройте."}
+def go(kind): return kb([({"prep": "📝 Составить лист", "rx": "💊 Разобрать назначения", "thai": "🇹🇭 Перевести и объяснить"}[kind] + f" · {SMALL} кр.", kind)])
 async def ask_for(u, s, kind):
     s.wait = kind
     await u.effective_message.reply_text(ASK[kind], reply_markup=go(kind) if kind == "prep" and s.history else None)
@@ -304,6 +322,18 @@ async def send_pdf(u, s):
     fname, title = KINDS[s.kind or "deep"][4:]
     data = await asyncio.to_thread(core.report_pdf, s.report, NAME, title)
     await m.reply_document(InputFile(io.BytesIO(data), fname), caption="Сохраните файл и покажите его врачу.")
+
+# --- Таиланд
+async def thai_button(u, s, d="th:menu"):
+    m, uid = u.effective_message, u.effective_user.id
+    if d == "th:doc": await ask_for(u, s, "thai"); return
+    if d == "th:sos":
+        await m.reply_text("🆘 Экстренная помощь в Таиланде\n\n1669 скорая, бесплатно по всей стране\n1155 туристическая полиция, говорят по-английски\n191 полиция\n\nЧастный госпиталь можно вызвать напрямую, но обычно это платно. "
+                           "Скажите по-английски: «Medical emergency», адрес и что случилось. Сразу после этого позвоните в страховую по номеру из полиса."); return
+    if d in ("th:on", "th:off"): db.set(uid, "country", "th" if d == "th:on" else ""); await m.reply_text("Учёл: в опасных случаях буду называть тайские номера помощи." if d == "th:on" else "Учёл: буду называть 103 и 112.")
+    s.wait = ""; on = abroad(uid)
+    await m.reply_text("🇹🇭 Таиланд\n\n📄 Переведу на русский и объясню тайские анализы, выписки, описания снимков и назначения\n🆘 Подскажу, куда звонить в экстренном случае\n\n" + ("📍 Вы отметили, что сейчас в Таиланде" if on else "📍 Если вы сейчас в Таиланде, отметьте это: номера помощи там другие"),
+        reply_markup=kb([(f"📄 Перевести документ · {SMALL} кр.", "th:doc")], [("🆘 Экстренные номера", "th:sos")], [("📍 Я уже не в Таиланде", "th:off") if on else ("📍 Я сейчас в Таиланде", "th:on")]))
 
 # --- напоминания
 VISIT_ASK = "📅 Когда и к кому приём? Напишите или скажите голосом. Например:\n\n15 января в 10:30 кардиолог\nзавтра в 9 сдать кровь\n\nВремя московское."
@@ -601,7 +631,7 @@ async def on_voice(u, c):
 
 async def handle(u, c, s, t):
     m, uid = u.effective_message, u.effective_user.id
-    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM, SITE): s.wait = ""
+    if t in (START, UPLOAD, CARD, BAL, PDF, ABOUT, PREP, RX, DIARY, REM, SITE, THAI): s.wait = ""
     if t == START: await new_visit(u, s)
     elif t == UPLOAD: await m.reply_text("Пришлите фото или PDF, можно несколько. Подойдут анализы, УЗИ, МРТ, КТ, ЭКГ, выписки и заключения врачей. Рентген и другие снимки я тоже смотрю: лучше отправить их файлом, без сжатия, и без бликов. Номер полиса и адрес закройте.")
     elif t == PDF: await send_pdf(u, s)
@@ -613,9 +643,10 @@ async def handle(u, c, s, t):
     elif t == DIARY: await diary_button(u, s, "d:menu")
     elif t == REM: await remind_button(u, s, "rem")
     elif t == SITE and web.URL: await site(u)
+    elif t == THAI: await thai_button(u, s)
     elif s.wait and not (core.is_danger(t) or core.is_crisis(t)):
         w = s.wait
-        if w in ("prep", "rx"):
+        if w in ("prep", "rx", "thai"):
             if len(s.pending) >= 15: await m.reply_text("Данных уже достаточно.", reply_markup=go(w)); return
             s.pending.append({"type": "text", "text": t[:3000]}); await m.reply_text("Записал. Можно добавить ещё или прислать документы.", reply_markup=go(w)); return
         if w == "about":
@@ -662,7 +693,7 @@ async def take_file(u, s, data, mime, name, caption=None):
     if caption: s.pending.append({"type": "text", "text": caption[:2000]})
     if core.is_crisis(caption): await m.reply_text(core.CRISIS)
     elif core.is_danger(caption): await m.reply_text(core.URGENT)
-    if s.wait in ("prep", "rx"): await m.reply_text("Файл принят. Можно добавить ещё.", reply_markup=go(s.wait)); return
+    if s.wait in ("prep", "rx", "thai"): await m.reply_text("Файл принят. Можно добавить ещё.", reply_markup=go(s.wait)); return
     if s.wait.startswith("d:"): s.wait = ""
     await m.reply_text("Файл принят. Добавьте ещё, опишите жалобы или выберите разбор.\n\n⚡ Быстрая: показатели простыми словами.\n🔬 Глубокая: причины, что делать, увеличение снимков и вторая проверка.", reply_markup=choose())
 
@@ -688,7 +719,8 @@ async def on_button(u, c):
     elif d == "q": await q.message.reply_text("Спрашивайте, что осталось непонятным. Это бесплатно.")
     elif d == "now": await report(u, c, s, "deep")
     elif d == "sure": await report(u, c, s, "deep", True)
-    elif d in ("quick", "prep", "rx"): await report(u, c, s, d)
+    elif d in ("quick", "prep", "rx", "thai"): await report(u, c, s, d)
+    elif d.startswith("th:"): await thai_button(u, s, d)
     elif d == "goprep": await ask_for(u, s, "prep")
     elif d.startswith("d:"): await diary_button(u, s, d)
     elif d == "save": await save(u, s)
@@ -733,7 +765,7 @@ async def setup(app):
     if env("WEB_PORT") and web.URL:          # сбой сайта не должен останавливать бота
         try: app.bot_data["web"] = await web.start(sys.modules[__name__], app.bot, int(env("WEB_PORT")))
         except Exception as e: log.error("web start: %s", type(e).__name__)
-    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
+    await app.bot.set_my_commands([BotCommand("start", "Начать"), BotCommand("balance", "Баланс и подписка"), BotCommand("card", "Медкарта"), BotCommand("diary", "Дневник"), BotCommand("remind", "Напоминания"), BotCommand("thailand", "Таиланд: перевод документов"), *([BotCommand("site", "Кабинет на сайте")] if web.URL else []), BotCommand("delete", "Удалить переписку"), BotCommand("paysupport", "Вопрос по оплате")])
     await profile(app.bot)
 
 ABOUT_SHORT = "🩺 ИИ-доктор 24/7: объяснит анализы и снимки, разберёт симптомы, ведёт медкарту семьи и напомнит о приёме"
@@ -783,13 +815,24 @@ async def cmd_diary(u, c):
     s = await ready(u)
     if s: await diary_button(u, s, "d:menu")
 
+async def cmd_thai(u, c):
+    s = await ready(u)
+    if s: await thai_button(u, s)
 async def cmd_remind(u, c):
     s = await ready(u)
     if s: await remind_button(u, s, "rem")
 
+class LocalBot(ExtBot):
+    """Готовые тексты с номером скорой подстраиваются под страну человека в одном месте."""
+    async def send_message(self, chat_id, text, *a, **k):
+        try: text = core.sos_th(text) if isinstance(chat_id, int) and abroad(chat_id) else text
+        except Exception as e: log.error("country: %s", type(e).__name__)
+        return await super().send_message(chat_id, text, *a, **k)
+
 def build(token):
-    a = Application.builder().token(token).concurrent_updates(True).connect_timeout(15).read_timeout(40).write_timeout(40).media_write_timeout(90).pool_timeout(15).connection_pool_size(64).post_init(setup).post_stop(stop).build()
-    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
+    req = HTTPXRequest(connection_pool_size=64, connect_timeout=15, read_timeout=40, write_timeout=40, media_write_timeout=90, pool_timeout=15)
+    a = Application.builder().bot(LocalBot(token, request=req, get_updates_request=HTTPXRequest(connection_pool_size=1))).concurrent_updates(True).post_init(setup).post_stop(stop).build()
+    for n, f in (("start", start), ("delete", wipe), ("balance", cmd_balance), ("card", cmd_card), ("diary", cmd_diary), ("remind", cmd_remind), ("site", cmd_site), ("thailand", cmd_thai), ("paysupport", support), ("give", owner), ("stats", owner)): a.add_handler(CommandHandler(n, f))
     a.add_handler(CallbackQueryHandler(on_button))
     a.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, on_file))
     a.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))

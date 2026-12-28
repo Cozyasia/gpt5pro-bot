@@ -388,3 +388,26 @@ def test_site_pages_and_bot_code():
         bot.db.user(1); bot.db.set(1, "terms", bot.legal.VER); u = upd(1); await bot.cmd_site(u, CTX); m = u.effective_message.reply_text.call_args
         c = m.kwargs["reply_markup"].inline_keyboard[0][0].url.split("#")[1]; assert (await x.post("login", {"code": c}))[0] == 200
     site(f)
+
+
+# --- Таиланд
+def test_thai_numbers_do_not_touch_lab_values():
+    f = bot.core.sos_th
+    assert "1669" in f(core.URGENT) and "103" not in f(core.URGENT) and "112" not in f(core.CRISIS)
+    assert f("Гемоглобин 103 г/л, норма 112-140. Звоните 103.") == "Гемоглобин 103 г/л, норма 112-140. Звоните 1669."
+    for k, v in (("bp", [190, 125]), ("bp", [85, 50]), ("sugar", [3]), ("sugar", [16]), ("temp", [39.6]), ("temp", [34]), ("pain", [9])): x = f(diary.alarm(k, v)); assert "1669" in x and "103" not in x, x
+
+def test_thai_document():
+    press("ok"); u = say(bot.THAI); assert "Таиланд" in all_text(u); press("th:on"); assert bot.db.user(1)["country"] == "th"
+    press("th:doc"); assert bot.S[1].wait == "thai"; assert "Сначала пришлите" in all_text(press("thai")) and bot.db.user(1)["credits"] == 50
+    bot.S[1].pending = [{"type": "text", "text": "Документ пациента:\\nผลเลือด"}]
+    cr = fake("[[РАЗБОР]]\\n**Перевод** Гемоглобин (Hb): 103 г/л"); u = press("thai"); sysm = cr.call_args.kwargs["messages"][0]["content"]
+    assert "Гемоглобин" in all_text(u) and "1669" in sysm and "2569" in sysm and bot.db.user(1)["credits"] == 30 and bot.S[1].kind == "thai" and not bot.S[1].wait
+    press("th:off"); fake("Как дела?"); cr = fake("x"); say("болит голова"); assert "1669" not in cr.call_args.kwargs["messages"][0]["content"]
+
+def test_local_bot_changes_only_static_number(monkeypatch):
+    sent = []
+    async def base(self, chat_id, text, *a, **k): sent.append(text)
+    monkeypatch.setattr(bot.ExtBot, "send_message", base); b = bot.build("1:x").bot; assert isinstance(b, bot.LocalBot)
+    bot.db.user(1); bot.db.set(1, "country", "th"); asyncio.run(b.send_message(1, "Hb 103. " + core.URGENT)); asyncio.run(b.send_message(3, core.URGENT))
+    assert sent[0].startswith("Hb 103. ") and "1669" in sent[0] and "103 или 112" in sent[1]
