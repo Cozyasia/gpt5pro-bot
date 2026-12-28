@@ -29,6 +29,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS drafts(uid INTEGER PRIMARY KEY, body BLOB, ts INTEGER);
             CREATE TABLE IF NOT EXISTS consents(id INTEGER PRIMARY KEY, uid INTEGER, doc TEXT, ver INTEGER, sha TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, uid INTEGER, name TEXT, till INTEGER);
+            CREATE TABLE IF NOT EXISTS links(provider TEXT, ext TEXT, uid INTEGER, name TEXT, ts INTEGER, PRIMARY KEY(provider, ext));
+            CREATE TABLE IF NOT EXISTS inbox(id INTEGER PRIMARY KEY, uid INTEGER, body TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS drug_web(k TEXT PRIMARY KEY, body TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
             if "diary_consent" not in [r["name"] for r in c.execute("PRAGMA table_info(users)")]:
@@ -52,6 +54,41 @@ class Store:
             if c.in_transaction: c.execute("ROLLBACK")
             raise
         finally: c.close()
+
+    # --- вход без Telegram: внешний аккаунт -> тот же кошелёк и карта
+    WEB = 6 * 10 ** 15                         # номера людей без Telegram, выше любых номеров Telegram
+    def linked(self, uid):
+        with self.db() as c: return [dict(r) for r in c.execute("SELECT provider,name FROM links WHERE uid=?", (uid,))]
+    def link_uid(self, provider, ext):
+        with self.db() as c: r = c.execute("SELECT uid FROM links WHERE provider=? AND ext=?", (provider, str(ext))).fetchone(); return r["uid"] if r else None
+    def link(self, provider, ext, uid, name=""):
+        with self.db() as c: c.execute("INSERT OR REPLACE INTO links VALUES(?,?,?,?,?)", (provider, str(ext), uid, name[:40], int(time.time())))
+    def unlink(self, uid, provider):
+        with self.db() as c: c.execute("DELETE FROM links WHERE uid=? AND provider=?", (uid, provider))
+    def new_web(self, bonus):
+        uid = self.WEB + secrets.randbelow(10 ** 15); self.user(uid, bonus); return uid
+    def merge(self, src, dst, bonus=0):
+        """Человек начинал на сайте, потом вошёл из Telegram: переносим всё в аккаунт Telegram. Подарок остаётся один."""
+        if src == dst or src < self.WEB: return False
+        with self.db() as c:
+            a, b = (c.execute("SELECT * FROM users WHERE id=?", (x,)).fetchone() for x in (src, dst))
+            if not a or not b: return False
+            gifts = c.execute("SELECT COUNT(*) FROM ledger WHERE uid=? AND reason='bonus'", (dst,)).fetchone()[0]; move = max(0, a["credits"] - (bonus if gifts else 0))
+            c.execute("UPDATE users SET credits=0 WHERE id=?", (src,))
+            for t in ("docs", "profiles", "diary", "reminders", "orders", "consents", "links", "ledger", "inbox"): c.execute(f"UPDATE {t} SET uid=? WHERE uid=?", (dst, src))
+            c.execute("INSERT OR IGNORE INTO drafts SELECT ?,body,ts FROM drafts WHERE uid=?", (dst, src)); c.execute("DELETE FROM drafts WHERE uid=?", (src,)); c.execute("DELETE FROM web_sessions WHERE uid=?", (src,))
+            c.execute("UPDATE users SET credits=credits+? WHERE id=?", (move, dst)); self._log(c, dst, move, "merge")
+            if a["until"] > int(time.time()):
+                keep = b["until"] <= int(time.time()) or a["plan"] == "pro"
+                c.execute("UPDATE users SET plan=?,until=MAX(until,?) WHERE id=?", (a["plan"] if keep else b["plan"], a["until"], dst))
+            for f in ("card_consent", "diary_consent", "autosave", "profile"):
+                if a[f] and not b[f]: c.execute(f"UPDATE users SET {f}=? WHERE id=?", (a[f], dst))
+            c.execute("UPDATE holds SET uid=? WHERE uid=?", (dst, src)); c.execute("DELETE FROM users WHERE id=?", (src,))
+        return True
+    def post(self, uid, body):
+        with self.db() as c: c.execute("INSERT INTO inbox(uid,body,ts) VALUES(?,?,?)", (uid, self.enc(body) if self.f else json.dumps(body), int(time.time()))); c.execute("DELETE FROM inbox WHERE uid=? AND id NOT IN (SELECT id FROM inbox WHERE uid=? ORDER BY id DESC LIMIT 30)", (uid, uid))
+    def mail(self, uid):
+        with self.db() as c: r = c.execute("SELECT body FROM inbox WHERE uid=? ORDER BY id", (uid,)).fetchall(); c.execute("DELETE FROM inbox WHERE uid=?", (uid,)); return [self.dec(x["body"]) if self.f else json.loads(x["body"]) for x in r]
 
     # --- свежая проверка лекарств: общий кэш по составу, без связи с человеком
     def drug_web(self, k, body=None, days=14):

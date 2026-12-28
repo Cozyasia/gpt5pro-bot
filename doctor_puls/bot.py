@@ -740,11 +740,16 @@ async def on_voice(u, c):
     if not s: return
     v = m.voice or m.audio
     if (v.duration or 0) > 300 or (v.file_size or 0) > 19_000_000: await m.reply_text("Слишком длинная запись. Пришлите до 5 минут."); return
-    if not take_limit(u.effective_user.id): await m.reply_text("На сегодня лимит исчерпан. Если состояние ухудшается, обратитесь к врачу или звоните 103."); return
     ext = "ogg" if m.voice else (getattr(v, "file_name", None) or "").rsplit(".", 1)[-1].lower()
     if ext not in ("ogg", "mp3", "m4a", "wav", "webm", "flac", "mp4"): await m.reply_text("Этот формат не понимаю. Запишите голосовое в Telegram."); return
+    await hear(u, c, s, lambda: v.get_file(), ext)
+
+async def hear(u, c, s, fetch, ext):
+    """Голос из Telegram или с сайта: распознаём, показываем текст и отвечаем."""
+    m = u.effective_message
+    if not take_limit(u.effective_user.id): await m.reply_text("На сегодня лимит исчерпан. Если состояние ухудшается, обратитесь к врачу или звоните 103."); return
     try:
-        f = io.BytesIO(bytes(await (await v.get_file()).download_as_bytearray())); f.name = "voice." + ext
+        x = await fetch(); f = io.BytesIO(x if isinstance(x, bytes) else bytes(await x.download_as_bytearray())); f.name = "voice." + ext
         L = i18n.LANG.get(); hint = {"extra_body": {"languages": [L]}} if MODEL_STT == "gpt-transcribe" else {"language": L}
         t = ((await ai.audio.transcriptions.create(model=MODEL_STT, file=f, **hint)).text or "").strip()
     except Exception as e:
@@ -1010,7 +1015,9 @@ class LocalBot(ExtBot):
         L, th = p.get("lang") or "ru", p.get("country") or ""
         if k.get("reply_markup") is not None: k["reply_markup"] = trkb(k["reply_markup"], L)
         return i18n.tr(text, L, th) if L == "en" else core.sos_fit(text, th)
-    async def send_message(self, chat_id, text, *a, **k): text = self._fit(chat_id, text, k); return await super().send_message(chat_id, text, *a, **k)
+    async def send_message(self, chat_id, text, *a, **k):
+        if isinstance(chat_id, int) and chat_id >= Store.WEB: db.post(chat_id, {"text": self._fit(chat_id, text, {}), "html": k.get("parse_mode") == "HTML"}); return None      # человек без Telegram прочитает в кабинете
+        text = self._fit(chat_id, text, k); return await super().send_message(chat_id, text, *a, **k)
     async def send_photo(self, chat_id, photo, *a, **k): k["caption"] = self._fit(chat_id, k.get("caption"), k); return await super().send_photo(chat_id, photo, *a, **k)
     async def send_document(self, chat_id, document, *a, **k): k["caption"] = self._fit(chat_id, k.get("caption"), k); return await super().send_document(chat_id, document, *a, **k)
     async def send_invoice(self, chat_id, *a, **k): self._goods(k, db.prefs(chat_id).get("lang")); return await super().send_invoice(chat_id, *a, **k)

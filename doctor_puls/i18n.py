@@ -26,9 +26,9 @@ def zone_label(z=None):
     return "Москва, " + s if (raw == "Europe/Moscow" or raw == 180 and COUNTRY.get() in ("", "ru")) and not en() else s
 def sos(country=None): return geo.number(COUNTRY.get() if country is None else country).replace(" или ", " or ") or "your local emergency number (112 in the EU, 911 in the US)"
 
-def _load():
+def load(path):
     out = []
-    for line in (Path(__file__).parent / "en.txt").read_text("utf-8").split("\n"):
+    for line in Path(path).read_text("utf-8").split("\n"):
         if " => " not in line or line.startswith("#"): continue
         a, b = line.split(" => ", 1); lit = [x for x in a.split("{}")]
         rx = r"([^\n]+?)".join(re.escape(x) for x in lit)
@@ -36,11 +36,11 @@ def _load():
         n = iter(range(1, 20)); rep = re.sub(r"\{\}", lambda m: f"\0{next(n)}\0", b)
         out.append((len(a.replace("{}", "")), max(lit, key=len), re.compile(f"(?<![{CY}]){rx}(?![{CY}])"), rep))
     return [x[1:] for x in sorted(out, key=lambda x: -x[0])]
-_rules = _load()
+RULES = load(Path(__file__).parent / "en.txt")
 
-def tr(text, lang=None, country=None):
+def tr(text, lang=None, country=None, rules=None):
     if (lang or LANG.get()) != "en" or not text or not _cy.search(text): return text
-    for key, rx, rep in _rules:
+    for key, rx, rep in rules or RULES:
         if key in text: text = rx.sub(lambda m: re.sub("\0(\\d)\0", lambda g: m.group(int(g[1])), rep), text)
     return text.replace("§", sos(country))
 

@@ -1,11 +1,12 @@
 """Кабинет на сайте: второй экран того же доктора. Логика вся в bot.py, здесь вход, лента сообщений и JSON для экранов."""
-import asyncio, hashlib, hmac, json, logging, os, re, secrets, time
+import asyncio, base64, hashlib, hmac, json, logging, os, re, secrets, time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace as N
 from urllib.parse import parse_qsl, unquote
 from aiohttp import web
+import httpx
 import core, diary, geo, i18n, legal, pay, visit
 from store import CATS
 
@@ -60,7 +61,6 @@ class Msg:
     photo = caption = document = voice = audio = None
     def __init__(self, uid, text=""): self.uid = self.chat_id = uid; self.text = text
     async def reply_text(self, text, parse_mode=None, reply_markup=None, **k):
-        for a in (", можно голосом", " или скажите голосом", " или надиктуйте"): text = text.replace(a, "")   # голоса на сайте пока нет
         text = fit(self.uid, text)
         f = feed(self.uid); f.add(who="bot", kind="text", text=text, html=parse_mode == "HTML", kb=f.keys(reply_markup, self.uid)); return N(photo=[])
     async def reply_document(self, doc, caption="", reply_markup=None, **k):
@@ -95,6 +95,7 @@ def find_code(text):
     return k, v
 def cookie(r, v, age): r.set_cookie("dp", v, max_age=age, path="/doctor", httponly=True, secure=not URL.startswith("http://"), samesite="Strict")
 
+HOST = URL.split("/")[2] if URL.startswith("http") else ""; ROOT = "/".join(URL.split("/")[:3]); OWN = bool(HOST) and not HOST.endswith(".onrender.com") and "localhost" not in HOST
 def who(req):
     if "ticket" in req: return req["ticket"], ""             # скачивание по временной ссылке
     t = req.cookies.get("dp", ""); s = B.db.web_get(h(t)) if len(t) > 30 else None
@@ -112,6 +113,8 @@ def bad(t, code=400): return js({"error": t}, status=code)
 
 @web.middleware
 async def guard(req, handler):
+    if OWN and req.method == "GET" and req.host.split(":")[0] != HOST and not req.path.startswith("/doctor/api/"):      # со старого адреса и с www ведём на свой домен
+        raise web.HTTPFound(ROOT + (req.path_qs if req.path.startswith("/doctor/app") or not req.path.startswith("/doctor") else "/"))
     api = req.path.startswith("/doctor/api/"); i18n.enter({"lang": req.headers["X-Lang"] if req.headers.get("X-Lang") in i18n.LANGS else page_lang(req)})
     try:
         if req.method == "POST":                          # чужой сайт не сможет отправить запрос от имени человека
@@ -124,8 +127,11 @@ async def guard(req, handler):
     except (json.JSONDecodeError, KeyError, TypeError, ValueError, UnicodeDecodeError): r = bad("Не понял запрос.")
     except asyncio.CancelledError: raise
     except Exception as e: log.error("web: %s", type(e).__name__); r = bad("Не получилось. Попробуйте через минуту.", 500)
-    r.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex", "Strict-Transport-Security": "max-age=31536000",
+    csp = r.headers.pop("X-Csp", "")
+    r.headers.update({"Permissions-Policy": "microphone=(self), camera=(self), geolocation=()", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY", "X-Robots-Tag": "noindex", "Strict-Transport-Security": "max-age=31536000",
         "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+    if csp: r.headers["Content-Security-Policy"] = csp
+    if csp and OWN: r.headers.pop("X-Robots-Tag", None)
     if api: r.headers["Cache-Control"] = "no-store"
     return r
 
@@ -186,6 +192,65 @@ async def tg_login(req):
     if s and s["uid"] == v[0]: return js({"ok": True})
     t = secrets.token_urlsafe(32); B.db.web_add(h(t), *v, LIFE); r = js({"ok": True}); cookie(r, t, LIFE); return r
 
+# --- вход через Яндекс ID: один человек, один баланс
+YA_ID, YA_KEY = os.environ.get("YANDEX_ID", "").strip(), os.environ.get("YANDEX_SECRET", "").strip()
+states: dict[str, tuple] = {}
+def ya_on(): return bool(YA_ID and YA_KEY)
+@R.post("/doctor/api/yandex")
+async def ya_start(req):
+    if not ya_on(): return bad("Вход через Яндекс пока не подключён.")
+    x = await body(req); uid = who(req)[0] if x.get("link") else 0; now = time.time()
+    for k in [k for k, v in states.items() if v[2] < now]: states.pop(k, None)
+    if len(states) > 5000: raise web.HTTPTooManyRequests()
+    st, ver = secrets.token_urlsafe(24), secrets.token_urlsafe(48); states[st] = (uid, ver, now + 600)
+    from urllib.parse import urlencode
+    ch = base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).decode().rstrip("=")
+    y = js({"url": "https://oauth.yandex.ru/authorize?" + urlencode({"response_type": "code", "client_id": YA_ID, "redirect_uri": URL + "/yandex", "state": st, "code_challenge": ch, "code_challenge_method": "S256"})})
+    y.set_cookie("ys", st, max_age=600, path="/doctor/yandex", httponly=True, secure=not URL.startswith("http://"), samesite="Lax"); return y
+async def ya_person(code, ver):
+    async with httpx.AsyncClient(timeout=20) as c:
+        a = await c.post("https://oauth.yandex.ru/token", data={"grant_type": "authorization_code", "code": code, "client_id": YA_ID, "client_secret": YA_KEY, "code_verifier": ver}); a.raise_for_status()
+        b = await c.get("https://login.yandex.ru/info", params={"format": "json"}, headers={"Authorization": "OAuth " + a.json()["access_token"]}); b.raise_for_status(); d = b.json()
+    if d.get("client_id") != YA_ID or not d.get("id"): raise ValueError("yandex")
+    return str(d["id"]), str(d.get("first_name") or d.get("login") or "")[:40]
+@R.get("/doctor/yandex")
+async def ya_back(req):
+    """Возврат от Яндекса. Метка входа должна совпасть с той, что лежит в этом же браузере."""
+    st = req.query.get("state", ""); v = states.pop(st, None)
+    def go(q=""): x = web.Response(text=f'<!DOCTYPE html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/doctor/app{q}"><p><a href="/doctor/app{q}">Открыть кабинет / Open the account</a></p>', content_type="text/html", headers={"Cache-Control": "no-store"}); x.del_cookie("ys", path="/doctor/yandex"); return x
+    if not v or v[2] < time.time() or not hmac.compare_digest(req.cookies.get("ys", ""), st) or not req.query.get("code"): return go("#ya-fail")
+    try: ext, name = await ya_person(req.query["code"][:200], v[1])
+    except Exception as e: log.error("yandex: %s", type(e).__name__); return go("#ya-fail")
+    old, uid = B.db.link_uid("yandex", ext), v[0]
+    if uid:                                                # подключают Яндекс к открытому кабинету
+        if old and old != uid:
+            if old < B.db.WEB: return go("#ya-busy")       # этот Яндекс уже у другого аккаунта Telegram
+            if uid >= B.db.WEB: return go("#ya-busy")
+            f = W.get(old); s = B.S.get(old)
+            if (f and f.tasks) or (s and s.busy): return go("#ya-wait")
+            drop(old); B.S.pop(old, None); B.db.merge(old, uid, B.BONUS)
+        B.db.link("yandex", ext, uid, name); return go("#more")
+    if not old:
+        if not B.OPEN: return go("#ya-closed")
+        old = B.db.new_web(B.BONUS); B.db.link("yandex", ext, old, name); L = req.cookies.get("dl"); B.db.set(old, "lang", L if L in i18n.LANGS else "ru")
+    if not allowed(old): return go("#ya-closed")
+    t = secrets.token_urlsafe(32); B.db.web_add(h(t), old, name, LIFE); x = go(); cookie(x, t, LIFE); return x
+@R.post("/doctor/api/unlink")
+async def ya_off(req):
+    uid, _ = who(req)
+    if uid >= B.db.WEB: return bad("Это ваш единственный вход. Сначала войдите из Telegram и подключите Яндекс там.")
+    B.db.unlink(uid, "yandex"); return js({"ok": True})
+
+def audio(b): return "webm" if b[:4] == b"\x1aE\xdf\xa3" else "ogg" if b[:4] == b"OggS" else "mp4" if b[4:8] == b"ftyp" else "mp3" if b[:3] == b"ID3" or b[:2] in (b"\xff\xfb", b"\xff\xf3") else "wav" if b[:4] == b"RIFF" and b[8:12] == b"WAVE" else ""
+@R.post("/doctor/api/voice")
+async def voice(req):
+    uid, _ = who(req); busy_check(uid, 10, "voice"); s = ready(uid)
+    if (req.content_length or 0) > 8_000_000: raise web.HTTPRequestEntityTooLarge(8_000_000, req.content_length)
+    data = await req.read(); ext = audio(data)
+    if not ext: return bad("Не удалось прочитать запись. Напишите текстом.")
+    async def got(): return data
+    u, c = update(uid); run(uid, B.hear(u, c, s, got, ext)); return js({"ok": True})
+
 SAVE = re.compile(r"/doctor/api/(blob/[\w\-]+|card/pdf|card/\d+/file/\d+|diary/pdf)")
 @R.post("/doctor/api/ticket")
 async def ticket(req):
@@ -212,7 +277,7 @@ async def me(req):
     return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": diary.day(a["until"], "%d.%m.%Y") if p and uid != B.OWNER else "",
         "consent": s.consent, "lang": a["lang"] or ("ru" if s.consent else ""), "tz": a["tz"], "zone": i18n.zone_label(), "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ask().split("\n\n", 1)[1], "country": a["country"] or "", "place": geo.name(a["country"] or "", i18n.en()), "sos": core.sos_fit("Плохо прямо сейчас? Звоните 103 или 112.", "" if i18n.en() else a["country"]), "geo": [[c, geo.name(c, i18n.en())] for c in geo.C], "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
         "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
-        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL})
+        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL, "tg": uid < B.db.WEB, "yandex": ya_on(), "linked": [x["provider"] for x in B.db.linked(uid)]})
 
 @R.get("/doctor/api/legal/{k}")
 async def law(req):
@@ -223,7 +288,10 @@ async def law(req):
 # --- беседа
 @R.get("/doctor/api/feed")
 async def get_feed(req):
-    uid, _ = who(req); f = feed(uid); after = int(req.query.get("after", 0)); s = B.S.get(uid)
+    uid, _ = who(req); f = feed(uid)
+    if uid >= B.db.WEB:
+        for x in B.db.mail(uid): f.add(who="bot", kind="text", text=x["text"], html=x["html"], kb=[])
+    after = int(req.query.get("after", 0)); s = B.S.get(uid)
     if s and f.tasks: s.seen = time.time()
     return js({"n": f.n, "items": [x for x in f.items if x["id"] > after], "busy": bool(f.tasks) or bool(s and s.busy), "wait": s.wait if s else ""})
 
@@ -429,13 +497,48 @@ async def pay_state(req):
 # --- страницы
 FILES = {"app.css": HERE / "web/app.css", "manifest.json": HERE / "web/manifest.json", "icon-192.png": HERE / "web/icon-192.png", "icon-512.png": HERE / "web/icon-512.png",
          **{n: SITE / n for n in ("robot.webp", "head.webp", "unbounded-cyrillic.woff2", "unbounded-latin.woff2", "golos-text-cyrillic.woff2", "golos-text-latin.woff2")}}
+def landing():
+    """Рекламная страница: пути к картинкам, вход в кабинет, разрешение только для собственного скрипта."""
+    out = {}
+    for L, f, path in (("ru", "index.html", "/"), ("en", "en.html", "/en")):
+        s = (SITE / f).read_text("utf-8"); en_ = L == "en"
+        s = re.sub(r"(url\(|src=\"|href=\")((?:unbounded|golos-text)-\w+\.woff2|robot\.webp|head\.webp|icon\.png)", lambda m: m[1] + "/doctor/" + m[2].replace("icon.png", "icon-192.png"), s)
+        base = "/" if OWN else "/doctor/"; two = ("Sign in", "Русский", base + "?l=ru") if en_ else ("Войти", "English", base + "en?l=en")
+        s = s.replace("<!--LOGIN-->", f'<a style="display:block" href="{two[2]}">{two[1]}</a><a style="display:block" href="/doctor/app?l={L}">{two[0]}</a>')
+        s = s.replace("<!--WEB-->", '<p style="margin:14px 0 0"><a style="color:inherit" href="/doctor/app?l=%s">%s</a></p>' % (L, "Or use it in your browser" if en_ else "Или откройте в браузере"))
+        t = re.search(r"<title>(.*?)</title>", s)[1]; d = re.search(r'<meta name="description" content="(.*?)">', s)[1]
+        s = re.sub(r'<meta name="claude:search"[^>]*>\n?', "", s).replace("<!--HEAD-->", (f'<link rel="canonical" href="{ROOT}{path}"><link rel="alternate" hreflang="ru" href="{ROOT}/"><link rel="alternate" hreflang="en" href="{ROOT}/en"><link rel="alternate" hreflang="x-default" href="{ROOT}/en">' if OWN else "")
+            + f'<meta property="og:title" content="{t}"><meta property="og:description" content="{d}"><meta property="og:type" content="website"><meta property="og:image" content="{ROOT}/doctor/icon-512.png"><meta name="theme-color" content="#06202c">')
+        h = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(x.encode()).digest()).decode() + "'" for x in re.findall(r"<script>(.*?)</script>", s, re.S))
+        out[L] = (s, f"default-src 'none'; script-src {h}; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    return out
+LAND = landing()
+def show(req, L):
+    s, csp = LAND[L]; x = web.Response(text=s, content_type="text/html", headers={"Cache-Control": "no-cache", "Vary": "Cookie, Accept-Language", "X-Csp": csp})
+    if req.query.get("l") in i18n.LANGS: x.set_cookie("dl", req.query["l"], max_age=LIFE, path="/", secure=not URL.startswith("http://"), samesite="Lax")
+    return x
 @R.get("/doctor")
+async def bare(req): raise web.HTTPFound("/" if OWN else "/doctor/")
+@R.get("/")
 @R.get("/doctor/")
-async def root(req): raise web.HTTPFound("/doctor/app")
+async def root(req):
+    a = req.headers.get("Accept-Language", "").lower(); pick = req.query.get("l") or req.cookies.get("dl")
+    if pick != "ru" and (pick == "en" or (a and not re.search(r"\b(ru|uk|be|kk)\b", a))): raise web.HTTPFound("/en" if OWN else "/doctor/en")
+    return show(req, "ru")
+@R.get("/en")
+@R.get("/doctor/en")
+async def root_en(req): return show(req, "en")
+@R.get("/robots.txt")
+async def robots(req): return web.Response(text=f"User-agent: *\nDisallow: /doctor/app\nDisallow: /doctor/api/\nSitemap: {ROOT}/sitemap.xml\n" if OWN else "User-agent: *\nDisallow: /\n")
+@R.get("/sitemap.xml")
+async def sitemap(req): return web.Response(text=f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{ROOT}/</loc></url><url><loc>{ROOT}/en</loc></url></urlset>', content_type="application/xml")
+@R.get("/favicon.ico")
+async def favicon(req): return web.FileResponse(HERE / "web/icon-192.png", headers={"Content-Type": "image/png"})
+
 @R.get("/doctor/app")
 async def page(req):
-    L = page_lang(req); r = web.Response(text=APP[L]["app.html"], content_type="text/html", headers={"Cache-Control": "no-cache, private"})
-    if req.query.get("l") in i18n.LANGS: r.set_cookie("dl", L, max_age=LIFE, path="/doctor", secure=not URL.startswith("http://"), samesite="Lax")
+    L = page_lang(req); r = web.Response(text=APP[L]["app.html"].replace("<html ", "<html data-ya " if ya_on() else "<html "), content_type="text/html", headers={"Cache-Control": "no-cache, private"})
+    if req.query.get("l") in i18n.LANGS: r.set_cookie("dl", L, max_age=LIFE, path="/", secure=not URL.startswith("http://"), samesite="Lax")
     return r
 @R.get("/doctor/app.js")
 async def script(req): return web.Response(text=APP[page_lang(req)]["app.js"], content_type="text/javascript", charset="utf-8", headers={"Cache-Control": "no-cache, private", "Vary": "Cookie, Accept-Language"})

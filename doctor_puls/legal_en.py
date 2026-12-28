@@ -1,10 +1,13 @@
 """English versions of the documents. The Russian text in legal.py prevails; keep both in step."""
 import pay
 
+def owner(who):
+    return {"Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)": "Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)"}.get(who, who)
+
 def build(DATE, MAIL, WHO, INN, ADDR, HOURS, L):
     link = lambda t, n: f"[{t}]({L % n})"
     ZPP, GK, PD, MED = link("Consumer Protection Law of Russia", 305), link("Civil Code of Russia", 5142), link("Federal Law 152-FZ on personal data", 61801), link("Federal Law 323-FZ on health protection", 121895)
-    WHO = {"Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)": "Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)"}.get(WHO, WHO)
+    WHO = owner(WHO)
     OWNER = "\n".join(["**Provider and data operator**", WHO] + [f"Tax ID (INN): {INN}"] * bool(INN) + [f"Address: {ADDR}"] * bool(ADDR) + [f"Contact: {MAIL}"]); p = pay.ITEMS
     price = lambda k: f"{p[k]['rub']} ₽ or {p[k]['stars']} Telegram Stars"
     offer = f"""**📜 User agreement**
@@ -88,6 +91,7 @@ Version of {DATE}. This is a translation, the Russian version prevails unless th
 
 **1. What data**
 • Telegram ID, name and username provided by Telegram, the chosen language, country mark and time zone.
+• If you sign in with Yandex: your Yandex ID account number and name.
 • Everything you send: messages, voice messages, photos, PDF files. They may contain names, age, tests, diagnoses, scans and medicines. The law treats health data as a special category (Article 10 of the {PD}).
 • The medical record, diary and reminders, if you created them.
 • Invoices: number, amount, date, status. Card data stays with the payment system.

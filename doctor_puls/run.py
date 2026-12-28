@@ -47,9 +47,9 @@ def build_env(src, root="/etc/secrets"):
         YOO_SHOP_ID=first(["YOO_SHOP_ID", "YOOKASSA_SHOP_ID", "YK_ID", "PAY_ID"], yoo), YOO_SECRET_KEY=first(["YOO_SECRET_KEY", "YOOKASSA_SECRET_KEY", "YK_KEY", "PAY_KEY"], yoo),
         YOO_RECEIPT_EMAIL=first(["YOO_RECEIPT_EMAIL", "YOOKASSA_RECEIPT_EMAIL", "YK_RECEIPT_EMAIL", "PAY_RECEIPT_EMAIL"], yoo), YOO_VAT_CODE=first(["YOO_VAT_CODE", "YK_VAT_CODE"], yoo) or "1",
         CRYPTO_PAY_API_TOKEN=first(["CRYPTO_PAY_API_TOKEN"], cr))
-    base = (src.get("DOCTOR_SITE_URL") or (src.get("RENDER_EXTERNAL_URL", "").rstrip("/") + "/doctor" if src.get("RENDER_EXTERNAL_URL") else "")).rstrip("/")
+    dom = src.get("DOCTOR_DOMAIN", "").strip().lower(); base = (src.get("DOCTOR_SITE_URL") or (f"https://{dom}/doctor" if dom else "") or (src.get("RENDER_EXTERNAL_URL", "").rstrip("/") + "/doctor" if src.get("RENDER_EXTERNAL_URL") else "")).rstrip("/")
     if src.get("DOCTOR_WEB_PORT") and base: env.update(WEB_PORT=src["DOCTOR_WEB_PORT"], SITE_URL=base)
-    for k in ("OPEN_ACCESS", "ALLOWED_IDS", "OPENAI_MODEL", "OPENAI_MODEL_CHAT", "OPENAI_MODEL_EXTRACT", "OPENAI_MODEL_CHECK", "OPENAI_MODEL_STT", "SMALL_CREDITS", "DRUG_CREDITS", "TG_PAY", "BOT_NAME", "DAILY_LIMIT", "TOTAL_DAILY_LIMIT", "REPORT_CREDITS", "WELCOME_CREDITS", "SUPPORT_USERNAME", "LEGAL_NAME", "LEGAL_INN", "LEGAL_ADDRESS", "LEGAL_EMAIL"):
+    for k in ("OPEN_ACCESS", "ALLOWED_IDS", "OPENAI_MODEL", "OPENAI_MODEL_CHAT", "OPENAI_MODEL_EXTRACT", "OPENAI_MODEL_CHECK", "OPENAI_MODEL_STT", "SMALL_CREDITS", "DRUG_CREDITS", "TG_PAY", "YANDEX_ID", "YANDEX_SECRET", "BOT_NAME", "DAILY_LIMIT", "TOTAL_DAILY_LIMIT", "REPORT_CREDITS", "WELCOME_CREDITS", "SUPPORT_USERNAME", "LEGAL_NAME", "LEGAL_INN", "LEGAL_ADDRESS", "LEGAL_EMAIL"):
         if src.get("DOCTOR_" + k): env[k] = src["DOCTOR_" + k]
     return env, "ok"
 

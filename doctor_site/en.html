@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Doctor Pulse</title>
+<meta name="claude:search" content="Website of the AI assistant Doctor Pulse: explains tests, scans and prescriptions in plain words.">
+<meta name="description" content="AI doctor online and in Telegram: explains tests and scans in plain words, prepares questions for your doctor, keeps family health records. First report free.">
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="icon.png">
+<!--HEAD--><style>
+@font-face{font-family:Unbounded;src:url(unbounded-cyrillic.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:Unbounded;src:url(unbounded-latin.woff2) format("woff2");font-weight:200 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Golos Text";src:url(golos-text-cyrillic.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+@font-face{font-family:"Golos Text";src:url(golos-text-latin.woff2) format("woff2");font-weight:400 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#041820);--ink:light-dark(#06202c,#e6f6f8);--soft:light-dark(#456069,#a3c4cb);--teal:#06202c;--cy:#3fe6df;--mint:light-dark(#e8f5f8,#082733);--line:light-dark(#bcd6dd,#1c4b58);--blue:light-dark(#087583,#5ff0ea);--red:light-dark(#c92f45,#ff8c98)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Unbounded,"Golos Text",sans-serif;font-weight:600;line-height:1.12;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:clamp(25px,3.6vw,42px)}h3{font-size:21px;line-height:1.25;margin:0 0 6px;font-weight:600}p{margin:0}a{color:inherit}
+.band{padding:clamp(48px,7vw,96px) max(5vw,16px)}.in{max-width:1180px;margin:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:12px 26px;border-radius:10px;background:var(--cy);color:#04202a;font-weight:600;text-decoration:none}.btn:hover{background:#8ff5f0}
+:focus-visible{outline:3px solid #ff8c98;outline-offset:3px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style></head><body>
+
+<style>
+.hero{background:radial-gradient(58% 70% at 76% 58%,#0c7f8c,#0a4a5b 48%,transparent 100%),#06202c;color:#fff;padding:0 max(5vw,16px);overflow:clip}
+nav{display:flex;align-items:center;gap:26px;padding:16px 0}nav img{flex:none;width:auto;height:46px}
+nav b{margin-right:auto;font-size:19px}nav a:not(.btn){text-decoration:none;padding:10px 0}nav a:not(.btn):hover{text-decoration:underline}nav .btn{flex:none;white-space:nowrap;min-height:44px;padding:8px 16px}
+.top{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:24px;align-items:end}
+.top>div:not(.pic){align-self:center;padding:32px 0 116px}h1{font-size:clamp(30px,4.5vw,54px)}
+.top p{font-size:clamp(17px,1.5vw,20px);margin:22px 0 28px;max-width:34em}.top small{display:block;margin-top:14px;font-size:15px}
+.pic{position:relative;z-index:0;align-self:end;justify-self:end;width:100%;max-width:620px}.pic img{position:relative;width:100%;height:auto;display:block}.pic svg{position:absolute;left:-60%;top:0;width:200%;height:100%;overflow:visible}.beat{stroke-dasharray:1;stroke-dashoffset:1;animation:beat 2.4s ease-out .3s forwards}@keyframes beat{to{stroke-dashoffset:0}}
+@media(max-width:900px){nav{gap:12px}nav a:not(.btn){display:none}}
+@media(max-width:700px){nav .btn{display:none}.top{grid-template-columns:minmax(0,1fr);gap:0}.top>div:not(.pic){padding:18px 0 8px}.pic{max-width:400px;justify-self:center;margin-bottom:-20px}}
+</style>
+<header class="hero"><div class="in">
+<nav><img src="head.webp" alt="" width="160" height="152"><b>Doctor Pulse</b><a href="#can">What it does</a><a href="#price">Prices</a><a href="#faq">Questions</a><!--LOGIN--><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Open the bot</a></nav>
+<div class="top"><div><h1>Your tests explained in plain words</h1>
+<p>An AI doctor in Telegram and in your browser. Send a photo or PDF, and it will tell you what each number means, name possible causes and suggest what to ask your doctor.</p>
+<a class="btn" href="https://t.me/doctor_puls_bot?start=site">Explain my tests free</a><small>50 credits as a gift: enough for one in-depth report.</small><!--WEB--></div>
+<div class="pic"><svg viewBox="0 0 1000 500" fill="none" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><pattern id="hx" width="52" height="90" patternUnits="userSpaceOnUse"><path d="M26 0v30M26 30 0 45v0M26 30l26 15M0 45v30M52 45v30M0 75l26 15 26-15" stroke="#3fe6df" stroke-opacity=".2"/></pattern><radialGradient id="fd"><stop stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><mask id="mk"><rect width="1000" height="500" fill="url(#fd)"/></mask></defs><rect width="1000" height="500" fill="url(#hx)" mask="url(#mk)"/><g stroke="#3fe6df" stroke-opacity=".45"><circle cx="550" cy="250" r="232"/><circle cx="550" cy="250" r="262" stroke-dasharray="90 60"/></g><path class="beat" pathLength="1" d="M296 372h52l14-20 14 20h22l12 20 24-120 24 156 16-56h326" stroke="#ff7d8a" stroke-width="3" stroke-linejoin="round"/></svg><img src="robot.webp" width="900" height="880" alt="Robot doctor in a white coat and cap holding a heart and a test card"></div></div>
+</div></header>
+
+<style>
+.demo{padding-top:0}.sheet{position:relative;margin-top:-84px;background:#fff;color:#06202c;color-scheme:light;border:2px solid #3fe6df;border-radius:14px;overflow:clip;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}
+.sheet header{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 24px;justify-content:space-between;padding:20px 24px;background:#0a3442;color:#fff}.sheet header span{color:#a9dfe4;font-size:15px}
+#rows button{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1.1fr);gap:4px 14px;align-items:center;width:100%;min-height:66px;padding:10px 24px;border:0;border-bottom:1px solid #d9e8e8;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+#rows button{position:relative;overflow:clip}#rows button:hover{background:#f0f8fa}#rows button[aria-pressed=true]{background:#d9f5f6;box-shadow:inset 0 0 0 2px #14aeb4}#rows button[aria-pressed=true]::after{content:"";position:absolute;inset:0 auto 0 0;width:90px;background:linear-gradient(90deg,transparent,#3fe6df);opacity:0;animation:scan .7s ease-out}@keyframes scan{0%{left:-90px;opacity:.8}100%{left:100%;opacity:.5}}#rows b{font-weight:600}#rows .out{color:#c92f45}#rows small{font-size:14px;color:#47636a}
+.bar{height:8px;background:#d9e8e8;position:relative}.bar i{position:absolute;inset:0 25%;background:#14aeb4}.bar u{position:absolute;top:-5px;width:6px;height:18px;margin-left:-3px;background:#06202c}.out .bar u{background:#c92f45}
+#say{padding:26px 28px;background:#06202c;color:#fff;display:flex;flex-direction:column;gap:12px}#say h3{font-size:23px;margin:0}#say q{quotes:none;border-top:1px solid #47636a;padding-top:12px;margin-top:auto}#say q b{display:block;font-size:15px;color:#8fe9e4}
+.note{margin-top:14px;font-size:15px;color:var(--soft)}
+@media(max-width:800px){.sheet{margin-top:-10px;grid-template-columns:minmax(0,1fr)}.sheet header,#rows button{padding-inline:16px}#say{padding:22px 18px}}
+@media(max-width:440px){#rows button{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)}#rows .rng{grid-column:1/-1}}
+</style>
+<section class="band demo"><div class="in"><div class="sheet"><header><b>Blood test, example</b><span>Tap a row and the doctor will explain</span></header><div id="rows"></div><div id="say" aria-live="polite"></div></div>
+<p class="note">The data in this example is made up. Reference ranges differ between laboratories, so the bot uses the ranges printed in your document.</p></div></section>
+
+<style>
+.can{background:var(--mint)}.list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 64px;margin-top:36px}.list div{padding:24px 0;border-top:2px solid #14aeb4}.list p{color:var(--soft);max-width:36em}
+@media(max-width:700px){.list{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band can" id="can"><div class="in"><h2>What you can bring</h2><div class="list">
+<div><h3>Tests and discharge summaries</h3><p>Goes through your values one by one and together, compares them with the ranges in your document and points out what matters. Translates documents in other languages.</p></div>
+<div><h3>You need an equivalent medicine</h3><p>By photo or name it finds what is sold with the same ingredient in your country or on a trip, and gives you a card for the pharmacist.</p></div>
+<div><h3>X-ray, CT, MRI and ultrasound</h3><p>Enlarges the scan part by part and tells you what it sees and what it is not sure about.</p></div>
+<div><h3>Something hurts</h3><p>Asks about your symptoms, names possible causes, tells how urgent it is and which doctor to see.</p></div>
+<div><h3>You were prescribed medicines</h3><p>Explains what each one is for and how they combine. Suggests what to check with your doctor.</p></div>
+<div><h3>You are seeing a doctor soon</h3><p>Puts symptoms, facts and key questions on one sheet you can print.</p></div>
+<div><h3>Typing is inconvenient</h3><p>Just speak. The bot will understand and answer.</p></div>
+</div></div></section>
+
+<style>
+.how ol{list-style:none;counter-reset:s;margin:36px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px}.how li{counter-increment:s}.how li::before{content:counter(s);display:block;font:600 52px/1 Unbounded,sans-serif;color:var(--blue);margin-bottom:14px}.how li p{color:var(--soft)}
+@media(max-width:700px){.how ol{grid-template-columns:minmax(0,1fr)}.how li{display:grid;grid-template-columns:56px minmax(0,1fr)}.how li::before{font-size:38px}}
+</style>
+<section class="band how"><div class="in"><h2>How it works</h2><ol>
+<li><div><h3>Send a document</h3><p>A photo, a PDF or just describe what bothers you. Cover passport and insurance numbers: they are not needed.</p></div></li>
+<li><div><h3>Answer a few questions</h3><p>Age, symptoms, medicines. This makes the report about you, not about people in general.</p></div></li>
+<li><div><h3>Get your report</h3><p>A quick one usually takes under a minute. An in-depth one takes 2–4 minutes: a second AI checks its conclusions. You can save the result as a PDF.</p></div></li>
+</ol></div></section>
+
+<style>
+.fam{background:radial-gradient(60% 90% at 80% 50%,#0a5666,transparent),#06202c;color:#fff}.fam .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:48px;align-items:center}.fam dl{margin:28px 0 0}.fam dt{font-weight:600;font-size:20px}.fam dd{margin:2px 0 18px}
+.fam figure{margin:0;background:#041820;border:2px solid #17616e;border-radius:14px;padding:22px 20px 14px}.fam figcaption{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px}.fam figcaption span{font-size:15px;color:#a9cdd4}#pulse{width:100%;height:270px;display:block;margin-top:10px}#pulse text{font:14px "Golos Text",sans-serif;fill:#a9cdd4}
+@media(max-width:800px){.fam .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band fam"><div class="in"><div><h2>Your family's health in one chat</h2><dl>
+<dt>A medical record for each family member</dt><dd>Keeps results and shows what has changed since last time. With a subscription.</dd>
+<dt>Diary</dt><dd>Blood pressure, sugar, temperature and pain on a chart. Free.</dd>
+<dt>Visit reminders</dt><dd>The evening before and two hours ahead. Free.</dd></dl></div>
+<figure><figcaption><b>Blood pressure over a week</b><span>Sample entries, mmHg</span></figcaption><svg id="pulse" role="img" aria-label="Sample chart: over a week the upper value fell from 148 to 128, the lower from 94 to 82"></svg></figure></div></section>
+
+<style>
+.cost{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 64px;margin-top:36px}.cost h3{margin-bottom:10px}.cost ul{list-style:none;margin:0;padding:0}.cost li{display:flex;justify-content:space-between;align-items:baseline;gap:20px;padding:15px 0;border-top:1px solid var(--line)}.cost li b{flex:none;white-space:nowrap;font-size:20px;color:var(--blue)}.cost small{display:block;font-size:15px;color:var(--soft)}
+.price .note{max-width:60em}@media(max-width:800px){.cost{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band price" id="price"><div class="in"><h2>Your first report is free</h2><div class="cost">
+<div><h3>What a report costs</h3><ul><li><span>Chat, diary, reminders</span><b>Free</b></li><li><span>Quick report</span><b>20 credits</b></li><li><span>Sheet for the doctor or prescription review</span><b>20 credits</b></li><li><span>In-depth report<small>With a double check</small></span><b>50 credits</b></li></ul></div>
+<div><h3>How to top up</h3><ul><li><span>100 credits</span><b>90 ⭐</b></li><li><span>300 credits</span><b>260 ⭐</b></li><li><span>1000 credits</span><b>830 ⭐</b></li><li><span>Plus for 30 days<small>500 credits and a medical record for one person</small></span><b>360 ⭐</b></li><li><span>Pro for 30 days<small>1000 credits and medical records for the whole family</small></span><b>730 ⭐</b></li></ul></div></div>
+<p class="note">Prices are in Telegram Stars; crypto through CryptoBot is accepted too. The subscription does not renew itself, there are no repeated charges. If a report does not arrive because of a failure, the credits are returned.</p></div></section>
+
+<style>
+.lim{background:var(--mint)}.lim .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:28px 56px}.lim p+p{margin-top:14px}.lim strong{color:var(--red)}@media(max-width:800px){.lim .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band lim"><div class="in"><h2>What the bot does not do</h2><div>
+<p>Your questions are answered by AI, there is no human doctor in the chat. The bot does not examine you, make a diagnosis, prescribe treatment or write prescriptions. Its conclusions are assumptions for a conversation with your doctor.</p>
+<p>AI makes mistakes. Compare the numbers in the report with your document, and do not start or stop treatment without a doctor.</p>
+<p><strong>Very unwell right now? Call your local emergency number.</strong> Do not wait for the bot.</p></div></div></section>
+
+<style>
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}summary{cursor:pointer;padding:18px 36px 18px 0;font-weight:600;font-size:19px;list-style:none;position:relative}summary::-webkit-details-marker{display:none}summary::after{content:"+";position:absolute;right:6px;top:12px;font-size:28px;line-height:1.3;color:var(--blue)}details[open]>summary::after{content:"–"}details>div{padding:0 0 22px;max-width:46em}.doc{white-space:pre-line;font-size:16px;overflow-wrap:anywhere}.faq h2{margin-bottom:30px}.faq h2:not(:first-child){margin-top:64px}
+</style>
+<section class="band faq"><div class="in"><h2 id="faq">Common questions</h2>
+<details open><summary>Can I trust the report?</summary><div>As a hint, not as a diagnosis. A second AI checks the in-depth report, but mistakes are still possible. The final word belongs to a doctor who sees you and your full history.</div></details>
+<details><summary>Where does my data go?</summary><div>Documents are processed by AI on servers in the USA, the bot's database is in Singapore. The medical record and diary are stored encrypted. The Data policy, opened by the button at the bottom of the page, says who receives what.</div></details>
+<details><summary>How do I delete everything?</summary><div>In the bot open “Terms and data” and tap “Withdraw consent and delete everything”. Delete the messages in the chat itself in Telegram.</div></details>
+<details><summary>Can I send my mother's or child's tests?</summary><div>Yes, if your relative agrees or you are their legal representative. You must be 18 or older to use the bot yourself.</div></details>
+<details><summary>What kind of photo is needed?</summary><div>Straight, sharp and without glare, so that every number is readable. A PDF from the laboratory is better than a photo.</div></details>
+<details><summary>Can I get a refund?</summary><div>Yes, minus reports already made and other actual costs. Send /paysupport in the bot or write to the email in the User agreement.</div></details>
+</div></section>
+
+<style>
+.end{background:linear-gradient(100deg,#06202c,#0b6f7d);color:#fff}.end .in{display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between}.end h2{max-width:15em}
+footer{background:#041820;color:#fff;padding:28px max(5vw,16px) 32px}footer .in{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between}footer small{font-size:14px;color:#a9cdd4}
+#law{min-height:48px;padding:10px 22px;border:1.5px solid #3fe6df;border-radius:10px;background:none;color:#fff;font:600 16px/1.3 "Golos Text",sans-serif;cursor:pointer}#law:hover{background:#0a3442}
+dialog{width:min(760px,100%);max-width:100%;max-height:100dvh;height:min(860px,100dvh);margin:auto;padding:0;border:0;background:var(--bg);color:var(--ink);overflow:hidden}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#041820cc}
+.bar2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 22px;background:#06202c;color:#fff}.bar2 h2{font-size:19px}#shut{flex:none;width:48px;height:48px;border:0;background:none;color:#fff;font-size:34px;line-height:1;cursor:pointer}
+.body{overflow-y:auto;padding:22px}.body p{margin-bottom:14px;overflow-wrap:anywhere}
+</style>
+<section class="band end"><div class="in"><h2>Got your test results? Send them to the doctor</h2><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Open in Telegram</a></div></section>
+<footer><div class="in"><button type="button" id="law">User agreement</button><small>18+. Not medical advice. See a doctor for diagnosis and treatment.</small></div></footer>
+<dialog id="docs" aria-labelledby="dt"><div class="bar2"><h2 id="dt">Agreement and data</h2><button type="button" id="shut" aria-label="Close">×</button></div><div class="body">
+<p>Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)<br>Email: <a href="mailto:aldunenkov@gmail.com">aldunenkov@gmail.com</a></p><p>The bot is not a medical organisation and not a medical device.</p>
+<details><summary>User agreement</summary><div class="doc">Version of 28.12.2026. This is a translation. If it differs from the Russian version, the Russian version prevails, unless the mandatory law of your country says otherwise.
+
+<b>1. What this agreement is</b>
+1.1. This is a public offer (Articles 435 and 437 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">Civil Code of Russia</a>). By tapping “Start” you accept it in full. If you disagree with any clause, do not use the bot.
+1.2. The Provider gives access to the program “Doctor Pulse”. With the help of artificial intelligence (AI) it prepares informational reports on text, voice, photos and PDF files and keeps a diary, a medical record and reminders.
+1.3. You must be 18 or older. By tapping “Start” you confirm your age and legal capacity.
+1.4. The bot is not aimed at countries where such a service requires a licence or registration that the Provider does not have. Check that using it is allowed where you live.
+
+<b>2. What the bot is not</b>
+2.1. “Doctor” in the name and in the chat is the name and character of a program. Your questions are answered by AI, there is no human doctor in the chat.
+2.2. The Provider is not a medical organisation. The bot does not provide medical care or medical services (Article 2 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_121895/">Federal Law 323-FZ on health protection</a>), does not hold telemedicine consultations, does not make diagnoses, does not prescribe treatment and does not issue prescriptions or certificates.
+2.3. The bot is not registered as a medical device in any country and is not intended for clinical decisions.
+2.4. “Visit”, “report”, “diagnostics”, “medical record” and similar words describe functions of the program. They are not medical documents.
+2.5. The bot's conclusions, including possible causes and names of medicines, are assumptions and information for a conversation with a doctor. Only a doctor who treats you makes a diagnosis and prescribes treatment.
+
+<b>3. Emergencies</b>
+3.1. The bot is not a rescue service. Nobody monitors your condition, an answer may be late or not come at all.
+3.2. If life is at risk, call your local emergency number at once. Do not wait for the bot. No warning from the bot does not mean there is no danger.
+
+<b>4. Limits of AI</b>
+4.1. AI makes mistakes: it may misread a number, miss a finding on a scan, mix up sides or give an inaccurate or outdated fact. The second check lowers this risk but does not remove it.
+4.2. A photo of a scan is worse than the original. A report does not replace a radiologist's description.
+4.3. The bot knows only what you send and cannot examine you.
+4.4. Charts, diary notes and reminders are auxiliary. A reminder may not arrive because of a failure, connection or Telegram settings. Keep important dates elsewhere too.
+
+<b>5. What you are responsible for</b>
+5.1. You decide how to use the answers and are responsible for those decisions.
+5.2. You agree:
+• to compare the numbers in a report with the original document;
+• not to start, change or stop treatment and not to take prescription medicines without a doctor;
+• not to delay seeing a doctor or calling an ambulance because of the bot's answer;
+• to give accurate information: age, pregnancy, allergies, conditions, medicines;
+• to check contraindications in the leaflet and with a doctor or pharmacist;
+• to protect access to your Telegram: actions from your account are treated as yours.
+5.3. By sending another person's documents you confirm that you have their consent or are their legal representative (parent, guardian). You are responsible if you do not have this right. If the Provider suffers losses because of this, it may claim them under the law.
+5.4. You may not: present the bot's answers as a doctor's opinion, use them to treat other people or for the work of a clinic, insurance or hiring decisions, resell access, hack or overload the bot, or send illegal materials.
+
+<b>6. Liability of the Provider</b>
+6.1. To the extent allowed by law the Provider is not liable for:
+• decisions based on the bot's answers and their consequences;
+• consequences of breaching sections 2–5, or of incomplete or wrong data from the user;
+• actions of doctors, clinics, laboratories and pharmacies;
+• failures of Telegram, payment systems, hosting, the AI provider or the connection that are not its fault;
+• force majeure (Article 401 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">Civil Code of Russia</a>).
+6.2. The bot is provided as is. The Provider does not promise that a report will match a doctor's opinion or suit your purpose.
+6.3. This agreement does not remove liability that the law does not allow to exclude (Article 16 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Consumer Protection Law of Russia</a>, Articles 400 and 401 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">Civil Code of Russia</a>) and does not limit your rights as a consumer, including mandatory rights in your country.
+
+<b>7. Payment</b>
+7.1. Chat, the diary and visit reminders are free. Reports are paid with credits, the price is shown in the bot before you start.
+7.2. Prices: 100 credits 99 ₽ or 90 Telegram Stars, 300 credits 279 ₽ or 260 Telegram Stars, 1000 credits 890 ₽ or 830 Telegram Stars. A 30-day subscription: Plus 390 ₽ or 360 Telegram Stars (500 credits), Pro 790 ₽ or 730 Telegram Stars (1000 credits). You can pay with Telegram Stars, with crypto through CryptoBot, or by card through YooKassa. What a Star costs in your currency is set by Telegram or the app store. New prices do not affect what is already paid.
+7.3. The subscription does not renew itself. There are no repeated charges, the bot does not receive or store card data.
+7.4. A report counts as provided when it is delivered to the chat. If it is not delivered because of a failure, the credits are returned to your balance.
+7.5. Credits work only inside the bot. Gifted credits cannot be exchanged for money.
+
+<b>8. Refunds</b>
+8.1. You may give up the service at any time (Article 32 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Consumer Protection Law of Russia</a>). The payment is returned minus the costs actually incurred, including reports already made.
+8.2. Write to aldunenkov@gmail.com. State the invoice number from the bot and the payment date. A lawful request is met within 10 days. Money is returned the same way if possible. Stars return to your Telegram balance.
+8.3. If a report was made with defects, you have rights under Article 29 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Consumer Protection Law of Russia</a>. The fact that your doctor reached another conclusion is not by itself a defect of the program.
+
+<b>9. Rights to materials</b>
+9.1. Your documents remain yours. The Provider uses them only to run the bot.
+9.2. You may save, print and show reports to a doctor. You may not publish them as a doctor's opinion.
+9.3. The program, design and name of the bot belong to the Provider.
+
+<b>10. Changes and blocking</b>
+10.1. The bot will tell you about material changes and ask you to accept the new version. Services already paid for follow the terms of the payment day.
+10.2. If clause 5.4 is broken, access may be suspended. Unused payment is returned under section 8.
+10.3. The Provider may close the bot after giving notice and returning unused payment.
+
+<b>11. Disputes</b>
+11.1. Russian law applies. This does not take away the protection that mandatory consumer law of your country gives you. Please write to us first: aldunenkov@gmail.com. It is usually faster than a court, but it is not required.
+11.2. A consumer chooses the court under Article 17 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_305/">Consumer Protection Law of Russia</a> or under the mandatory law of their country.
+11.3. If one clause is found invalid, the others stay in force.
+
+<b>Provider and data operator</b>
+Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)
+Contact: aldunenkov@gmail.com</div></details>
+<details><summary>Data policy</summary><div class="doc">Version of 28.12.2026. This is a translation, the Russian version prevails unless the mandatory law of your country says otherwise.
+
+<b>1. What data</b>
+• Telegram ID, name and username provided by Telegram, the chosen language, country mark and time zone.
+• If you sign in with Yandex: your Yandex ID account number and name.
+• Everything you send: messages, voice messages, photos, PDF files. They may contain names, age, tests, diagnoses, scans and medicines. The law treats health data as a special category (Article 10 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_61801/">Federal Law 152-FZ on personal data</a>).
+• The medical record, diary and reminders, if you created them.
+• Invoices: number, amount, date, status. Card data stays with the payment system.
+• Technical logs: time, type of operation, volume and errors, without the text of messages.
+• The mark that you accepted the documents: version and time.
+• For the web account: a one-time sign-in code and a technical cookie for 30 days. There are no advertising cookies.
+
+<b>2. Why and on what basis</b>
+• To prepare reports and keep the medical record, diary and reminders: your consent.
+• To take payment and refund it: performance of the agreement and legal requirements.
+• To protect the bot and answer claims: the operator's legitimate interest, without health data.
+The bot does not target advertising using your health data and does not sell data.
+
+<b>3. Who receives it</b>
+• OpenAI (USA): texts, voice and images for the AI's answer. When searching for a medicine equivalent, OpenAI searches the internet by ingredient, form and country, without your data.
+• Render (a US company, server in Singapore): the hosting where the bot runs and its database is stored.
+• Telegram: message delivery and payment in Stars.
+• YooKassa and CryptoBot: invoice data, without health data.
+• Government bodies: only on a lawful request.
+The USA and Singapore may not provide the same level of data protection as your country. If this does not suit you, do not use the bot.
+
+<b>4. How long it is kept</b>
+• The chat in the bot's memory: up to 3 h without activity or until the /delete command.
+• A report put aside until payment: 2 days.
+• The medical record, diary and reminders: until you delete them or withdraw consent. Past reminders are deleted automatically.
+• Payment details and consent marks: for as long as the law and defence in a dispute require.
+• Copies at OpenAI, Telegram and in hosting backups are deleted under the rules of those services.
+• You delete the messages in the Telegram chat yourself.
+
+<b>5. How it is protected</b>
+The medical record, diary and reminder texts are stored encrypted. Access to the server is limited. No service gives complete protection from hacking, so cover your insurance number, passport number and address on photos: they are not needed for a report.
+
+<b>6. Your rights</b>
+To learn what data is held, correct it, export the medical record to PDF, withdraw consent, and complain to the data protection authority of your country or to a court.
+• Delete everything at once: “📄 Terms and data” → “🗑 Withdraw consent and delete everything”.
+• Other requests: aldunenkov@gmail.com. We answer within 10 working days.
+
+<b>7. Other people and children</b>
+Send a family member's documents only with their consent or as their legal representative. People under 18 may not use the bot on their own.
+
+<b>Provider and data operator</b>
+Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)
+Contact: aldunenkov@gmail.com</div></details></div></dialog>
+
+<script>{
+const D=[
+['Hemoglobin','124 g/L','120–140',42,'Normal','It carries oxygen. The value is within the range, this number shows no anemia.','Look at it together with ferritin.'],
+['Ferritin','9 ng/mL','10–120',17,'Below normal','This is your iron store. It has almost run out, although hemoglobin still holds. In adults iron is most often lost with blood, for example with heavy periods or hidden bleeding in the stomach or bowel.','Where could the iron loss come from, and are more tests needed? Do not start iron without a doctor: it may hide the cause.'],
+['White blood cells','6.1 ×10⁹/L','4.0–9.0',46,'Normal','These are immune defence cells. Their number shows no sign of acute infection, but one value alone cannot rule it out.','If you have a fever or pain, mention it.'],
+['ESR','24 mm/h','2–20',82,'Slightly above normal','This value is non-specific: it rises with inflammation, anemia, pregnancy and age. It does not name a disease by itself.','Should I repeat the test and add C-reactive protein?'],
+['Fasting glucose','5.2 mmol/L','4.1–5.9',56,'Normal','This is blood sugar. The value is fine for a fasting test. After a meal it would be higher.','How many hours had you fasted before the test?']];
+const R=document.getElementById('rows'),S=document.getElementById('say');
+R.innerHTML=D.map((d,i)=>`<button type="button" id="r${i}" class="${d[4]==='Normal'?'':'out'}"><b>${d[0]}</b><span class="${d[4]==='Normal'?'':'out'}"><b>${d[1]}</b></span><span class="rng"><span class="bar" style="display:block"><i></i><u style="left:${d[3]}%"></u></span><small>reference ${d[2]}</small></span></button>`).join('');
+const show=i=>{const d=D[i];[...R.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i));S.innerHTML=`<h3>${d[0]}: ${d[4].toLowerCase()}</h3><p>${d[5]}</p><q><b>Discuss with a doctor</b>${d[6]}</q>`};
+[...R.children].forEach((b,i)=>b.addEventListener('click',()=>{show(i);if(innerWidth<=800)S.scrollIntoView({block:'nearest'})}));show(1);
+const L=document.getElementById('docs');document.getElementById('law').addEventListener('click',()=>L.showModal());document.getElementById('shut').addEventListener('click',()=>L.close());L.addEventListener('click',e=>{if(e.target===L)L.close()});
+const v=document.getElementById('pulse'),A=[148,144,146,139,135,131,128],B=[94,92,93,89,87,84,82],W=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+const draw=()=>{const w=v.clientWidth,h=270,x=i=>34+i*(w-62)/6,y=n=>h-34-(n-70)*(h-60)/85,l=(a,c)=>`<polyline fill="none" stroke="${c}" stroke-width="4" stroke-linejoin="round" points="${a.map((n,i)=>x(i)+','+y(n)).join(' ')}"/>`+a.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="5" fill="${c}"/>`+(i%6?'':`<text x="${x(i)}" y="${y(n)-13}" text-anchor="middle" style="fill:${c};font-weight:600;font-size:16px">${n}</text>`)).join('');
+v.innerHTML=l(A,'#ff8593')+l(B,'#3fe6df')+W.map((t,i)=>`<text x="${x(i)}" y="${h-8}" text-anchor="middle">${t}</text>`).join('')+`<text x="${x(3)}" y="${y(A[3])-16}" text-anchor="middle">upper</text><text x="${x(3)}" y="${y(B[3])-16}" text-anchor="middle">lower</text>`};
+const ro=new ResizeObserver(draw);ro.observe(v);draw();
+}</script></body></html>

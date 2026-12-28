@@ -38,3 +38,4 @@ table{border-collapse:collapse;width:100%;font-size:16px}td{padding:9px 6px 9px 
 @media(max-width:600px){header.top:has(#nw:not([hidden])) b{font-size:0;color:transparent}}
 
 .gate details>div{display:grid;gap:14px;padding-top:12px}.gate summary{min-height:48px;display:grid;place-items:center;color:var(--cy);cursor:pointer}.gate a.b{color:#04202a;text-decoration:none}
+.send .b[disabled],.send textarea:disabled{opacity:1}

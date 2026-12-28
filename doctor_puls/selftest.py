@@ -617,3 +617,54 @@ def test_new_person_keeps_gift_and_language():
         await x.post("country", {"lang": "en"}); m = (await x.get("me"))[1]; assert m["lang"] == "en" and m["credits"] == 50
     site(f)
     asyncio.run(bot.LocalBot._fit(None, 3, "x", {}) and asyncio.sleep(0)); assert bot.db.prefs(3) == {} and bot.db.user(3, 50)["credits"] == 50      # отправка сообщения не создаёт человека без подарка
+
+# --- сайт без Telegram
+def test_landing_pages(monkeypatch):
+    async def f(x):
+        web = x.web; ru = {"Accept-Language": "ru"}
+        r = await x.c.get("/doctor/", headers=ru); t = await r.text(); csp = r.headers["Content-Security-Policy"]
+        assert r.status == 200 and "С чем можно прийти" in t and '"/doctor/robot.webp"' in t and "/doctor/app?l=ru" in t and "<!--" not in t and "unsafe-inline'; img" in csp and "'sha256-" in csp and "noindex" in r.headers["X-Robots-Tag"]
+        r = await x.c.get("/doctor/", headers={"Accept-Language": "en"}, allow_redirects=False); assert r.status == 302 and r.headers["Location"].endswith("/en")
+        t = await (await x.c.get("/doctor/en")).text(); assert "What you can bring" in t and "360 ⭐" in t and not CYR.search(t.replace("Русский", ""))
+        for a in set(re.findall(r'/doctor/[\w\-]+\.(?:webp|png|woff2)', t)): assert (await x.c.get(a)).status == 200, a
+        assert "Disallow: /\n" in await (await x.c.get("/robots.txt")).text()
+    site(f)
+    import web
+    for k, v in (("URL", "https://doctor-puls.ru/doctor"), ("HOST", "doctor-puls.ru"), ("ROOT", "https://doctor-puls.ru"), ("OWN", True)): monkeypatch.setattr(web, k, v)
+    monkeypatch.setattr(web, "LAND", web.landing())
+    async def g(x):
+        web.URL = "https://doctor-puls.ru/doctor"; own = {"Host": "doctor-puls.ru", "Accept-Language": "ru"}
+        r = await x.c.get("/", headers=own); t = await r.text(); assert r.status == 200 and 'rel="canonical" href="https://doctor-puls.ru/"' in t and "X-Robots-Tag" not in r.headers
+        r = await x.c.get("/doctor/app", headers=own); assert r.status == 200 and r.headers["X-Robots-Tag"] == "noindex"
+        r = await x.c.get("/doctor/app?a=1", headers={"Host": "old.onrender.com"}, allow_redirects=False); assert r.headers["Location"] == "https://doctor-puls.ru/doctor/app?a=1"
+        assert "sitemap.xml" in await (await x.c.get("/robots.txt", headers=own)).text() and "<loc>https://doctor-puls.ru/en</loc>" in await (await x.c.get("/sitemap.xml", headers=own)).text()
+    site(g)
+
+def test_yandex_login_link_and_merge(monkeypatch):
+    who = {"id": ("77", "Иван")}
+    async def f(x):
+        web = x.web; web.states.clear(); monkeypatch.setattr(web, "YA_ID", "id"); monkeypatch.setattr(web, "YA_KEY", "k"); monkeypatch.setattr(web, "ya_person", AsyncMock(side_effect=lambda c, v: who["id"])); web.TG.token = "1:tok"
+        from urllib.parse import urlparse, parse_qs
+        async def go(link=False, spoil=False):
+            r = await x.post("yandex", {"link": link}); assert r[0] == 200, r; st = parse_qs(urlparse(r[1]["url"]).query)["state"][0]
+            if spoil: x.c.session.cookie_jar.clear()
+            return await (await x.c.get("/doctor/yandex", params={"code": "1", "state": st})).text()
+        assert (await x.post("yandex", {"link": True}))[0] == 401 and "ya-fail" in await go(spoil=True) and "ya-fail" in await (await x.c.get("/doctor/yandex?code=1&state=zz")).text()
+        assert "ya-closed" in await go() and not bot.db.link_uid("yandex", "77")                    # закрытый тест
+        monkeypatch.setattr(bot, "OPEN", True); assert 'url=/doctor/app"' in await go(); m = (await x.get("me"))[1]; w = bot.db.link_uid("yandex", "77")
+        assert w >= Store.WEB and m["credits"] == 50 and not m["tg"] and m["name"] == "Иван"; await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"})
+        o = bot.db.new_order(w, "pro", 790, "yoo"); bot.db.bind(o, "ew"); bot.db.paid(o, pay.ITEMS); await x.post("card", {"act": "open"}); await x.post("diary", {"act": "open"}); await x.post("diary", {"act": "add", "k": "bp", "text": "120/80"})
+        b = bot.build("1:x").bot; await b.send_message(w, "📅 Напоминаю о визите"); assert "Напоминаю" in str((await x.get("feed"))[1]["items"]) and (await x.post("unlink"))[0] == 400
+        await go(); assert bot.db.link_uid("yandex", "77") == w and (await x.get("me"))[1]["credits"] == 1050                 # второй вход: тот же человек, без второго подарка
+        x.c.session.cookie_jar.clear(); await x.post("tg", {"data": init_data(1)}); await x.get("me"); assert "#more" in await go(link=True)      # из Telegram подключает тот же Яндекс
+        a = bot.db.user(1); assert a["credits"] == 1050 and bot.db.plan(1) == "pro" and bot.db.link_uid("yandex", "77") == 1 and len(bot.db.diary(1)) == 1 and bot.db.prefs(w) == {} and (await x.get("me"))[1]["linked"] == ["yandex"]
+        x.c.session.cookie_jar.clear(); await go(); assert (await x.get("me"))[1]["tg"]                                           # теперь Яндекс открывает кабинет Telegram
+        x.c.session.cookie_jar.clear(); await x.post("tg", {"data": init_data(3)}); await x.get("me"); assert "ya-busy" in await go(link=True) and bot.db.link_uid("yandex", "77") == 1
+    site(f)
+
+def test_voice_on_site():
+    async def f(x):
+        await x.enter(); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); fake("Давно болит? [[ГОТОВО]]"); bot.ai.audio = N(transcriptions=N(create=AsyncMock(return_value=N(text="болит колено"))))
+        h = {"h": {"Content-Type": "application/octet-stream"}}; assert (await x.post("voice", data=b"<html>", **h))[0] == 400
+        assert (await x.post("voice", data=b"\x1aE\xdf\xa3" + b"0" * 50, **h))[0] == 200; d = str((await x.wait())["items"]); assert "🎙 болит колено" in d and "Давно болит" in d and bot.ai.audio.transcriptions.create.call_args.kwargs["file"].name == "voice.webm"
+    site(f)
