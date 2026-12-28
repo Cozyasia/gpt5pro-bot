@@ -5,7 +5,7 @@ import core, pay
 env = os.environ.get
 VER, DATE = 2026122802, "28.12.2026"
 WHO, INN, ADDR = env("LEGAL_NAME", "Алдуненков Сергей Сергеевич, самозанятый (плательщик налога на профессиональный доход)").strip(), env("LEGAL_INN", "").strip(), env("LEGAL_ADDRESS", "").strip()
-MAIL = env("LEGAL_EMAIL", "aldunenkov@mail.ru").strip()   # реквизиты взяты из опубликованного соглашения Neyronix, ИНН задаётся в DOCTOR_LEGAL_INN
+MAIL = env("LEGAL_EMAIL", "aldunenkov@gmail.com").strip()   # реквизиты взяты из опубликованного соглашения Neyronix, ИНН задаётся в DOCTOR_LEGAL_INN
 _L = "https://www.consultant.ru/document/cons_doc_LAW_%s/"
 ZPP, GK, PD, MED = (f"[{t}]({_L % n})" for t, n in (("Закона о защите прав потребителей", 305), ("ГК РФ", 5142), ("152-ФЗ", 61801), ("323-ФЗ", 121895)))
 OWNER = "\n".join(["**Исполнитель и оператор данных**", WHO] + [f"ИНН: {INN}"] * bool(INN) + [f"Адрес: {ADDR}"] * bool(ADDR) + [f"Связь: {MAIL}"])

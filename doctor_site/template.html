@@ -109,22 +109,27 @@ details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px 
 </style>
 <section class="band faq"><div class="in"><h2 id="faq">Частые вопросы</h2>
 <details open><summary>Можно ли верить разбору?</summary><div>Как подсказке, а не как диагнозу. Глубокую расшифровку проверяет второй ИИ, но ошибки всё равно возможны. Окончательный вывод делает врач, который видит вас и всю историю болезни.</div></details>
-<details><summary>Куда попадают мои данные?</summary><div>Документы обрабатывает ИИ на зарубежных серверах, база бота тоже за рубежом. Медкарта и дневник хранятся в зашифрованном виде. Кому и что передаётся, написано в Политике ниже.</div></details>
+<details><summary>Куда попадают мои данные?</summary><div>Документы обрабатывает ИИ на зарубежных серверах, база бота тоже за рубежом. Медкарта и дневник хранятся в зашифрованном виде. Кому и что передаётся, написано в Политике данных: она открывается кнопкой внизу страницы.</div></details>
 <details><summary>Как всё удалить?</summary><div>В боте откройте «Условия и данные» и нажмите «Отозвать согласие и удалить всё». Сообщения в самом чате удалите в Telegram.</div></details>
 <details><summary>Можно прислать анализы мамы или ребёнка?</summary><div>Да, если близкий согласен или вы его законный представитель. Самим пользоваться ботом можно с 18 лет.</div></details>
 <details><summary>Какое нужно фото?</summary><div>Ровное, резкое, без бликов, чтобы читались все цифры. PDF из лаборатории лучше фотографии.</div></details>
-<details><summary>Можно вернуть деньги?</summary><div>Да, за вычетом уже выполненных разборов и других фактических расходов. Отправьте в боте команду /paysupport или напишите на почту внизу страницы.</div></details>
-<h2 id="docs">Документы</h2>
-<details><summary>Пользовательское соглашение</summary><div class="doc">{{OFFER}}</div></details>
-<details><summary>Политика обработки данных</summary><div class="doc">{{PRIV}}</div></details>
+<details><summary>Можно вернуть деньги?</summary><div>Да, за вычетом уже выполненных разборов и других фактических расходов. Отправьте в боте команду /paysupport или напишите на почту из Пользовательского соглашения.</div></details>
 </div></section>
 
 <style>
 .end{background:linear-gradient(100deg,#06202c,#0b6f7d);color:#fff}.end .in{display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between}.end h2{max-width:15em}
-footer{background:#041820;color:#fff;padding:32px max(5vw,16px) 40px;font-size:15px}footer .in{display:grid;gap:14px}footer strong{font-size:18px;font-weight:600}
+footer{background:#041820;color:#fff;padding:28px max(5vw,16px) 32px}footer .in{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;justify-content:space-between}footer small{font-size:14px;color:#a9cdd4}
+#law{min-height:48px;padding:10px 22px;border:1.5px solid #3fe6df;border-radius:10px;background:none;color:#fff;font:600 16px/1.3 "Golos Text",sans-serif;cursor:pointer}#law:hover{background:#0a3442}
+dialog{width:min(760px,100%);max-width:100%;max-height:100dvh;height:min(860px,100dvh);margin:auto;padding:0;border:0;background:var(--bg);color:var(--ink);overflow:hidden}dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#041820cc}
+.bar2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 22px;background:#06202c;color:#fff}.bar2 h2{font-size:19px}#shut{flex:none;width:48px;height:48px;border:0;background:none;color:#fff;font-size:34px;line-height:1;cursor:pointer}
+.body{overflow-y:auto;padding:22px}.body p{margin-bottom:14px;overflow-wrap:anywhere}
 </style>
 <section class="band end"><div class="in"><h2>Анализы уже на руках? Отправьте их доктору</h2><a class="btn" href="https://t.me/doctor_puls_bot?start=site">Открыть в Telegram</a></div></section>
-<footer><div class="in"><strong>Имеются противопоказания, необходима консультация специалиста. 18+</strong><span>Бот не медицинская организация и не медицинское изделие.</span><span>{{WHO}}<br>Почта: <a href="mailto:{{MAIL}}">{{MAIL}}</a></span><span><a href="#docs">Соглашение и политика данных</a></span></div></footer>
+<footer><div class="in"><button type="button" id="law">Пользовательское соглашение</button><small>18+. Имеются противопоказания, необходима консультация специалиста.</small></div></footer>
+<dialog id="docs" aria-labelledby="dt"><div class="bar2"><h2 id="dt">Соглашение и данные</h2><button type="button" id="shut" aria-label="Закрыть">×</button></div><div class="body">
+<p>{{WHO}}<br>Почта: <a href="mailto:{{MAIL}}">{{MAIL}}</a></p><p>Бот не медицинская организация и не медицинское изделие.</p>
+<details><summary>Пользовательское соглашение</summary><div class="doc">{{OFFER}}</div></details>
+<details><summary>Политика обработки данных</summary><div class="doc">{{PRIV}}</div></details></div></dialog>
 
 <script>{
 const D=[
@@ -137,6 +142,7 @@ const R=document.getElementById('rows'),S=document.getElementById('say');
 R.innerHTML=D.map((d,i)=>`<button type="button" id="r${i}" class="${d[4]==='В норме'?'':'out'}"><b>${d[0]}</b><span class="${d[4]==='В норме'?'':'out'}"><b>${d[1]}</b></span><span class="rng"><span class="bar" style="display:block"><i></i><u style="left:${d[3]}%"></u></span><small>норма ${d[2]}</small></span></button>`).join('');
 const show=i=>{const d=D[i];[...R.children].forEach((b,j)=>b.setAttribute('aria-pressed',j===i));S.innerHTML=`<h3>${d[0]}: ${d[4].toLowerCase()}</h3><p>${d[5]}</p><q><b>Обсудить с врачом</b>${d[6]}</q>`};
 [...R.children].forEach((b,i)=>b.addEventListener('click',()=>{show(i);if(innerWidth<=800)S.scrollIntoView({block:'nearest'})}));show(1);
+const L=document.getElementById('docs');document.getElementById('law').addEventListener('click',()=>L.showModal());document.getElementById('shut').addEventListener('click',()=>L.close());L.addEventListener('click',e=>{if(e.target===L)L.close()});
 const v=document.getElementById('pulse'),A=[148,144,146,139,135,131,128],B=[94,92,93,89,87,84,82],W=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
 const draw=()=>{const w=v.clientWidth,h=270,x=i=>34+i*(w-62)/6,y=n=>h-34-(n-70)*(h-60)/85,l=(a,c)=>`<polyline fill="none" stroke="${c}" stroke-width="4" stroke-linejoin="round" points="${a.map((n,i)=>x(i)+','+y(n)).join(' ')}"/>`+a.map((n,i)=>`<circle cx="${x(i)}" cy="${y(n)}" r="5" fill="${c}"/>`+(i%6?'':`<text x="${x(i)}" y="${y(n)-13}" text-anchor="middle" style="fill:${c};font-weight:600;font-size:16px">${n}</text>`)).join('');
 v.innerHTML=l(A,'#ff8593')+l(B,'#3fe6df')+W.map((t,i)=>`<text x="${x(i)}" y="${h-8}" text-anchor="middle">${t}</text>`).join('')+`<text x="${x(3)}" y="${y(A[3])-16}" text-anchor="middle">верхнее</text><text x="${x(3)}" y="${y(B[3])-16}" text-anchor="middle">нижнее</text>`};
