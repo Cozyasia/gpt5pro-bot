@@ -15,7 +15,7 @@ ITEMS = {
 YOO = "https://api.yookassa.ru/v3/payments"
 CRYPTO = env("CRYPTO_PAY_API_URL", "https://pay.crypt.bot/api")
 
-TG_ALL = env("TG_PAY", "stars") == "all"      # Telegram требует звёзды для цифровых услуг; all вернёт в бот карту и криптовалюту
+TG_ALL = env("TG_PAY", "all") != "stars"      # решение владельца: в Telegram все три способа. DOCTOR_TG_PAY=stars оставит только звёзды, как требует Telegram
 def yoo_on(): return bool(env("YOO_SHOP_ID") and env("YOO_SECRET_KEY"))
 def crypto_on(): return bool(env("CRYPTO_PAY_API_TOKEN"))
 def _auth(): return (env("YOO_SHOP_ID"), env("YOO_SECRET_KEY"))

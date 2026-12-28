@@ -547,10 +547,11 @@ async def shop(u, lead=""):
     if p: till = till.replace(p.title(), names[p])
     head = (lead + "\n\n" if lead else "") + f"💎 Баланс: {a['credits']} кредитов{till}\nГлубокая расшифровка: {PRICE}, остальное: {SMALL}"
     if isinstance(u.effective_message, web.Msg): await u.effective_message.reply_text(head, reply_markup=kb([("💎 Пополнить", "bal")])); return     # на сайте цены на своём экране
-    cost = lambda k: f"{I[k]['stars']} ⭐" + (f" или {I[k]['rub']} ₽" if pay.TG_ALL else "")
+    cost = lambda k: (f"{I[k]['rub']} ₽ или " if pay.TG_ALL else "") + f"{I[k]['stars']} ⭐"
+    tag = lambda k: f"{I[k]['rub']} ₽" if pay.TG_ALL else f"{I[k]['stars']} ⭐"
     await u.effective_message.reply_text(head + f"\n\n💙 Плюс, {cost('plus')} на 30 дней: {I['plus']['credits']} кредитов, медкарта, динамика показателей\n"
         f"👑 Про, {cost('pro')} на 30 дней: {I['pro']['credits']} кредитов, медкарта для всей семьи\n\nКредиты не сгорают. Автосписаний нет.\n⭐ это звёзды Telegram. Если их не хватает, Telegram предложит докупить при оплате.",
-        reply_markup=kb([(f"💙 Плюс · {I['plus']['stars']} ⭐", "buy:plus"), (f"👑 Про · {I['pro']['stars']} ⭐", "buy:pro")], *[[(f"🪙 {I[k]['title']} · {I[k]['stars']} ⭐", f"buy:{k}")] for k in ("c100", "c300", "c1000")]))
+        reply_markup=kb([(f"💙 Плюс · {tag('plus')}", "buy:plus"), (f"👑 Про · {tag('pro')}", "buy:pro")], *[[(f"🪙 {I[k]['title']} · {tag(k)}", f"buy:{k}")] for k in ("c100", "c300", "c1000")]))
 
 async def stars_invoice(m, uid, item, bot):
     oid, f = pay.stars_order(db, uid, item)
@@ -587,8 +588,8 @@ async def pay_button(u, c, d):
     elif key == "pay" and arg.startswith("stars:") and arg[6:] in pay.ITEMS: await stars_invoice(m, uid, arg[6:], c.bot)
     elif key == "pay" and not pay.TG_ALL: await shop(u, "Теперь здесь оплата звёздами Telegram.")
     elif key == "buy" and arg in pay.ITEMS:
-        rows = [[("⭐ Звёзды Telegram", f"pay:stars:{arg}")]] + ([[("💳 Карта или СБП (ЮKassa)", f"pay:yoo:{arg}")]] if pay.yoo_on() else []) + ([[("₿ Криптовалюта (CryptoBot)", f"pay:crypto:{arg}")]] if pay.crypto_on() else [])
-        await m.reply_text(f"{pay.ITEMS[arg]['title']}: {pay.ITEMS[arg]['rub']} ₽\nКак оплатить?" if rows else "Оплата скоро появится.", reply_markup=kb(*rows, [("⬅️ Назад", "bal")]))
+        rows = [[(f"⭐ Звёзды Telegram · {pay.ITEMS[arg]['stars']}", f"pay:stars:{arg}")]] + ([[("💳 Карта или СБП (ЮKassa)", f"pay:yoo:{arg}")]] if pay.yoo_on() else []) + ([[("₿ Криптовалюта (CryptoBot)", f"pay:crypto:{arg}")]] if pay.crypto_on() else [])
+        await m.reply_text(f"{pay.ITEMS[arg]['title']}: {pay.ITEMS[arg]['rub']} ₽ или {pay.ITEMS[arg]['stars']} ⭐\nКак оплатить?", reply_markup=kb(*rows, [("⬅️ Назад", "bal")]))
     elif key == "pay":
         prov, _, item = arg.partition(":")
         if item not in pay.ITEMS or not {"yoo": pay.yoo_on, "crypto": pay.crypto_on}.get(prov, lambda: False)(): return

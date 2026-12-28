@@ -205,7 +205,7 @@ async def me(req):
     return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": time.strftime("%d.%m.%Y", time.localtime(a["until"])) if p and uid != B.OWNER else "",
         "consent": s.consent, "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ASK.split("\n\n", 1)[1], "thai": a["country"] == "th", "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
         "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
-        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL})
+        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL})
 
 @R.get("/doctor/api/legal/{k}")
 async def law(req):

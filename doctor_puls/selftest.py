@@ -111,7 +111,7 @@ def test_pay(prov, monkeypatch):
         async def get(s, url, **k):
             return R({"status": "succeeded" if st["paid"] else "pending", "amount": {"value": st["sum"], "currency": "RUB"}, "metadata": {"order": ref["o"]}} if prov == "yoo"
                      else {"result": {"items": [{"invoice_id": 7, "status": "paid" if st["paid"] else "active", "amount": st["sum"], "fiat": "RUB", "payload": ref["o"]}]}})
-    monkeypatch.setattr(pay.httpx, "AsyncClient", H); monkeypatch.setattr(pay, "TG_ALL", True)
+    monkeypatch.setattr(pay.httpx, "AsyncClient", H)
     press("ok"); press(f"pay:{prov}:c100"); o = ref["o"]
     assert "не пришла" in all_text(press("chk:" + o)); assert not texts(press("chk:" + o, 3))
     st.update(paid=True, sum="1.00"); press("chk:" + o); assert bot.db.user(1)["credits"] == 50
@@ -494,7 +494,8 @@ def pay_msg(oid, uid=1, n=90, charge="ch1", cur="XTR"):
     u = upd(uid); u.effective_message.successful_payment = N(invoice_payload=oid, currency=cur, total_amount=n, telegram_payment_charge_id=charge); asyncio.run(bot.stars_paid(u, CTX)); return u
 def pre(oid, uid=1, n=90):
     q = N(invoice_payload=oid, currency="XTR", total_amount=n, from_user=N(id=uid), answer=AsyncMock()); asyncio.run(bot.pre_checkout(N(pre_checkout_query=q), CTX)); return q.answer.call_args.kwargs["ok"]
-def test_stars_pay_once_and_refund():
+def test_stars_pay_once_and_refund(monkeypatch):
+    monkeypatch.setattr(pay, "TG_ALL", False)
     CTX.bot.send_invoice, CTX.bot.refund_star_payment = AsyncMock(), AsyncMock(); press("ok")
     t = all_text(press("bal")); assert "360 ⭐" in t and "₽" not in t; press("buy:c100"); k = CTX.bot.send_invoice.call_args; oid = order_id(k)
     assert k.kwargs["currency"] == "XTR" and k.kwargs["provider_token"] == "" and k.kwargs["prices"][0].amount == 90
@@ -509,7 +510,14 @@ def test_stars_pay_once_and_refund():
     assert "звёздами" in all_text(press("pay:yoo:c100")); press("buy:plus"); o = order_id(CTX.bot.send_invoice.call_args); pay_msg(o, n=360, charge="p"); assert bot.db.plan(1) == "plus"
     CTX.args = [o]; asyncio.run(bot.refund(upd(9), CTX)); CTX.args = []; assert bot.db.plan(1) != "plus"
 
-def test_stars_in_miniapp():
+def test_all_three_ways_in_telegram(monkeypatch):
+    for k in ("YOO_SHOP_ID", "YOO_SECRET_KEY", "CRYPTO_PAY_API_TOKEN"): monkeypatch.setenv(k, "x")
+    CTX.bot.send_invoice = AsyncMock(); press("ok"); t = all_text(press("bal")); assert "390 ₽ или 360 ⭐" in t
+    u = press("buy:plus"); d = [r[0].callback_data for r in u.effective_message.reply_text.call_args.kwargs["reply_markup"].inline_keyboard]; assert d[:3] == ["pay:stars:plus", "pay:yoo:plus", "pay:crypto:plus"]
+    press("pay:stars:plus"); assert CTX.bot.send_invoice.call_args.kwargs["prices"][0].amount == 360
+
+def test_stars_in_miniapp(monkeypatch):
+    monkeypatch.setattr(pay, "TG_ALL", False)
     async def f(x):
         await x.enter(); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); x.web.TG.create_invoice_link = AsyncMock(return_value="https://t.me/$abc")
         r = (await x.post("pay", {"item": "c100", "by": "stars", "tg": True}))[1]; assert r["url"] == "https://t.me/$abc" and bot.db.order(r["id"])["stars"] == 90
