@@ -57,6 +57,19 @@ def test_closed_and_consent():
     assert "закрытый тест" in all_text(say("привет", 2))
     cr = fake("x"); u = say("болит"); assert u.effective_message.reply_photo.called and not cr.called
 
+def test_language_from_site():
+    def go(uid, *a):
+        u = upd(uid); u.effective_message.reply_photo = AsyncMock(return_value=N(photo=[])); asyncio.run(bot.start(u, N(args=list(a), bot=CTX.bot))); return u
+    bot.ASK_LANG = True; seen = []; real = bot.allowed
+    async def spy(u, code=""): r = await real(u, code); seen.append(bot.i18n.LANG.get()); return r
+    bot.allowed = spy
+    try:
+        go(2, "site_en"); assert seen == ["en"] and not bot.db.prefs(2)                     # закрытый тест: отвечаем по-английски, запись не создаём
+        go(1, "site_en"); assert bot.lang(1) == "en" and bot.db.user(1)["credits"] == 50     # подарок на месте, язык не переспрашиваем
+        bot.db.set(3, "lang", "ru") if bot.db.user(3, 50) else 0; go(3, "site_en"); assert bot.lang(3) == "ru"
+        go(4, "site_xx"); assert seen[-1] == "ru"
+    finally: bot.allowed = real
+
 def test_paid_report():
     press("ok"); assert bot.db.user(1)["credits"] == 50
     cr = fake("Сколько лет? [[ГОТОВО]]"); u = say("давит в груди")

@@ -555,7 +555,7 @@ def translate_app():
     out = r_.sub(r"/\*.*?\*/", "", js_, flags=r_.S); out = r_.sub(r"'((?:[^'\\\n]|\\.)*)'", one, out)
     out = r_.sub(r"`((?:[^`\\]|\\.)*)`", lambda m: "`" + i18n.tr(m[1], "en", "") + "`" if cy.search(m[1]) else m[0], out)
     out = out.replace("['card','Medical record']", "['card','Records']").replace("const LNG='ru'", "const LNG='en'").replace("String(x).replace('.',',')", "String(x)").replace(".toFixed(2).replace('.',',')", ".toFixed(2)")
-    return {"ru": {"app.js": js_, "app.html": page_}, "en": {"app.js": out, "app.html": i18n.tr(page_, "en", "").replace('lang="ru"', 'lang="en"')}}
+    return {"ru": {"app.js": js_, "app.html": page_}, "en": {"app.js": out.replace("?start=web", "?start=web_en"), "app.html": i18n.tr(page_, "en", "").replace('lang="ru"', 'lang="en"')}}
 APP = translate_app()
 @R.get("/doctor/{f}")
 async def static(req):

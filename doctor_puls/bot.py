@@ -138,22 +138,25 @@ def country(uid): return db.prefs(uid).get("country") or ""
 def lang(uid): return db.prefs(uid).get("lang") or "ru"
 def plan(uid): return "pro" if uid == OWNER else db.plan(uid)
 
-async def allowed(u: Update):
+async def allowed(u: Update, code=""):
     uid = u.effective_user.id
     if u.effective_chat.type != "private": return False
-    i18n.enter(db.prefs(uid))
+    p = db.prefs(uid); i18n.enter({**p, "lang": code} if code else p)
     if OPEN or uid == OWNER or uid in ALLOWED: return True
     await u.effective_message.reply_text(f"Идёт закрытый тест. Ваш ID: {uid}. Передайте его владельцу бота.")
     return False
 
 ASK_LANG = True
 async def lang_menu(m): await m.reply_text("🌐 Выберите язык\nChoose your language", reply_markup=kb([(v, "lang:" + k) for k, v in i18n.LANGS.items()]))
-async def set_lang(u, code):
-    uid, m = u.effective_user.id, u.effective_message
-    db.user(uid, BONUS); db.set(uid, "lang", code); i18n.enter(db.prefs(uid)); bot = u.get_bot() if hasattr(u, "get_bot") else None
-    if web.URL and bot and not isinstance(m, web.Msg):
+async def menu_button(u):
+    bot = u.get_bot() if hasattr(u, "get_bot") else None; uid = u.effective_user.id
+    if web.URL and bot and not isinstance(u.effective_message, web.Msg):
         try: await bot.set_chat_menu_button(chat_id=uid, menu_button=MenuButtonWebApp(i18n.tr("Кабинет"), WebAppInfo(web.URL + "/app")))
         except Exception as e: log.warning("menu button: %s", type(e).__name__)
+async def set_lang(u, code):
+    uid, m = u.effective_user.id, u.effective_message
+    db.user(uid, BONUS); db.set(uid, "lang", code); i18n.enter(db.prefs(uid))
+    await menu_button(u)
     s = sess(uid); agreed(uid, s)
     if s.consent: await m.reply_text("✅ Язык: русский" if code == "ru" else "✅ Language: English", reply_markup=MENU)
     else: await ask_consent(u)
@@ -177,10 +180,14 @@ async def ready(u):
     return s
 
 async def start(u, c):
-    if web.URL and getattr(c, "args", None) == ["web"]:     # пришёл с сайта за входом
+    src, _, code = "".join(getattr(c, "args", None) or [])[:20].partition("_"); uid = u.effective_user.id   # site, site_en, web, web_en
+    code = code if code in i18n.LANGS and not db.prefs(uid).get("lang") else ""                             # выбранный человеком язык не меняем
+    if not await allowed(u, code): return
+    if code: db.user(uid, BONUS); db.set(uid, "lang", code); await menu_button(u); i18n.enter(db.prefs(uid))
+    if web.URL and src == "web":                             # пришёл с сайта за входом
         if await ready(u): await site(u)
         return
-    if await allowed(u): await ask_consent(u)
+    await ask_consent(u)
 
 def take_limit(uid):
     global day

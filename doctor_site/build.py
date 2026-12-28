@@ -9,7 +9,7 @@ def make(L):
     i18n.LANG.set(L); en = L == "en"; doc = lambda k: "\n".join(legal.pages(k)).split("\n", 1)[1]
     items = "".join(f"<li><span>{v['title']}" + (f"<small>{NOTE[k]}</small>" if k in NOTE else "") + f"</span><b>{v['stars']} ⭐</b></li>" if en else f"<li><span>{v['title']}" + (f"<small>{NOTE[k]}</small>" if k in NOTE else "") + f"</span><b>{v['rub']} ₽</b></li>" for k, v in pay.ITEMS.items())
     s = T.replace("{{ITEMS}}", items)
-    if en: s = i18n.tr(s, "en", "", RULES).replace('lang="ru"', 'lang="en"')
+    if en: s = i18n.tr(s, "en", "", RULES).replace('lang="ru"', 'lang="en"').replace("?start=site", "?start=site_en")
     who = legal_en.owner(legal.WHO) if en else legal.WHO
     for a, b in (("{{OFFER}}", doc("offer")), ("{{PRIV}}", doc("priv")), ("{{WHO}}", who), ("{{MAIL}}", legal.MAIL)): assert a in s; s = s.replace(a, b)
     assert "{{" not in s and not (en and re.search("[А-Яа-яЁё]", s)), re.findall("[А-Яа-яЁё]+", s)[:20]
