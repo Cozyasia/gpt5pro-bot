@@ -670,6 +670,8 @@ def test_articles_and_counter(monkeypatch):
             r = await x.c.get(p, headers=own); t = await r.text(); c = r.headers["Content-Security-Policy"]
             assert "X-Robots-Tag" not in r.headers and "mc.yandex.ru" in c and "ym(12345678,'init'" in t and 'yandex-verification" content="abc12345"' in t and f'rel="canonical" href="https://doctorpuls.ru{p}"' in t, p
         assert "cookie Яндекс Метрики" in await (await x.c.get("/", headers=own)).text()
+        assert (await x.c.get("/doctor/", headers={"Host": "x.onrender.com"}, allow_redirects=False)).status == 302
+        for p in ("/", "/articles", "/doctor/app"): assert (await x.c.get(p, headers={"Host": "x.onrender.com", "X-Doctor-Front": "1", "Accept-Language": "ru"}, allow_redirects=False)).status == 200, p
         r = await x.c.get("/doctor/app", headers=own); assert "yandex" not in r.headers["Content-Security-Policy"] and "metrika" not in (await r.text()).lower()
         assert "<loc>https://doctorpuls.ru/articles/povyshen-ttg</loc>" in await (await x.c.get("/sitemap.xml", headers=own)).text()
     site(g)

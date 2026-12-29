@@ -113,7 +113,7 @@ def bad(t, code=400): return js({"error": t}, status=code)
 
 @web.middleware
 async def guard(req, handler):
-    if OWN and req.method == "GET" and req.host.split(":")[0] != HOST and not req.path.startswith("/doctor/api/"):      # со старого адреса и с www ведём на свой домен
+    if OWN and req.method == "GET" and req.host.split(":")[0] != HOST and req.headers.get("X-Doctor-Front") != "1" and not req.path.startswith("/doctor/api/"):      # со старого адреса и с www ведём на свой домен
         raise web.HTTPFound(ROOT + (req.path_qs if req.path.startswith("/doctor/app") or not req.path.startswith("/doctor") else "/"))
     api = req.path.startswith("/doctor/api/"); i18n.enter({"lang": req.headers["X-Lang"] if req.headers.get("X-Lang") in i18n.LANGS else page_lang(req)})
     try:
