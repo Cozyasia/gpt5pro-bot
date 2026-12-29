@@ -1,8 +1,8 @@
 """Общее для базы в России и бота: что можно вызывать и как передаются данные."""
 import base64, hashlib, sqlite3
 READ = {"prefs", "user", "plan", "web_get", "accepted", "linked", "link_uid", "order", "profiles", "used_profiles"}       # можно помнить: пишет только один бот
-FRESH = {"pending", "stats", "docs", "doc", "diary", "reminders", "dec"}                                                   # читают, но всегда заново
-WRITE = {"link", "unlink", "new_web", "merge", "post", "mail", "drug_web", "give", "hold", "settle", "release_all", "new_order", "bind", "cancel", "charge", "refunded", "paid", "set", "open_card",
+FRESH = {"secret", "pending", "stats", "docs", "doc", "diary", "reminders", "dec"}                                                   # читают, но всегда заново
+WRITE = {"join", "set_secret", "link", "unlink", "new_web", "merge", "post", "mail", "drug_web", "give", "hold", "settle", "release_all", "new_order", "bind", "cancel", "charge", "refunded", "paid", "set", "open_card",
          "add_profile", "rename", "put_draft", "take_draft", "choose", "add_doc", "del_doc", "web_add", "web_del", "web_out", "accept", "del_card", "diary_add", "diary_pop", "diary_clear", "remind", "visit_add", "remind_del", "due"}
 METHODS = READ | FRESH | WRITE
 def pack(v):

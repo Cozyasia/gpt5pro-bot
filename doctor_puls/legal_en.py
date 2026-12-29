@@ -44,7 +44,7 @@ Version of {DATE}. This is a translation. If it differs from the Russian version
 • not to delay seeing a doctor or calling an ambulance because of the bot's answer;
 • to give accurate information: age, pregnancy, allergies, conditions, medicines;
 • to check contraindications in the leaflet and with a doctor or pharmacist;
-• to protect access to your Telegram: actions from your account are treated as yours.
+• to protect access to your Telegram and your account password: actions from your account are treated as yours.
 5.3. By sending another person's documents you confirm that you have their consent or are their legal representative (parent, guardian). You are responsible if you do not have this right. If the Provider suffers losses because of this, it may claim them under the law.
 5.4. You may not: present the bot's answers as a doctor's opinion, use them to treat other people or for the work of a clinic, insurance or hiring decisions, resell access, hack or overload the bot, or send illegal materials.
 
@@ -91,6 +91,7 @@ Version of {DATE}. This is a translation, the Russian version prevails unless th
 
 **1. What data**
 • Telegram ID, name and username provided by Telegram, the chosen language, country mark and time zone.
+• If you created an account on the website: email, fingerprints of the password and of the recovery code (the password itself is not stored), registration date. The IP address is used in server memory to protect against password guessing and is not written to the database; the hosting provider keeps addresses in its own logs.
 • If you sign in with Yandex: your Yandex ID account number and name.
 • Everything you send: messages, voice messages, photos, PDF files. They may contain names, age, tests, diagnoses, scans and medicines. The law treats health data as a special category (Article 10 of the {PD}).
 • The medical record, diary and reminders, if you created them.
@@ -114,6 +115,7 @@ The bot does not target advertising using your health data and does not sell dat
 The USA and Singapore may not provide the same level of data protection as your country. If this does not suit you, do not use the bot.
 
 **4. How long it is kept**
+• Email and password fingerprint: while the account exists. To delete them too, write to {MAIL}.
 • The chat in the bot's memory: up to {HOURS} h without activity or until the /delete command.
 • A report put aside until payment: 2 days.
 • The medical record, diary and reminders: until you delete them or withdraw consent. Past reminders are deleted automatically.
@@ -138,9 +140,9 @@ Version of {DATE}. A separate document under Articles 9 and 10 of the {PD}. This
 
 By tapping “✅ I agree, start”, I freely, of my own will and in my own interest allow the operator to process my personal data.
 
-**Who I am:** the owner of the Telegram account from which the button is tapped.
+**Who I am:** the owner of the Telegram account or website account from which the button is tapped.
 
-**What data:** Telegram ID, name and username; full name, age, sex; messages, voice messages, photos and documents; health data: symptoms, diagnoses, tests, scans, medicines, allergies, diary values, visit dates.
+**What data:** Telegram ID, name and username; email, if I sign in with it; full name, age, sex; messages, voice messages, photos and documents; health data: symptoms, diagnoses, tests, scans, medicines, allergies, diary values, visit dates.
 
 **Purpose:** informational reports with the help of AI, a medical record, a diary and reminders.
 

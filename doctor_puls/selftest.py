@@ -698,6 +698,34 @@ def test_yandex_login_link_and_merge(monkeypatch):
         x.c.session.cookie_jar.clear(); await x.post("tg", {"data": init_data(3)}); await x.get("me"); assert "ya-busy" in await go(link=True) and bot.db.link_uid("yandex", "77") == 1
     site(f)
 
+def test_mail_account(monkeypatch):
+    async def f(x):
+        web, A = x.web, {"mail": " Anna@Mail.ru ", "pw": "sinij-kit-42"}; web.tries.clear(); web.gifts.clear(); web.TG.token = "1:tok"; out = lambda: x.c.session.cookie_jar.clear()
+        assert (await x.post("join", A))[0] == 403; monkeypatch.setattr(bot, "OPEN", True)                          # закрытый тест
+        for b in ({"mail": "anna", "pw": "sinij-kit-42"}, {"mail": "a@b.ru", "pw": "short"}, {"mail": "a@b.ru", "pw": "12345678"}, {"mail": "a@b.ru", "pw": "aaaaaaaaa"}): assert (await x.post("join", b))[0] == 400, b
+        s, r = await x.post("join", A); w = bot.db.link_uid("mail", "anna@mail.ru"); assert s == 200 and r["gift"] == 50 and re.fullmatch(r"(\w{4}-){3}\w{4}", r["code"]) and w >= Store.WEB
+        with bot.db.db() as c: raw = str([tuple(v) for v in c.execute("SELECT * FROM passwords")]); assert "sinij" not in raw and r["code"] not in raw and r["code"].replace("-", "") not in raw
+        m = (await x.get("me"))[1]; assert m["credits"] == 50 and not m["tg"] and m["email"] == "anna@mail.ru" and not m["consent"] and (await x.post("say", {"text": "болит"}))[0] == 403
+        await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); assert (await x.get("me"))[1]["consent"]
+        assert (await x.post("card", {"act": "open"}))[0] in (200, 400); out(); assert (await x.post("join", A))[0] == 400 and (await x.get("me"))[0] == 401
+        assert (await x.post("enter", {**A, "pw": "ne-tot-parol"}))[0] == 400 and (await x.post("enter", {"mail": "net@mail.ru", "pw": "x"}))[1] == (await x.post("enter", {**A, "pw": "x"}))[1]
+        assert (await x.post("enter", A))[0] == 200 and (await x.get("me"))[1]["credits"] == 50
+        assert (await x.post("password", {"mail": "anna@mail.ru", "old": "net", "pw": "novyj-parol-7"}))[0] == 400; s, r2 = await x.post("password", {"mail": "anna@mail.ru", "old": A["pw"], "pw": "novyj-parol-7"}); assert s == 200 and (await x.get("me"))[0] == 200
+        out(); assert (await x.post("enter", A))[0] == 400 and (await x.post("reset", {**A, "code": r["code"]}))[0] == 400                    # прежние пароль и код больше не действуют
+        s, r3 = await x.post("reset", {**A, "code": r2["code"].lower()}); assert s == 200 and r3["code"] != r2["code"] and (await x.get("me"))[1]["email"]; out(); assert (await x.post("reset", {**A, "code": r2["code"]}))[0] == 400
+        o = bot.db.new_order(w, "pro", 790, "yoo"); bot.db.bind(o, "em"); bot.db.paid(o, pay.ITEMS)                                        # купили на сайте, потом пришли из Telegram
+        await x.post("tg", {"data": init_data(1)}); await x.get("me"); assert (await x.post("enter", {**A, "link": True}))[0] == 200; m = (await x.get("me"))[1]
+        assert m["tg"] and m["credits"] == 1050 and m["plan"] == "pro" and m["email"] == "anna@mail.ru" and bot.db.link_uid("mail", "anna@mail.ru") == 1
+        out(); assert (await x.post("enter", A))[0] == 200 and (await x.get("me"))[1]["tg"]; out()                                        # почта открывает общий кабинет
+        await x.post("tg", {"data": init_data(3)}); assert (await x.post("enter", {**A, "link": True}))[0] == 400; s, q = await x.post("join", {"mail": "tri@mail.ru", "pw": "zhyolty-dom-3", "link": True}); assert s == 200 and q["code"] and bot.db.link_uid("mail", "tri@mail.ru") == 3
+        out(); assert (await x.post("join", {"mail": "z@mail.ru", "pw": "zhyolty-dom-3", "link": True}))[0] == 401
+        web.tries.clear()
+        for i in range(8): assert (await x.post("enter", {**A, "pw": f"nn{i}"}))[0] == 400
+        assert (await x.post("enter", A))[0] == 429; web.tries.clear(); web.gifts.clear(); g = []
+        for i in range(5): out(); g.append((await x.post("join", {"mail": f"r{i}@mail.ru", "pw": "zelyony-les-5"}))[1]["gift"])
+        assert g == [50, 50, 50, 0, 0] and (await x.get("me"))[1]["credits"] == 0                                                          # подарки роботам не раздаём
+    site(f)
+
 def test_voice_on_site():
     async def f(x):
         await x.enter(); await x.post("button", {"d": "ok"}); await x.post("button", {"d": "okd"}); fake("Давно болит? [[ГОТОВО]]"); bot.ai.audio = N(transcriptions=N(create=AsyncMock(return_value=N(text="болит колено"))))

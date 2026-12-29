@@ -39,3 +39,10 @@ table{border-collapse:collapse;width:100%;font-size:16px}td{padding:9px 6px 9px 
 
 .gate details>div{display:grid;gap:14px;padding-top:12px}.gate summary{min-height:48px;display:grid;place-items:center;color:var(--cy);cursor:pointer}.gate a.b{color:#04202a;text-decoration:none}
 .send .b[disabled],.send textarea:disabled{opacity:1}
+
+/* почта и пароль */
+.mf{display:grid;gap:14px;text-align:left}.mf label{display:grid;gap:6px;font-weight:600;font-size:16px}.mf .b{margin-top:2px}.er{color:var(--red);font-weight:600}.er:empty{display:none}.ln{min-height:44px;padding:0;border:0;background:none;color:var(--acc);text-decoration:underline;justify-self:start}
+.gate input.f{text-align:left;font-size:18px;letter-spacing:0;text-transform:none}.gate input.f[name=code]{text-transform:uppercase}.gate .ln{color:var(--cy)}.gate>div>.ln{justify-self:center}.gate .er{color:#ff9aa5}.gate .or{color:#a3c4cb;font-size:15px}
+.sw{display:grid;grid-template-columns:1fr 1fr;border:1.5px solid #2b6b78;border-radius:10px;overflow:hidden}.sw button{min-height:46px;border:0;background:none;color:#cfe9ed;font-weight:600}.sw [aria-pressed=true]{background:#0c4a58;color:#fff}
+.gate .cd{font:600 22px/1.4 ui-monospace,monospace;color:#fff;background:#041820;border:1.5px solid var(--cy);border-radius:10px;padding:16px 8px;user-select:all}
+.il{padding:0;border:0;background:none;color:var(--cy);text-decoration:underline}

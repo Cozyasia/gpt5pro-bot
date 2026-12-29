@@ -6,7 +6,7 @@
 Вопросы => Questions
 Открыть бота => Open the bot
 Объяснит анализы понятными словами => Your tests explained in plain words
-ИИ-доктор в Telegram. Пришлите фото или PDF, и он расскажет, что значит каждая цифра, назовёт возможные причины и подскажет, что спросить у врача. => An AI doctor in Telegram and in your browser. Send a photo or PDF, and it will tell you what each number means, name possible causes and suggest what to ask your doctor.
+ИИ-доктор прямо на сайте и в Telegram. Пришлите фото или PDF, и он расскажет, что значит каждая цифра, назовёт возможные причины и подскажет, что спросить у врача. => An AI doctor in Telegram and in your browser. Send a photo or PDF, and it will tell you what each number means, name possible causes and suggest what to ask your doctor.
 Расшифровать бесплатно => Explain my tests free
 Дарим 50 кредитов: этого хватит на глубокую расшифровку. => 50 credits as a gift: enough for one in-depth report.
 Робот-доктор в белом халате и шапочке держит сердце и карточку с анализами => Robot doctor in a white coat and cap holding a heart and a test card
@@ -60,7 +60,7 @@
 Куда попадают мои данные? => Where does my data go?
 Документы обрабатывает ИИ на зарубежных серверах, база бота тоже за рубежом. Медкарта и дневник хранятся в зашифрованном виде. Кому и что передаётся, написано в Политике данных: она открывается кнопкой внизу страницы. => Documents are processed by AI on servers in the USA, the bot's database is in Singapore. The medical record and diary are stored encrypted. The Data policy, opened by the button at the bottom of the page, says who receives what.
 Как всё удалить? => How do I delete everything?
-В боте откройте «Условия и данные» и нажмите «Отозвать согласие и удалить всё». Сообщения в самом чате удалите в Telegram. => In the bot open “Terms and data” and tap “Withdraw consent and delete everything”. Delete the messages in the chat itself in Telegram.
+В кабинете на сайте откройте «Ещё», а в боте «Условия и данные», и нажмите «Отозвать согласие и удалить всё». Сообщения в самом чате удалите в Telegram. => On the website open “More”, in the bot open “Terms and data”, and tap “Withdraw consent and delete everything”. Delete the messages in the chat itself in Telegram.
 Можно прислать анализы мамы или ребёнка? => Can I send my mother's or child's tests?
 Да, если близкий согласен или вы его законный представитель. Самим пользоваться ботом можно с 18 лет. => Yes, if your relative agrees or you are their legal representative. You must be 18 or older to use the bot yourself.
 Какое нужно фото? => What kind of photo is needed?
@@ -111,3 +111,5 @@
 1000 кредитов и медкарты на всю семью => 1000 credits and medical records for the whole family
 Войти в кабинет => Sign in
 Или откройте в браузере => Or use it in your browser
+Открыть кабинет => Open my account
+Загрузить анализы => Upload my tests

@@ -60,7 +60,7 @@ def main():
     except OSError: pass
     try: os.nice(5)
     except OSError: pass
-    print("DOCTOR_PULS запуск; оплата:", "ЮKassa" if env["YOO_SHOP_ID"] and env["YOO_SECRET_KEY"] else "-", "CryptoBot" if env["CRYPTO_PAY_API_TOKEN"] else "-", "владелец:", env["OWNER_ID"] != "0", flush=True)
+    print("DOCTOR_PULS запуск; оплата:", "ЮKassa" if env["YOO_SHOP_ID"] and env["YOO_SECRET_KEY"] else "-", "CryptoBot" if env["CRYPTO_PAY_API_TOKEN"] else "-", "владелец:", env["OWNER_ID"] != "0", "вход:", "открыт" if env.get("OPEN_ACCESS") == "1" else "закрытый тест", flush=True)
     wait = 5
     while True:
         t = time.time(); code = subprocess.run([sys.executable, "-u", str(HERE / "bot.py")], env=env, cwd=HERE).returncode

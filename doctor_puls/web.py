@@ -192,6 +192,94 @@ async def tg_login(req):
     if s and s["uid"] == v[0]: return js({"ok": True})
     t = secrets.token_urlsafe(32); B.db.web_add(h(t), *v, LIFE); r = js({"ok": True}); cookie(r, t, LIFE); return r
 
+# --- своя регистрация: почта и пароль
+MAILRX = re.compile(r"[^@\s<>\"']{1,64}@[^@\s<>\"']{1,180}\.[^@\s<>\"'.]{2,24}")
+tries: dict[str, deque] = {}; gifts: deque = deque()
+GIFT_IP, GIFT_DAY = 3, 150                                  # подарков в сутки: на один адрес и всего. Иначе кредиты соберут роботы
+def ip(req):
+    """Адрес посетителя. Через российский сервер его передаёт сам этот сервер."""
+    x = req.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    return h("ip" + ((x if req.headers.get("X-Doctor-Front") == "1" else req.headers.get("CF-Connecting-IP") or x) or req.remote or ""))
+def over(k, limit, span=900, add=True):
+    """Счётчик попыток в памяти."""
+    now = time.time()
+    if len(tries) > 20000: tries.clear()
+    q = tries.setdefault(k, deque())
+    while q and q[0] < now - span: q.popleft()
+    if len(q) >= limit: return True
+    if add: q.append(now)
+    return False
+def gift(req):
+    now = time.time()
+    while gifts and gifts[0] < now - 86400: gifts.popleft()
+    if len(gifts) >= GIFT_DAY or over("gift" + ip(req), GIFT_IP, 86400): return 0
+    gifts.append(now); return B.BONUS
+def scr(p, salt): return hashlib.scrypt(p.encode(), salt=salt, n=2 ** 14, r=8, p=5, maxmem=64 * 2 ** 20, dklen=32)
+async def pw_new(p): salt = secrets.token_bytes(16); return salt.hex() + "$" + (await asyncio.to_thread(scr, p, salt)).hex()
+async def pw_ok(p, stored):
+    salt, good = (stored or "00" * 16 + "$" + "00" * 32).split("$"); return hmac.compare_digest((await asyncio.to_thread(scr, p, bytes.fromhex(salt))).hex(), good) and bool(stored)
+def rescue(): c = "".join(secrets.choice(ABC) for _ in range(16)); return "-".join(c[i:i + 4] for i in range(0, 16, 4)), h("rs" + c)
+def cred(x, new=True):
+    m, p = str(x.get("mail") or "").strip().lower()[:254], str(x.get("pw") or "")
+    if not MAILRX.fullmatch(m): return m, p, "Проверьте адрес почты."
+    if new and len(p) < 8: return m, p, "Пароль слишком короткий. Нужно от 8 символов."
+    if len(p) > 200: return m, p, "Пароль слишком длинный."
+    if new and (p.lower() in (m, m.split("@")[0]) or len(set(p)) < 4 or p in ("12345678", "123456789", "1234567890", "password", "qwertyui", "qwerty123")): return m, p, "Такой пароль легко подобрать. Придумайте другой."
+    return m, p, ""
+def absorb(old, uid):
+    """Кабинет, начатый на сайте, переходит в аккаунт Telegram. False: там сейчас идёт разбор."""
+    f = W.get(old); s = B.S.get(old)
+    if (f and f.tasks) or (s and s.busy): return False
+    drop(old); B.S.pop(old, None); B.db.merge(old, uid, B.BONUS); return True
+def let_in(uid, name, **k): t = secrets.token_urlsafe(32); B.db.web_add(h(t), uid, name, LIFE); r = js({"ok": True, **k}); cookie(r, t, LIFE); return r
+SLOW = "Слишком много попыток. Подождите 15 минут."
+@R.post("/doctor/api/join")
+async def join(req):
+    """Новый кабинет или вход по почте для уже открытого кабинета Telegram."""
+    x = await body(req); uid = who(req)[0] if x.get("link") else 0; m, p, err = cred(x)
+    if err: return bad(err)
+    if not uid and not B.OPEN: return bad("Идёт закрытый тест, кабинет скоро откроется для всех.", 403)
+    if over("join" + ip(req), 10): return bad(SLOW, 429)
+    if B.db.link_uid("mail", m): return bad("Эта почта уже зарегистрирована. Нажмите «Вход».")
+    if uid and "mail" in [v["provider"] for v in B.db.linked(uid)]: return bad("Вход по почте уже подключён.")
+    code, rs = rescue(); hsh = await pw_new(p); n = 0 if uid else gift(req); to = uid or B.db.new_web(n)
+    if not B.db.join(m, to, hsh, rs): return bad("Эта почта уже зарегистрирована. Нажмите «Вход».")
+    if uid: return js({"ok": True, "code": code})
+    L = req.headers.get("X-Lang"); B.db.set(to, "lang", L if L in i18n.LANGS else "ru"); return let_in(to, m.split("@")[0][:40], code=code, gift=n)
+@R.post("/doctor/api/enter")
+async def enter(req):
+    x = await body(req); uid = who(req)[0] if x.get("link") else 0; m, p, err = cred(x, False)
+    if err: return bad(err)
+    if over("m" + m, 8, add=False) or over("in" + ip(req), 40): return bad(SLOW, 429)
+    v = B.db.secret(m)
+    if not await pw_ok(p, v and v["hash"]): over("m" + m, 8); return bad("Почта или пароль не подошли.")
+    if uid:                                                  # из кабинета Telegram подключают кабинет, начатый на сайте
+        if v["uid"] == uid: return js({"ok": True})
+        if v["uid"] < B.db.WEB or uid >= B.db.WEB: return bad("Эта почта уже подключена к другому кабинету.")
+        if not absorb(v["uid"], uid): return bad("В том кабинете идёт разбор. Подождите и повторите.")
+        return js({"ok": True})
+    if not allowed(v["uid"]): return bad("Идёт закрытый тест, кабинет скоро откроется для всех.", 403)
+    return let_in(v["uid"], v["name"])
+@R.post("/doctor/api/reset")
+async def reset(req):
+    """Новый пароль по коду восстановления. Код одноразовый, все прежние входы закрываются."""
+    x = await body(req); m, p, err = cred(x)
+    if err: return bad(err)
+    if over("rs" + m, 8) or over("in" + ip(req), 40): return bad(SLOW, 429)
+    v = B.db.secret(m); got = h("rs" + re.sub(r"[^A-Z0-9]", "", str(x.get("code") or "").upper()))
+    if not v or not hmac.compare_digest(got, v["reset"]): return bad("Почта или код восстановления не подошли.")
+    code, rs = rescue(); B.db.set_secret(m, await pw_new(p), rs); B.db.web_out(v["uid"]); tries.pop("m" + m, None); return let_in(v["uid"], v["name"], code=code)
+@R.post("/doctor/api/password")
+async def password(req):
+    """Смена пароля в кабинете. Остальные устройства выходят."""
+    uid, name = who(req); x = await body(req); mine = next((a for a in [str(x.get("mail") or "").strip().lower()] if B.db.link_uid("mail", a) == uid), "")
+    if not mine: return bad("Почта или пароль не подошли.")
+    m, p, err = cred(x)
+    if err: return bad(err)
+    if over("m" + mine, 8, add=False): return bad(SLOW, 429)
+    if not await pw_ok(str(x.get("old") or "")[:200], B.db.secret(mine)["hash"]): over("m" + mine, 8); return bad("Почта или пароль не подошли.")
+    code, rs = rescue(); B.db.set_secret(mine, await pw_new(p), rs); B.db.web_out(uid); return let_in(uid, name, code=code)
+
 # --- вход через Яндекс ID: один человек, один баланс
 YA_ID, YA_KEY = os.environ.get("YANDEX_ID", "").strip(), os.environ.get("YANDEX_SECRET", "").strip()
 states: dict[str, tuple] = {}
@@ -226,19 +314,17 @@ async def ya_back(req):
         if old and old != uid:
             if old < B.db.WEB: return go("#ya-busy")       # этот Яндекс уже у другого аккаунта Telegram
             if uid >= B.db.WEB: return go("#ya-busy")
-            f = W.get(old); s = B.S.get(old)
-            if (f and f.tasks) or (s and s.busy): return go("#ya-wait")
-            drop(old); B.S.pop(old, None); B.db.merge(old, uid, B.BONUS)
+            if not absorb(old, uid): return go("#ya-wait")
         B.db.link("yandex", ext, uid, name); return go("#more")
     if not old:
         if not B.OPEN: return go("#ya-closed")
-        old = B.db.new_web(B.BONUS); B.db.link("yandex", ext, old, name); L = req.cookies.get("dl"); B.db.set(old, "lang", L if L in i18n.LANGS else "ru")
+        old = B.db.new_web(gift(req)); B.db.link("yandex", ext, old, name); L = req.cookies.get("dl"); B.db.set(old, "lang", L if L in i18n.LANGS else "ru")
     if not allowed(old): return go("#ya-closed")
     t = secrets.token_urlsafe(32); B.db.web_add(h(t), old, name, LIFE); x = go(); cookie(x, t, LIFE); return x
 @R.post("/doctor/api/unlink")
 async def ya_off(req):
     uid, _ = who(req)
-    if uid >= B.db.WEB: return bad("Это ваш единственный вход. Сначала войдите из Telegram и подключите Яндекс там.")
+    if uid >= B.db.WEB: return bad("Яндекс можно отключить только в кабинете, открытом из Telegram.")
     B.db.unlink(uid, "yandex"); return js({"ok": True})
 
 def audio(b): return "webm" if b[:4] == b"\x1aE\xdf\xa3" else "ogg" if b[:4] == b"OggS" else "mp4" if b[4:8] == b"ftyp" else "mp3" if b[:3] == b"ID3" or b[:2] in (b"\xff\xfb", b"\xff\xf3") else "wav" if b[:4] == b"RIFF" and b[8:12] == b"WAVE" else ""
@@ -277,7 +363,7 @@ async def me(req):
     return js({"name": name, "credits": a["credits"], "owner": uid == B.OWNER, "plan": p, "until": diary.day(a["until"], "%d.%m.%Y") if p and uid != B.OWNER else "",
         "consent": s.consent, "lang": a["lang"] or ("ru" if s.consent else ""), "tz": a["tz"], "zone": i18n.zone_label(), "offer": B.db.accepted(uid, "offer", legal.VER), "ask": legal.ask().split("\n\n", 1)[1], "country": a["country"] or "", "place": geo.name(a["country"] or "", i18n.en()), "sos": core.sos_fit("Плохо прямо сейчас? Звоните 103 или 112.", "" if i18n.en() else a["country"]), "geo": [[c, geo.name(c, i18n.en())] for c in geo.C], "card": bool(a["card_consent"]), "diary": bool(a["diary_consent"]), "autosave": bool(a["autosave"]),
         "profiles": [{"id": i, "name": n} for i, n in ps], "profile": a["profile"], "price": {"deep": B.PRICE, "small": B.SMALL}, "bonus": B.BONUS,
-        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL, "tg": uid < B.db.WEB, "yandex": ya_on(), "linked": [x["provider"] for x in B.db.linked(uid)]})
+        "items": [{"id": k, **v} for k, v in pay.ITEMS.items()], "pay": [x for x, on in (("yoo", pay.yoo_on()), ("crypto", pay.crypto_on())) if on], "mail": legal.MAIL, "all": pay.TG_ALL, "tg": uid < B.db.WEB, "yandex": ya_on(), "linked": [x["provider"] for x in B.db.linked(uid)], "email": next((x["ext"] for x in B.db.linked(uid) if x["provider"] == "mail"), "")})
 
 @R.get("/doctor/api/legal/{k}")
 async def law(req):
@@ -469,7 +555,7 @@ async def rem_post(req):
     now = datetime.now(i18n.tz()); r = visit.parse(str(x.get("text", ""))[:200], now); due = visit.when(r[0], r[1], now) if r else []
     if not due: return bad("Не понял дату, или она уже прошла. Напишите так: 15 января в 10:30 кардиолог.")
     B.db.visit_add(uid, f"{visit.label(r[0], r[1])}: {r[2]}", [d.timestamp() for d in due])
-    return js({"ok": True, "text": "Напомню в Telegram " + " и ".join(diary.day(d.timestamp(), "%d.%m в %H:%M") for d in due) + ". Время: " + i18n.zone_label()})
+    return js({"ok": True, "text": ("Напомню в Telegram " if uid < B.db.WEB else "Напоминание появится здесь, в беседе, ") + " и ".join(diary.day(d.timestamp(), "%d.%m в %H:%M") for d in due) + ". Время: " + i18n.zone_label()})
 
 # --- оплата
 @R.post("/doctor/api/pay")
@@ -509,7 +595,8 @@ def landing():
         s = re.sub(r"(url\(|src=\"|href=\")((?:unbounded|golos-text)-\w+\.woff2|robot\.webp|head\.webp|icon\.png)", lambda m: m[1] + "/doctor/" + m[2].replace("icon.png", "icon-192.png"), s)
         base = "/" if OWN else "/doctor/"; two = ("Sign in", "Русский", base + "?l=ru") if en_ else ("Войти", "English", base + "en?l=en")
         s = s.replace("<!--LOGIN-->", f'<a style="display:block" href="{two[2]}">{two[1]}</a><a style="display:block" href="/doctor/app?l={L}">{two[0]}</a>')
-        s = s.replace("<!--WEB-->", '<p style="margin:14px 0 0"><a style="color:inherit" href="/doctor/app?l=%s">%s</a></p>' % (L, "Or use it in your browser" if en_ else "Или откройте в браузере"))
+        bot_ = re.search(r'https://t\.me/[^"]+', s)[0]; s = re.sub(r'https://t\.me/[^"]+', f"/doctor/app?l={L}#new", s)
+        s = s.replace("<!--WEB-->", '<p style="margin:14px 0 0"><a style="color:inherit" href="%s">%s</a></p>' % (bot_, "Or use the Telegram bot" if en_ else "Или воспользуйтесь ботом в Telegram"))
         s = s.replace("<!--ART-->", "" if en_ else f'<section class="band"><div class="in"><h2>Полезные статьи</h2>{seo.links("/articles" if OWN else "/doctor/articles")}</div></section>')
         if not en_: s = seo.privacy(s).replace("</body>", seo.counter() + "</body>")
         t = re.search(r"<title>(.*?)</title>", s)[1]; d = re.search(r'<meta name="description" content="(.*?)">', s)[1]

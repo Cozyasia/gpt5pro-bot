@@ -32,7 +32,7 @@ nav b{margin-right:auto;font-size:19px}nav a:not(.btn){text-decoration:none;padd
 @media(max-width:700px){nav .btn{display:none}.top{grid-template-columns:minmax(0,1fr);gap:0}.top>div:not(.pic){padding:18px 0 8px}.pic{max-width:400px;justify-self:center;margin-bottom:-20px}}
 </style>
 <header class="hero"><div class="in">
-<nav><img src="head.webp" alt="" width="160" height="152"><b>Doctor Pulse</b><a href="#can">What it does</a><a href="#price">Prices</a><a href="#faq">Questions</a><!--LOGIN--><a class="btn" href="https://t.me/doctor_puls_bot?start=site_en">Open the bot</a></nav>
+<nav><img src="head.webp" alt="" width="160" height="152"><b>Doctor Pulse</b><a href="#can">What it does</a><a href="#price">Prices</a><a href="#faq">Questions</a><!--LOGIN--><a class="btn" href="https://t.me/doctor_puls_bot?start=site_en">Open my account</a></nav>
 <div class="top"><div><h1>Your tests explained in plain words</h1>
 <p>An AI doctor in Telegram and in your browser. Send a photo or PDF, and it will tell you what each number means, name possible causes and suggest what to ask your doctor.</p>
 <a class="btn" href="https://t.me/doctor_puls_bot?start=site_en">Explain my tests free</a><small>50 credits as a gift: enough for one in-depth report.</small><!--WEB--></div>
@@ -112,7 +112,7 @@ details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px 
 <section class="band faq"><div class="in"><h2 id="faq">Common questions</h2>
 <details open><summary>Can I trust the report?</summary><div>As a hint, not as a diagnosis. A second AI checks the in-depth report, but mistakes are still possible. The final word belongs to a doctor who sees you and your full history.</div></details>
 <details><summary>Where does my data go?</summary><div>Documents are processed by AI on servers in the USA, the bot's database is in Singapore. The medical record and diary are stored encrypted. The Data policy, opened by the button at the bottom of the page, says who receives what.</div></details>
-<details><summary>How do I delete everything?</summary><div>In the bot open “Terms and data” and tap “Withdraw consent and delete everything”. Delete the messages in the chat itself in Telegram.</div></details>
+<details><summary>How do I delete everything?</summary><div>On the website open “More”, in the bot open “Terms and data”, and tap “Withdraw consent and delete everything”. Delete the messages in the chat itself in Telegram.</div></details>
 <details><summary>Can I send my mother's or child's tests?</summary><div>Yes, if your relative agrees or you are their legal representative. You must be 18 or older to use the bot yourself.</div></details>
 <details><summary>What kind of photo is needed?</summary><div>Straight, sharp and without glare, so that every number is readable. A PDF from the laboratory is better than a photo.</div></details>
 <details><summary>Can I get a refund?</summary><div>Yes, minus reports already made and other actual costs. Send /paysupport in the bot or write to the email in the User agreement.</div></details>
@@ -126,11 +126,11 @@ dialog{width:min(760px,100%);max-width:100%;max-height:100dvh;height:min(860px,1
 .bar2{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 22px;background:#06202c;color:#fff}.bar2 h2{font-size:19px}#shut{flex:none;width:48px;height:48px;border:0;background:none;color:#fff;font-size:34px;line-height:1;cursor:pointer}
 .body{overflow-y:auto;padding:22px}.body p{margin-bottom:14px;overflow-wrap:anywhere}
 </style>
-<section class="band end"><div class="in"><h2>Got your test results? Send them to the doctor</h2><a class="btn" href="https://t.me/doctor_puls_bot?start=site_en">Open in Telegram</a></div></section>
+<section class="band end"><div class="in"><h2>Got your test results? Send them to the doctor</h2><a class="btn" href="https://t.me/doctor_puls_bot?start=site_en">Upload my tests</a></div></section>
 <footer><div class="in"><button type="button" id="law">User agreement</button><small>18+. Not medical advice. See a doctor for diagnosis and treatment.</small></div></footer>
 <dialog id="docs" aria-labelledby="dt"><div class="bar2"><h2 id="dt">Agreement and data</h2><button type="button" id="shut" aria-label="Close">×</button></div><div class="body">
 <p>Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)<br>Email: <a href="mailto:aldunenkov@gmail.com">aldunenkov@gmail.com</a></p><p>The bot is not a medical organisation and not a medical device.</p>
-<details><summary>User agreement</summary><div class="doc">Version of 28.12.2026. This is a translation. If it differs from the Russian version, the Russian version prevails, unless the mandatory law of your country says otherwise.
+<details><summary>User agreement</summary><div class="doc">Version of 29.12.2026. This is a translation. If it differs from the Russian version, the Russian version prevails, unless the mandatory law of your country says otherwise.
 
 <b>1. What this agreement is</b>
 1.1. This is a public offer (Articles 435 and 437 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_5142/">Civil Code of Russia</a>). By tapping “Start” you accept it in full. If you disagree with any clause, do not use the bot.
@@ -207,10 +207,11 @@ dialog{width:min(760px,100%);max-width:100%;max-height:100dvh;height:min(860px,1
 <b>Provider and data operator</b>
 Sergey Sergeevich Aldunenkov, self-employed in Russia (payer of the professional income tax)
 Contact: aldunenkov@gmail.com</div></details>
-<details><summary>Data policy</summary><div class="doc">Version of 28.12.2026. This is a translation, the Russian version prevails unless the mandatory law of your country says otherwise.
+<details><summary>Data policy</summary><div class="doc">Version of 29.12.2026. This is a translation, the Russian version prevails unless the mandatory law of your country says otherwise.
 
 <b>1. What data</b>
 • Telegram ID, name and username provided by Telegram, the chosen language, country mark and time zone.
+• If you created an account on the website: email, fingerprints of the password and of the recovery code (the password itself is not stored), registration date. The IP address is used in server memory to protect against password guessing and is not written to the database; the hosting provider keeps addresses in its own logs.
 • If you sign in with Yandex: your Yandex ID account number and name.
 • Everything you send: messages, voice messages, photos, PDF files. They may contain names, age, tests, diagnoses, scans and medicines. The law treats health data as a special category (Article 10 of the <a href="https://www.consultant.ru/document/cons_doc_LAW_61801/">Federal Law 152-FZ on personal data</a>).
 • The medical record, diary and reminders, if you created them.
@@ -234,6 +235,7 @@ The bot does not target advertising using your health data and does not sell dat
 The USA and Singapore may not provide the same level of data protection as your country. If this does not suit you, do not use the bot.
 
 <b>4. How long it is kept</b>
+• Email and password fingerprint: while the account exists. To delete them too, write to aldunenkov@gmail.com.
 • The chat in the bot's memory: up to 3 h without activity or until the /delete command.
 • A report put aside until payment: 2 days.
 • The medical record, diary and reminders: until you delete them or withdraw consent. Past reminders are deleted automatically.

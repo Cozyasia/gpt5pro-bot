@@ -30,6 +30,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS consents(id INTEGER PRIMARY KEY, uid INTEGER, doc TEXT, ver INTEGER, sha TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS web_sessions(hash TEXT PRIMARY KEY, uid INTEGER, name TEXT, till INTEGER);
             CREATE TABLE IF NOT EXISTS links(provider TEXT, ext TEXT, uid INTEGER, name TEXT, ts INTEGER, PRIMARY KEY(provider, ext));
+            CREATE TABLE IF NOT EXISTS passwords(ext TEXT PRIMARY KEY, hash TEXT, reset TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS inbox(id INTEGER PRIMARY KEY, uid INTEGER, body TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS drug_web(k TEXT PRIMARY KEY, body TEXT, ts INTEGER);
             CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, uid INTEGER, due INTEGER);""")
@@ -58,13 +59,22 @@ class Store:
     # --- вход без Telegram: внешний аккаунт -> тот же кошелёк и карта
     WEB = 6 * 10 ** 15                         # номера людей без Telegram, выше любых номеров Telegram
     def linked(self, uid):
-        with self.db() as c: return [dict(r) for r in c.execute("SELECT provider,name FROM links WHERE uid=?", (uid,))]
+        with self.db() as c: return [dict(r) for r in c.execute("SELECT provider,name,ext FROM links WHERE uid=?", (uid,))]
     def link_uid(self, provider, ext):
         with self.db() as c: r = c.execute("SELECT uid FROM links WHERE provider=? AND ext=?", (provider, str(ext))).fetchone(); return r["uid"] if r else None
     def link(self, provider, ext, uid, name=""):
         with self.db() as c: c.execute("INSERT OR REPLACE INTO links VALUES(?,?,?,?,?)", (provider, str(ext), uid, name[:40], int(time.time())))
     def unlink(self, uid, provider):
-        with self.db() as c: c.execute("DELETE FROM links WHERE uid=? AND provider=?", (uid, provider))
+        with self.db() as c: c.execute("DELETE FROM links WHERE uid=? AND provider=?", (uid, provider)); c.execute("DELETE FROM passwords WHERE ext NOT IN (SELECT ext FROM links WHERE provider='mail')")
+    def join(self, ext, uid, hsh, reset):
+        """Вход по почте. В базе только отпечатки пароля и кода восстановления. Занятую почту не трогаем."""
+        with self.db() as c:
+            if not c.execute("INSERT OR IGNORE INTO links VALUES('mail',?,?,?,?)", (ext, uid, ext.split("@")[0][:40], int(time.time()))).rowcount: return False
+            c.execute("INSERT OR REPLACE INTO passwords VALUES(?,?,?,?)", (ext, hsh, reset, int(time.time()))); return True
+    def secret(self, ext):
+        with self.db() as c: r = c.execute("SELECT p.hash,p.reset,l.uid,l.name FROM links l JOIN passwords p ON p.ext=l.ext WHERE l.provider='mail' AND l.ext=?", (ext,)).fetchone(); return dict(r) if r else None
+    def set_secret(self, ext, hsh, reset=""):
+        with self.db() as c: c.execute("UPDATE passwords SET hash=?,reset=CASE WHEN ?='' THEN reset ELSE ? END,ts=? WHERE ext=?", (hsh, reset, reset, int(time.time()), ext))
     def new_web(self, bonus):
         uid = self.WEB + secrets.randbelow(10 ** 15); self.user(uid, bonus); return uid
     def merge(self, src, dst, bonus=0):
@@ -73,7 +83,7 @@ class Store:
         with self.db() as c:
             a, b = (c.execute("SELECT * FROM users WHERE id=?", (x,)).fetchone() for x in (src, dst))
             if not a or not b: return False
-            gifts = c.execute("SELECT COUNT(*) FROM ledger WHERE uid=? AND reason='bonus'", (dst,)).fetchone()[0]; move = max(0, a["credits"] - (bonus if gifts else 0))
+            gifts = all(c.execute("SELECT COUNT(*) FROM ledger WHERE uid=? AND reason='bonus'", (x,)).fetchone()[0] for x in (src, dst)); move = max(0, a["credits"] - (bonus if gifts else 0))
             c.execute("UPDATE users SET credits=0 WHERE id=?", (src,))
             for t in ("docs", "profiles", "diary", "reminders", "orders", "consents", "links", "ledger", "inbox"): c.execute(f"UPDATE {t} SET uid=? WHERE uid=?", (dst, src))
             c.execute("INSERT OR IGNORE INTO drafts SELECT ?,body,ts FROM drafts WHERE uid=?", (dst, src)); c.execute("DELETE FROM drafts WHERE uid=?", (src,)); c.execute("DELETE FROM web_sessions WHERE uid=?", (src,))

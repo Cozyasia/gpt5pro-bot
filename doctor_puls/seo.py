@@ -40,7 +40,7 @@ def pages(root, own):
     """Готовые страницы: пустой ключ это список статей."""
     base = "/articles" if own else "/doctor/articles"; home = "/" if own else "/doctor/"
     style = re.search(r"<style>.*?</style>", (DIR / "template.html").read_text("utf-8"), re.S)[0]; style = re.sub(r"url\(([\w-]+\.woff2)\)", r"url(/doctor/\1)", style)
-    ask = '<div class="ask"><h2 style="margin-top:0">Анализ уже на руках?</h2><p>Пришлите фото или PDF. ИИ-помощник объяснит каждую цифру и подготовит вопросы врачу. Первая расшифровка бесплатно.</p><a class="btn" href="/doctor/app?l=ru">Расшифровать анализ</a></div>'
+    ask = '<div class="ask"><h2 style="margin-top:0">Анализ уже на руках?</h2><p>Пришлите фото или PDF. ИИ-помощник объяснит каждую цифру и подготовит вопросы врачу. Первая расшифровка бесплатно.</p><a class="btn" href="/doctor/app?l=ru#new">Расшифровать анализ</a></div>'
     def make(slug, t, d, body):
         url = f"{root}{base}" + (f"/{slug}" if slug else "")
         return (f'<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>{t}</title><meta name="description" content="{d}"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="/doctor/icon-192.png">'
