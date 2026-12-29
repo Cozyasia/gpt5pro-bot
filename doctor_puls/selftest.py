@@ -653,6 +653,27 @@ def test_landing_pages(monkeypatch):
         assert "sitemap.xml" in await (await x.c.get("/robots.txt", headers=own)).text() and "<loc>https://doctor-puls.ru/en</loc>" in await (await x.c.get("/sitemap.xml", headers=own)).text()
     site(g)
 
+def test_articles_and_counter(monkeypatch):
+    import web, seo
+    async def f(x):
+        for k in ("", *seo.ORDER):
+            r = await x.c.get("/doctor/articles" + ("/" + k if k else "")); t = await r.text(); assert r.status == 200 and "/doctor/app?l=ru" in t and "noindex" in r.headers["X-Robots-Tag"] and "yandex" not in r.headers["Content-Security-Policy"], k
+            for a in set(re.findall(r'(?:href|src)="(/[^"]*)"', t)): assert (await x.c.get(a, headers={"Accept-Language": "ru"})).status == 200, a
+        assert (await x.c.get("/doctor/articles/nope")).status == 404
+    site(f)
+    for k, v in (("URL", "https://doctorpuls.ru/doctor"), ("HOST", "doctorpuls.ru"), ("ROOT", "https://doctorpuls.ru"), ("OWN", True)): monkeypatch.setattr(web, k, v)
+    for k, v in (("METRIKA", "12345678"), ("YANDEX", "abc12345"), ("SCRIPT", seo.SCRIPT.replace("ym(,", "ym(12345678,"))): monkeypatch.setattr(seo, k, v)
+    monkeypatch.setattr(web, "LAND", web.landing()); monkeypatch.setattr(web, "ARTS", {k: (v, web.csp_for(v)) for k, v in seo.pages(web.ROOT, True).items()})
+    async def g(x):
+        web.URL = "https://doctorpuls.ru/doctor"; own = {"Host": "doctorpuls.ru", "Accept-Language": "ru"}
+        for p in ("/", "/articles", "/articles/nizkiy-ferritin"):
+            r = await x.c.get(p, headers=own); t = await r.text(); c = r.headers["Content-Security-Policy"]
+            assert "X-Robots-Tag" not in r.headers and "mc.yandex.ru" in c and "ym(12345678,'init'" in t and 'yandex-verification" content="abc12345"' in t and f'rel="canonical" href="https://doctorpuls.ru{p}"' in t, p
+        assert "cookie Яндекс Метрики" in await (await x.c.get("/", headers=own)).text()
+        r = await x.c.get("/doctor/app", headers=own); assert "yandex" not in r.headers["Content-Security-Policy"] and "metrika" not in (await r.text()).lower()
+        assert "<loc>https://doctorpuls.ru/articles/povyshen-ttg</loc>" in await (await x.c.get("/sitemap.xml", headers=own)).text()
+    site(g)
+
 def test_yandex_login_link_and_merge(monkeypatch):
     who = {"id": ("77", "Иван")}
     async def f(x):

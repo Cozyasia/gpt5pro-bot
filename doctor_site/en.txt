@@ -1,5 +1,6 @@
+Расшифровка анализов онлайн: ИИ-помощник Доктор Пульс => Lab test results explained online: AI helper Doctor Pulse
 Сайт ИИ-помощника «Доктор Пульс» в Telegram: объясняет анализы, снимки и назначения простыми словами. Посетитель нажимает строки примера анализа и читает разбор, смотрит функции, цены, ответы на вопросы и документы. Бирюзовая страница с роботом в белом халате и шапочке. Лендинг, посадочная страница бота. => Website of the AI assistant Doctor Pulse: explains tests, scans and prescriptions in plain words.
-ИИ-доктор в Telegram: объяснит анализы и снимки простыми словами, подготовит вопросы врачу, ведёт медкарту семьи. Первая расшифровка бесплатно. => AI doctor online and in Telegram: explains tests and scans in plain words, prepares questions for your doctor, keeps family health records. First report free.
+Расшифровка анализов по фото или PDF: ИИ-помощник объяснит каждую цифру простыми словами и подготовит вопросы врачу. Первая расшифровка бесплатно. => AI doctor online and in Telegram: explains tests and scans in plain words, prepares questions for your doctor, keeps family health records. First report free.
 Что умеет => What it does
 Цены => Prices
 Вопросы => Questions

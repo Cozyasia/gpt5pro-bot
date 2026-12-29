@@ -7,7 +7,7 @@ from types import SimpleNamespace as N
 from urllib.parse import parse_qsl, unquote
 from aiohttp import web
 import httpx
-import core, diary, geo, i18n, legal, pay, place, visit
+import core, diary, geo, i18n, legal, pay, place, seo, visit
 from store import CATS
 
 log = logging.getLogger("doctor")
@@ -497,6 +497,10 @@ async def pay_state(req):
 # --- страницы
 FILES = {"app.css": HERE / "web/app.css", "manifest.json": HERE / "web/manifest.json", "icon-192.png": HERE / "web/icon-192.png", "icon-512.png": HERE / "web/icon-512.png",
          **{n: SITE / n for n in ("robot.webp", "head.webp", "unbounded-cyrillic.woff2", "unbounded-latin.woff2", "golos-text-cyrillic.woff2", "golos-text-latin.woff2")}}
+def csp_for(s):
+    h = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(x.encode()).digest()).decode() + "'" for x in re.findall(r"<script>(.*?)</script>", s, re.S)) or "'none'"
+    p = f"default-src 'none'; script-src {h}; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    return seo.policy(p) if seo.METRIKA and seo.SCRIPT in s else p
 def landing():
     """Рекламная страница: пути к картинкам, вход в кабинет, разрешение только для собственного скрипта."""
     out = {}
@@ -506,13 +510,15 @@ def landing():
         base = "/" if OWN else "/doctor/"; two = ("Sign in", "Русский", base + "?l=ru") if en_ else ("Войти", "English", base + "en?l=en")
         s = s.replace("<!--LOGIN-->", f'<a style="display:block" href="{two[2]}">{two[1]}</a><a style="display:block" href="/doctor/app?l={L}">{two[0]}</a>')
         s = s.replace("<!--WEB-->", '<p style="margin:14px 0 0"><a style="color:inherit" href="/doctor/app?l=%s">%s</a></p>' % (L, "Or use it in your browser" if en_ else "Или откройте в браузере"))
+        s = s.replace("<!--ART-->", "" if en_ else f'<section class="band"><div class="in"><h2>Полезные статьи</h2>{seo.links("/articles" if OWN else "/doctor/articles")}</div></section>')
+        if not en_: s = seo.privacy(s).replace("</body>", seo.counter() + "</body>")
         t = re.search(r"<title>(.*?)</title>", s)[1]; d = re.search(r'<meta name="description" content="(.*?)">', s)[1]
         s = re.sub(r'<meta name="claude:search"[^>]*>\n?', "", s).replace("<!--HEAD-->", (f'<link rel="canonical" href="{ROOT}{path}"><link rel="alternate" hreflang="ru" href="{ROOT}/"><link rel="alternate" hreflang="en" href="{ROOT}/en"><link rel="alternate" hreflang="x-default" href="{ROOT}/en">' if OWN else "")
-            + f'<meta property="og:title" content="{t}"><meta property="og:description" content="{d}"><meta property="og:type" content="website"><meta property="og:image" content="{ROOT}/doctor/icon-512.png"><meta name="theme-color" content="#06202c">')
-        h = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(x.encode()).digest()).decode() + "'" for x in re.findall(r"<script>(.*?)</script>", s, re.S))
-        out[L] = (s, f"default-src 'none'; script-src {h}; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            + f'<meta property="og:title" content="{t}"><meta property="og:description" content="{d}"><meta property="og:type" content="website"><meta property="og:image" content="{ROOT}/doctor/icon-512.png"><meta name="theme-color" content="#06202c">' + seo.metas())
+        out[L] = (s, csp_for(s))
     return out
 LAND = landing()
+ARTS = {k: (v, csp_for(v)) for k, v in seo.pages(ROOT, OWN).items()}
 def show(req, L):
     s, csp = LAND[L]; x = web.Response(text=s, content_type="text/html", headers={"Cache-Control": "no-cache", "Vary": "Cookie, Accept-Language", "X-Csp": csp})
     if req.query.get("l") in i18n.LANGS: x.set_cookie("dl", req.query["l"], max_age=LIFE, path="/", secure=not URL.startswith("http://"), samesite="Lax")
@@ -528,10 +534,18 @@ async def root(req):
 @R.get("/en")
 @R.get("/doctor/en")
 async def root_en(req): return show(req, "en")
+@R.get("/articles")
+@R.get("/articles/{slug}")
+@R.get("/doctor/articles")
+@R.get("/doctor/articles/{slug}")
+async def article(req):
+    x = ARTS.get(req.match_info.get("slug", ""))
+    if not x: raise web.HTTPNotFound()
+    return web.Response(text=x[0], content_type="text/html", headers={"Cache-Control": "no-cache", "X-Csp": x[1]})
 @R.get("/robots.txt")
 async def robots(req): return web.Response(text=f"User-agent: *\nDisallow: /doctor/app\nDisallow: /doctor/api/\nSitemap: {ROOT}/sitemap.xml\n" if OWN else "User-agent: *\nDisallow: /\n")
 @R.get("/sitemap.xml")
-async def sitemap(req): return web.Response(text=f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{ROOT}/</loc></url><url><loc>{ROOT}/en</loc></url></urlset>', content_type="application/xml")
+async def sitemap(req): return web.Response(text=f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>{ROOT}/</loc></url><url><loc>{ROOT}/en</loc></url>' + "".join(f"<url><loc>{ROOT}/articles{'/' + k if k else k}</loc></url>" for k in ARTS) + "</urlset>", content_type="application/xml")
 @R.get("/favicon.ico")
 async def favicon(req): return web.FileResponse(HERE / "web/icon-192.png", headers={"Content-Type": "image/png"})
 
